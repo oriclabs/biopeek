@@ -1,0 +1,35 @@
+# BioPeek
+
+BioPeek is a private, local-first viewer for common bioinformatics files. It opens FASTA, FASTQ, VCF, BED, GFF/GTF, SAM, CSV, and TSV data in a browser, with table, raw, and summary views. BioLang WebAssembly powers optional analysis without uploading local files.
+
+This repository is the source of truth for the BioPeek web app and its Chrome, Edge, and Firefox extensions. Generated browser packages and release ZIPs are intentionally excluded from Git.
+
+## Develop
+
+Requirements: Node.js 20 or newer.
+
+```sh
+npm install
+npm test
+npm run build
+```
+
+The build writes these unpacked targets:
+
+- `dist/web`
+- `dist/extension/chrome`
+- `dist/extension/firefox`
+- `dist/extension/edge`
+
+Load a browser directory as an unpacked extension, or serve `dist/web` with any static HTTP server. Run `npm run test:e2e` after installing Playwright's Chromium browser.
+
+## Source layout
+
+- `src/viewer.js` — canonical viewer logic shared by web and extensions
+- `src/web` — web/PWA shell
+- `src/extension/common` — shared extension UI, WASM, icons, and help
+- `src/extension/platform` — browser-specific manifests and background scripts
+- `tests` — unit, browser, fixture, and repository-shape tests
+
+BioPeek is MIT licensed. BioLang WebAssembly remains covered by its own MIT license and is bundled for offline operation.
+

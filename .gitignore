@@ -1,0 +1,9 @@
+node_modules/
+dist/
+playwright-report/
+test-results/
+*.zip
+*.crx
+*.xpi
+.DS_Store
+
