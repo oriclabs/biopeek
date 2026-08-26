@@ -7,3 +7,8 @@ test-results/
 *.xpi
 .DS_Store
 
+# Stress-test fixtures. generate_large_test.py writes about a gigabyte and
+# download_large_test.py fetches public datasets; both are reproducible on
+# demand, so neither belongs in the repository.
+benchmarks/data_large/
+benchmarks/data_large_real/
