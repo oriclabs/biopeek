@@ -12,3 +12,7 @@ test-results/
 # demand, so neither belongs in the repository.
 benchmarks/data_large/
 benchmarks/data_large_real/
+
+# Python bytecode from the benchmark scripts
+__pycache__/
+*.py[cod]
