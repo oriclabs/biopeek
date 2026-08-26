@@ -142,7 +142,8 @@ test.describe('File loading — format detection and parsing', () => {
     expect(format.toLowerCase()).toBe('csv');
 
     const count = await getRecordCount(page);
-    expect(count).toContain('1000');
+    // The viewer groups thousands, so compare without separators.
+    expect(count.replace(/,/g, '')).toContain('1000');
 
     // With pageSize=100 default, should show 100 rows
     const rows = await getVisibleRowCount(page);

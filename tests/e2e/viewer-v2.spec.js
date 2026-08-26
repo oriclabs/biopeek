@@ -165,7 +165,7 @@ test.describe('Inline Doc Tooltips', () => {
   test('playground has tooltip element', async ({ page }) => {
     // This tests the website playground, not the viewer
     // Just verify the tooltip element exists when playground.js loads
-    const VIEWER_URL = 'file:///' + require('path').resolve(__dirname, '..', '..', '..', 'index.html').replace(/\\/g, '/');
+    const VIEWER_URL = 'file:///' + require('path').resolve(__dirname, '..', '..', 'dist', 'web', 'index.html').replace(/\\/g, '/');
     await page.goto(VIEWER_URL, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(3000);
     const tooltip = page.locator('#bl-doc-tooltip');

@@ -1,7 +1,7 @@
 // Shared helpers for BioPeek E2E tests
 const path = require('path');
 
-const VIEWER_URL = 'file:///' + path.resolve(__dirname, '..', '..', '..', 'viewer.html').replace(/\\/g, '/');
+const VIEWER_URL = 'file:///' + path.resolve(__dirname, '..', '..', 'dist', 'extension', 'chrome', 'viewer.html').replace(/\\/g, '/');
 const FIXTURES_DIR = path.resolve(__dirname, '..', 'fixtures');
 
 /**
@@ -62,7 +62,7 @@ async function getFooterRows(page) {
 async function getTableHeaders(page) {
   const headers = await page.locator('.vw-table th').allTextContents();
   // Clean up sort arrows and whitespace
-  return headers.map(h => h.replace(/[▲▼↕]/g, '').trim()).filter(h => h !== '#' && h !== '');
+  return headers.map(h => h.replace(/[▲▼↕⇅]/g, '').trim()).filter(h => h !== '#' && h !== '');
 }
 
 /**
