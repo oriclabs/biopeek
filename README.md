@@ -33,3 +33,11 @@ Load a browser directory as an unpacked extension, or serve `dist/web` with any 
 
 BioPeek is MIT licensed. BioLang WebAssembly remains covered by its own MIT license and is bundled for offline operation.
 
+
+## History
+
+This repository starts at the extraction. BioPeek was developed inside the
+BioLang monorepo under `website/extension/biopeek`, and that history is
+preserved there: it is reachable in
+[oriclabs/biolang](https://github.com/oriclabs/biolang) up to commit
+`00a624e`, the commit that removed the sources once this repository existed.
