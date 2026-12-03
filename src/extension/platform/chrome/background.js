@@ -1,5 +1,10 @@
 // BioPeek Chrome Extension — Background Service Worker
-// Handles context menus, download interception, and viewer tab management
+// Handles context menus and viewer tab management.
+//
+// It does not listen to downloads. Chrome lets one extension name each
+// download, so a listener that answers for every file competes with download
+// managers and earns the user a warning; BioPeek opens files from the
+// right-click menu and the popup instead.
 
 const BIO_EXTENSIONS = [
   ".fasta", ".fa", ".fna", ".faa",
@@ -55,32 +60,6 @@ chrome.contextMenus.onClicked.addListener(function (info, tab) {
   } else if (info.menuItemId === "biopeek-analyze-selection") {
     openTextInViewer(info.selectionText);
   }
-});
-
-// ── Download Interception ─────────────────────────────────────────
-
-chrome.downloads.onDeterminingFilename.addListener(function (item, suggest) {
-  var filename = (item.filename || "").toLowerCase();
-  var isBioFile = BIO_EXTENSIONS.some(function (ext) {
-    return filename.endsWith(ext);
-  });
-
-  if (isBioFile && item.fileSize < 50 * 1024 * 1024) {
-    // Store the download info and show a notification or open viewer
-    // For now, let the download proceed normally — the popup shows recent downloads
-    // Users can also right-click links to open directly
-    chrome.storage.session.set({
-      lastBioDownload: {
-        url: item.url,
-        filename: item.filename,
-        size: item.fileSize,
-        timestamp: Date.now()
-      }
-    });
-  }
-
-  // Always suggest the original filename (don't block downloads)
-  suggest({ filename: item.filename });
 });
 
 // ── Viewer Tab Management ─────────────────────────────────────────

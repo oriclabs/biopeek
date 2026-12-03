@@ -27,3 +27,14 @@ test("browser packages contain every runtime entry point", async () => {
     files.map(file => exists(`../dist/extension/${browser}/${file}`))
   ));
 });
+
+// Chrome lets only one extension name a download. Registering
+// onDeterminingFilename and answering with a filename made BioPeek compete
+// for every download in the browser, video files included, and Chrome showed
+// the user a warning naming BioPeek as the extension that lost.
+test("no browser package competes to name downloads", async () => {
+  for (const browser of ["chrome", "firefox", "edge"]) {
+    const source = await readFile(new URL(`../dist/extension/${browser}/background.js`, import.meta.url), "utf8");
+    assert.ok(!source.includes("onDeterminingFilename"), `${browser} background registers onDeterminingFilename`);
+  }
+});
