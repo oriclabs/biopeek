@@ -101,3 +101,18 @@ test("the bundled BioLang WASM glue exports what the viewer calls", async () => 
   assert.match(loader, /mod\.default\(\)/);
   assert.match(loader, /mod\.init\(\)/);
 });
+
+// BioPeek bundles BioLang's slim "core" WASM build (biolang's
+// wasm-targets.json): the language, tables, statistics and sequences its
+// console needs, at about 40% of the full module. The build labels the module
+// in a "biolang-build" custom section; this keeps a full build, or an
+// unlabelled one, from being bundled by mistake.
+test("the bundled BioLang WASM is the labelled core build", async () => {
+  const bytes = await readFile(new URL("../src/extension/common/wasm/bl_wasm_bg.wasm", import.meta.url));
+  const sections = WebAssembly.Module.customSections(new WebAssembly.Module(bytes), "biolang-build");
+  assert.equal(sections.length, 1, "the module has no biolang-build label; build it with biolang's scripts/build-wasm.mjs --target core");
+  const label = JSON.parse(new TextDecoder().decode(sections[0]));
+  assert.equal(label.target, "core");
+  const info = JSON.parse(await readFile(new URL("../src/extension/common/wasm/build-info.json", import.meta.url), "utf8"));
+  assert.deepEqual(info, label, "build-info.json describes a different build from the module");
+});

@@ -308,6 +308,27 @@ export class WasmSession {
 if (Symbol.dispose) WasmSession.prototype[Symbol.dispose] = WasmSession.prototype.free;
 
 /**
+ * What this module was built with, as JSON: the runtime version, the builtin
+ * groups and extras compiled in, and how many builtins it has. The same
+ * description, with the build's target name, is in the module's
+ * `biolang-build` custom section, readable before the module is run with
+ * `WebAssembly.Module.customSections(module, "biolang-build")`.
+ * @returns {string}
+ */
+export function build_info() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.build_info();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
  * Forget every registered file.
  */
 export function clear_files() {
@@ -367,57 +388,6 @@ export function export_variable(name, format, maximum_bytes) {
 }
 
 /**
- * Format BioLang source into the canonical layout.
- *
- * The browser build has no language server, so without this the web workbench
- * would be the one place `bl fmt` cannot reach — and a formatter people cannot
- * rely on everywhere is one they stop running.
- * @param {string} source
- * @param {number} indent
- * @returns {string}
- */
-export function format(source, indent) {
-    let deferred2_0;
-    let deferred2_1;
-    try {
-        const ptr0 = passStringToWasm0(source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.format(ptr0, len0, indent);
-        deferred2_0 = ret[0];
-        deferred2_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
-    } finally {
-        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
-    }
-}
-
-/**
- * Convert Python, R, Jupyter, or R Markdown and return a structured validation result.
- * @param {string} source
- * @param {string} format
- * @param {string} filename
- * @returns {string}
- */
-export function import_source(source, format, filename) {
-    let deferred4_0;
-    let deferred4_1;
-    try {
-        const ptr0 = passStringToWasm0(source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ptr1 = passStringToWasm0(format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len1 = WASM_VECTOR_LEN;
-        const ptr2 = passStringToWasm0(filename, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len2 = WASM_VECTOR_LEN;
-        const ret = wasm.import_source(ptr0, len0, ptr1, len1, ptr2, len2);
-        deferred4_0 = ret[0];
-        deferred4_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
-    } finally {
-        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
-    }
-}
-
-/**
  * Initialize the WASM module (set panic hook for better error messages).
  */
 export function init() {
@@ -442,67 +412,6 @@ export function inspect_variable(name, offset, limit) {
         const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.inspect_variable(ptr0, len0, offset, limit);
-        deferred2_0 = ret[0];
-        deferred2_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
-    } finally {
-        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
-    }
-}
-
-/**
- * Return builtin and keyword completions matching a prefix.
- * @param {string} prefix
- * @returns {string}
- */
-export function language_completions(prefix) {
-    let deferred2_0;
-    let deferred2_1;
-    try {
-        const ptr0 = passStringToWasm0(prefix, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.language_completions(ptr0, len0);
-        deferred2_0 = ret[0];
-        deferred2_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
-    } finally {
-        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
-    }
-}
-
-/**
- * Return parser diagnostics with byte offsets and line/column locations.
- * This is intentionally filesystem-free so browser and native editors agree.
- * @param {string} source
- * @returns {string}
- */
-export function language_diagnostics(source) {
-    let deferred2_0;
-    let deferred2_1;
-    try {
-        const ptr0 = passStringToWasm0(source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.language_diagnostics(ptr0, len0);
-        deferred2_0 = ret[0];
-        deferred2_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
-    } finally {
-        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
-    }
-}
-
-/**
- * Return a compact builtin signature, or JSON null when the name is unknown.
- * @param {string} name
- * @returns {string}
- */
-export function language_signature(name) {
-    let deferred2_0;
-    let deferred2_1;
-    try {
-        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.language_signature(ptr0, len0);
         deferred2_0 = ret[0];
         deferred2_1 = ret[1];
         return getStringFromWasm0(ret[0], ret[1]);
@@ -567,33 +476,6 @@ export function list_variables() {
         return getStringFromWasm0(ret[0], ret[1]);
     } finally {
         wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
-    }
-}
-
-/**
- * Quality metrics for a sequencing file preview, as JSON.
- *
- * Returns `null` when the format has no metrics or the sample is unusable.
- * Shared with the Desktop build through `bl-qc` so both report the same
- * numbers rather than two implementations quietly disagreeing.
- * @param {string} kind
- * @param {string} text
- * @returns {string}
- */
-export function qc_metrics(kind, text) {
-    let deferred3_0;
-    let deferred3_1;
-    try {
-        const ptr0 = passStringToWasm0(kind, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len1 = WASM_VECTOR_LEN;
-        const ret = wasm.qc_metrics(ptr0, len0, ptr1, len1);
-        deferred3_0 = ret[0];
-        deferred3_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
-    } finally {
-        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
     }
 }
 
@@ -714,27 +596,6 @@ export function unregister_file(path) {
     const len0 = WASM_VECTOR_LEN;
     wasm.unregister_file(ptr0, len0);
 }
-
-/**
- * Validate a BioLang script or BioLang notebook without executing it.
- * @param {string} source
- * @param {boolean} notebook
- * @returns {string}
- */
-export function validate_import(source, notebook) {
-    let deferred2_0;
-    let deferred2_1;
-    try {
-        const ptr0 = passStringToWasm0(source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.validate_import(ptr0, len0, notebook);
-        deferred2_0 = ret[0];
-        deferred2_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
-    } finally {
-        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
-    }
-}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -796,9 +657,6 @@ function __wbg_get_imports() {
             const ret = Array.from(arg0);
             return ret;
         },
-        __wbg_getRandomValues_cc7f052a444bb2ce: function() { return handleError(function (arg0, arg1) {
-            globalThis.crypto.getRandomValues(getArrayU8FromWasm0(arg0, arg1));
-        }, arguments); },
         __wbg_getTime_d6f070c088c9b5ed: function(arg0) {
             const ret = arg0.getTime();
             return ret;

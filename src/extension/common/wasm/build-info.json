@@ -1,0 +1,7 @@
+{
+  "target": "core",
+  "version": "1.9.0",
+  "features": [],
+  "description": "The core language, tables, statistics and sequences, with init, evaluate and reset: for embedding in a tool, such as BioPeek's console",
+  "builtAt": "2026-12-10T00:35:30.835Z"
+}

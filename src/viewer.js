@@ -818,6 +818,10 @@
   }
 
   function parseFile(name, text) {
+    // A file saved on Windows ends its lines with CRLF. The parsers split on
+    // "\n", which left "\r" on the last field of a line, so a CSV's last
+    // column was named "pvalue\r" and data.pvalue did not exist.
+    if (text.indexOf("\r") >= 0) text = text.replace(/\r\n?/g, "\n");
     var fmt = detectFormat(name, text);
     var t0 = performance.now();
     var result;
@@ -3858,7 +3862,7 @@
     out.innerHTML = '<span style="color:var(--vw-green)">BioLang Console</span>\n' +
       '<span style="color:var(--vw-text-dim)">File loaded as variable: data (Table with ' + f.parsed.rows.length + ' rows)</span>\n' +
       '<span style="color:var(--vw-text-dim)">Columns: ' + f.parsed.columns.join(", ") + '</span>\n' +
-      '<span style="color:var(--vw-text-dim)">Try: data |> head(5), mean(column(data, "' + (f.parsed.columns.find(function(c) { return f.parsed.colTypes[f.parsed.columns.indexOf(c)] === "num"; }) || f.parsed.columns[0]) + '")), etc.</span>\n\n';
+      '<span style="color:var(--vw-text-dim)">Try: data |> head(5), mean(col(data, "' + (f.parsed.columns.find(function(c) { return f.parsed.colTypes[f.parsed.columns.indexOf(c)] === "num"; }) || f.parsed.columns[0]) + '")), etc.</span>\n\n';
     con.appendChild(out);
 
     var inputRow = document.createElement("div");
