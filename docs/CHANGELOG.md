@@ -20,6 +20,12 @@
 - **Version update banner** — returning users see one-time dismissable banner after updates.
 
 ### Fixes
+- **BioGist hand-off works** — BioGist's "Open in BioPeek" sends the file link through `runtime.onMessageExternal`; BioPeek accepts it only from BioGist's store ids (and `externally_connectable` in Chromium), only for http(s) links, and opens it in the viewer. The internal `fetch-for-viewer` path, which falsely claimed to bypass CORS, and the open `postMessage` file receiver are removed.
+- **Not detectable by websites** — the manifests no longer list `web_accessible_resources` for every site; BioPeek opens its pages in its own tabs, which does not need them.
+- **Firefox no longer asks for downloads** — the permission and the unused download listener are removed, matching Chrome.
+- **BioLang WASM updated** to the 1.9.0 build.
+- **Help screenshots are WebP** — same images at about 40% of the size.
+- Links and the homepage point at biolang.dev; manifests name Oric Labs as author.
 - **Stack overflow on large files** — Math.min/max.apply replaced with loop-based safeMin/safeMax (crashes at >30K elements)
 - **Heatmap not applying on tab switch** — cache invalidation + parseFloat on string columns
 - **HTML export page-only** — now exports all filtered rows (capped at 10K for HTML, unlimited for CSV)

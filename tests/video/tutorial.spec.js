@@ -254,7 +254,7 @@ test('BioPeek Feature Tutorial', async ({ page }) => {
   // ── OUTRO ──
   await step(page,
     "That's BioPeek!",
-    'No uploads. No server. Works offline as a PWA or Chrome extension. Try it at lang.bio/viewer',
+    'No uploads. No server. Works offline as a PWA or Chrome extension. Try it at biolang.dev/viewer',
     3000);
 
   await hideBanner(page);

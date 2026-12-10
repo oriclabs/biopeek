@@ -31,6 +31,10 @@ Load a browser directory as an unpacked extension, or serve `dist/web` with any 
 - `src/extension/platform` — browser-specific manifests and background scripts
 - `tests` — unit, browser, fixture, and repository-shape tests
 
+## BioGist hand-off
+
+The BioGist extension can send BioPeek the link to a data file it found on a page. BioPeek handles `runtime.onMessageExternal` messages of the form `{ type: "open-url", url }` from BioGist's store ids only (listed in the platform `background.js`, and in `externally_connectable` for Chromium) and opens the URL in its viewer. To try it with unpacked builds, add the unpacked BioGist id to both lists in a local copy.
+
 BioPeek is MIT licensed. BioLang WebAssembly remains covered by its own MIT license and is bundled for offline operation.
 
 
