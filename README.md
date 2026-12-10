@@ -25,11 +25,16 @@ Load a browser directory as an unpacked extension, or serve `dist/web` with any 
 
 ## Source layout
 
-- `src/viewer.js` — canonical viewer logic shared by web and extensions
+- `src/viewer-core.js` — parsing, format detection and sequence statistics, with no page, storage or network access; the viewer loads it first and the unit tests require it
+- `src/viewer.js` — the viewer's interface, shared by web and extensions
 - `src/web` — web/PWA shell
 - `src/extension/common` — shared extension UI, WASM, icons, and help
 - `src/extension/platform` — browser-specific manifests and background scripts
 - `tests` — unit, browser, fixture, and repository-shape tests
+
+## Files from links
+
+A file opened from a link is fetched by the browser, straight from its server. Some servers do not let web pages read their files. BioPeek then says so and suggests downloading the file and dropping it in. It also offers to load the file through AllOrigins, a public proxy, but only when you choose that. AllOrigins receives the full link, and BioPeek warns when the link has a query string, which in signed or private links can hold an access token.
 
 ## BioGist hand-off
 
