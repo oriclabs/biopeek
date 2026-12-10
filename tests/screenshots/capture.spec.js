@@ -139,7 +139,9 @@ test.describe('Documentation screenshots', () => {
     await loadFixture(page, 'sample.vcf');
 
     // Enable detail mode
+    await page.locator('#vw-view-menu-btn').click(); // in the Display menu
     await page.locator('#vw-detail-toggle').click();
+    await page.mouse.click(5, 5);
     await page.waitForTimeout(300);
 
     // Click first data row
@@ -177,7 +179,9 @@ test.describe('Documentation screenshots', () => {
     await loadFixture(page, 'sample.vcf');
 
     // Enable bookmark mode
+    await page.locator('#vw-view-menu-btn').click(); // in the Display menu
     await page.locator('#vw-bookmark-toggle').click();
+    await page.mouse.click(5, 5);
     await page.waitForTimeout(300);
 
     // Star some rows if bookmark stars are visible

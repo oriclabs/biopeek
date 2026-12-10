@@ -5505,7 +5505,7 @@
   }
 
   // ── Feature: Split View (5) ──────────────────────────────────
-  var splitMode = false;
+  var splitMode = localStorage.getItem("vw-summary-panel") === "1";
 
   // ── Feature: BLAST Search (6) ────────────────────────────────
   function openBLAST(seq) {
@@ -6088,11 +6088,24 @@
 
   // ── Wire new toolbar buttons ─────────────────────────────────
 
-  // Split toggle
-  document.getElementById("vw-split-toggle").addEventListener("click", function() {
-    splitMode = !splitMode;
-    this.classList.toggle("active", splitMode);
-    renderView();
+  // Summary beside the table (the old "Split View"): a toggle next to the views,
+  // also on the S key, remembered between visits.
+  var summaryToggle = document.getElementById("vw-split-toggle");
+  function setSummaryPanel(on) {
+    splitMode = on;
+    summaryToggle.setAttribute("aria-pressed", on ? "true" : "false");
+    localStorage.setItem("vw-summary-panel", on ? "1" : "0");
+    if (activeTab >= 0) renderView();
+  }
+  summaryToggle.setAttribute("aria-pressed", splitMode ? "true" : "false");
+  summaryToggle.addEventListener("click", function() { setSummaryPanel(!splitMode); });
+  document.addEventListener("keydown", function(e) {
+    if (e.key !== "s" || e.ctrlKey || e.metaKey || e.altKey) return;
+    var t = e.target;
+    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable) return;
+    if (activeTab < 0 || currentView !== "table") return;
+    e.preventDefault();
+    setSummaryPanel(!splitMode);
   });
 
   // Diff button
@@ -6523,18 +6536,6 @@
       document.querySelector('.vw-tbtn[data-view="' + v + '"]').classList.add("active");
       searchInput.style.display = v === "console" ? "none" : "";
       animateViewSwitch(function() { renderView(); });
-    }
-  });
-
-  // Theme toggle
-  document.getElementById("vw-theme-toggle").addEventListener("click", function() {
-    var isDark = document.documentElement.classList.contains("dark");
-    if (isDark) {
-      document.documentElement.classList.remove("dark");
-      localStorage.setItem("theme", "light");
-    } else {
-      document.documentElement.classList.add("dark");
-      localStorage.setItem("theme", "dark");
     }
   });
 
@@ -6998,7 +6999,8 @@
   // Already handled by vw-theme-toggle button above.
   // Restore theme from localStorage on init
   (function() {
-    var storedTheme = localStorage.getItem("vw-theme") || localStorage.getItem("theme");
+    // "theme" first: the biolang.dev header and theme-init.js use it.
+    var storedTheme = localStorage.getItem("theme") || localStorage.getItem("vw-theme");
     if (storedTheme === "light") {
       document.documentElement.classList.remove("dark");
     } else if (storedTheme === "dark") {
@@ -7354,6 +7356,7 @@
       '<tr><td>G</td><td>Jump to last row</td></tr>' +
       '<tr><td>Ctrl+G</td><td>Go to row number</td></tr>' +
       '<tr><td>Ctrl+T</td><td>Toggle transpose view</td></tr>' +
+      '<tr><td>s</td><td>Show/hide the summary beside the table</td></tr>' +
       '<tr><td>Ctrl+Shift+F</td><td>Find column by name</td></tr>' +
       '<tr><td>Ctrl+K</td><td>Focus search</td></tr>' +
       '<tr><td>Ctrl+Shift+G</td><td>Jump to coordinate</td></tr>' +
@@ -7528,27 +7531,144 @@
     });
   });
 
-  // ── Feature 1 (enhanced): Update theme toggle to save as vw-theme ──
-  // Patch the existing theme toggle to also save vw-theme
+  // ── Theme and help buttons (toolbar end and start screen) ──
   (function() {
-    var themeBtn = document.getElementById("vw-theme-toggle");
-    if (!themeBtn) return;
-    // Remove old listener by replacing the node
-    var newBtn = themeBtn.cloneNode(true);
-    themeBtn.parentNode.replaceChild(newBtn, themeBtn);
-    newBtn.addEventListener("click", function() {
-      var isDark = document.documentElement.classList.contains("dark");
-      if (isDark) {
-        document.documentElement.classList.remove("dark");
-        localStorage.setItem("vw-theme", "light");
-        localStorage.setItem("theme", "light");
-      } else {
-        document.documentElement.classList.add("dark");
-        localStorage.setItem("vw-theme", "dark");
-        localStorage.setItem("theme", "dark");
-      }
+    function syncThemeButtons() {
+      var label = document.documentElement.classList.contains("dark") ? "Switch to light theme" : "Switch to dark theme";
+      document.querySelectorAll(".vw-theme-btn").forEach(function(b) { b.setAttribute("aria-label", label); b.title = label; });
+    }
+    document.querySelectorAll(".vw-theme-btn").forEach(function(btn) {
+      btn.addEventListener("click", function() {
+        var theme = document.documentElement.classList.toggle("dark") ? "dark" : "light";
+        localStorage.setItem("vw-theme", theme);
+        localStorage.setItem("theme", theme);
+        syncThemeButtons();
+      });
+    });
+    syncThemeButtons();
+    document.querySelectorAll(".vw-help-btn").forEach(function(btn) {
+      btn.addEventListener("click", function() {
+        if (helpMenu && helpMenuButton === btn) closeHelpMenu(false); else openHelpMenu(btn);
+      });
     });
   })();
+
+  // ── Help menu and About ──
+  var HELP_WEB_URL = "https://biolang.dev/docs/tools/viewer-help";
+  var helpMenu = null, helpMenuButton = null;
+
+  function productVersion() {
+    try {
+      if (window.chrome && chrome.runtime && chrome.runtime.getManifest) return chrome.runtime.getManifest().version;
+    } catch (e) {}
+    return CURRENT_VERSION;
+  }
+
+  // The extension ships help.html beside the viewer; the web viewer uses the biolang.dev page.
+  function guideUrl(hash) {
+    return document.querySelector(".ext-header") ? "help.html" + (hash || "") : HELP_WEB_URL;
+  }
+
+  function onPointerOutsideHelpMenu(e) {
+    if (helpMenu && !helpMenu.contains(e.target) && !helpMenuButton.contains(e.target)) closeHelpMenu(false);
+  }
+
+  function closeHelpMenu(returnFocus) {
+    if (!helpMenu) return;
+    helpMenu.remove();
+    helpMenu = null;
+    document.removeEventListener("mousedown", onPointerOutsideHelpMenu, true);
+    helpMenuButton.setAttribute("aria-expanded", "false");
+    if (returnFocus) helpMenuButton.focus();
+  }
+
+  function openHelpMenu(btn) {
+    closeHelpMenu(false);
+    helpMenuButton = btn;
+    var menu = document.createElement("div");
+    menu.className = "vw-help-menu";
+    menu.id = "vw-help-menu";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "Help");
+    [
+      { label: "Keyboard shortcuts", key: "?", run: function() { showHelpOverlay(); } },
+      { label: "User guide", href: guideUrl() },
+      { label: "What\u2019s new in v" + productVersion(), href: guideUrl("#recent-changes") },
+      { label: "Report a problem", href: "https://github.com/oriclabs/biopeek/issues" },
+      null,
+      { label: "About BioPeek", run: showAbout }
+    ].forEach(function(item) {
+      if (!item) {
+        var sep = document.createElement("div");
+        sep.className = "vw-help-sep";
+        sep.setAttribute("role", "separator");
+        menu.appendChild(sep);
+        return;
+      }
+      var el = document.createElement(item.href ? "a" : "button");
+      el.className = "vw-help-item";
+      el.setAttribute("role", "menuitem");
+      el.tabIndex = -1;
+      el.textContent = item.label;
+      if (item.key) {
+        var k = document.createElement("kbd");
+        k.textContent = item.key;
+        k.setAttribute("aria-hidden", "true");
+        el.appendChild(k);
+      }
+      if (item.href) {
+        el.href = item.href;
+        el.target = "_blank";
+        el.rel = "noopener noreferrer";
+        el.addEventListener("click", function() { closeHelpMenu(false); });
+      } else {
+        el.type = "button";
+        el.addEventListener("click", function() { closeHelpMenu(false); item.run(); });
+      }
+      menu.appendChild(el);
+    });
+    menu.addEventListener("keydown", function(e) {
+      var items = Array.prototype.slice.call(menu.querySelectorAll(".vw-help-item"));
+      var i = items.indexOf(document.activeElement);
+      var go = { ArrowDown: i + 1, ArrowUp: i - 1 + items.length, Home: 0, End: items.length - 1 }[e.key];
+      if (go !== undefined) { e.preventDefault(); items[go % items.length].focus(); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeHelpMenu(true); }
+      else if (e.key === "Tab") closeHelpMenu(false);
+    });
+    document.body.appendChild(menu);
+    helpMenu = menu;
+    var r = btn.getBoundingClientRect();
+    menu.style.top = (r.bottom + 4) + "px";
+    menu.style.right = Math.max(8, window.innerWidth - r.right) + "px";
+    btn.setAttribute("aria-expanded", "true");
+    document.addEventListener("mousedown", onPointerOutsideHelpMenu, true);
+    menu.querySelector(".vw-help-item").focus();
+  }
+
+  function showAbout() {
+    var d = document.createElement("dialog");
+    d.className = "vw-about";
+    d.setAttribute("aria-labelledby", "vw-about-title");
+    d.innerHTML =
+      '<h2 id="vw-about-title">BioPeek<span class="vw-about-version">v' + escapeHtml(productVersion()) + '</span></h2>' +
+      '<p>View sequence, variant, interval and table files in your browser.</p>' +
+      '<p><strong>Your files stay on your computer.</strong> BioPeek reads them in this browser and uploads nothing.</p>' +
+      '<p>Data leaves only when you ask. Fetching an accession asks NCBI or UniProt for it. BLAST and the UCSC, Ensembl and GeneCards links send the sequence, region or gene you chose to that site. A link you open is fetched from its own server, and goes through the AllOrigins proxy only if you choose <em>Load through AllOrigins</em>.</p>' +
+      '<p class="vw-about-links">' +
+        '<a href="https://github.com/oriclabs/biopeek" target="_blank" rel="noopener noreferrer">Source code</a>' +
+        '<a href="https://github.com/oriclabs/biopeek/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT licence</a>' +
+        '<a href="https://biolang.dev" target="_blank" rel="noopener noreferrer">biolang.dev</a>' +
+      '</p>' +
+      '<p>Made by Oric Labs.</p>' +
+      '<form method="dialog"><button class="vw-tbtn" autofocus>Close</button></form>';
+    d.addEventListener("close", function() {
+      d.remove();
+      if (helpMenuButton) helpMenuButton.focus();
+    });
+    d.addEventListener("click", function(e) { if (e.target === d) d.close(); });
+    document.body.appendChild(d);
+    d.showModal();
+  }
 
   // ── Feature 9 & 11 & 14: Add toolbar buttons ──────────────────
   (function() {

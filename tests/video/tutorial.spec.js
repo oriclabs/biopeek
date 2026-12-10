@@ -66,6 +66,12 @@ async function showStep(page, stepNum, totalSteps) {
 
 async function highlight(page, selector) {
   const el = page.locator(selector).first();
+  // Display options live in the Display menu: open it first.
+  const inMenu = await el.evaluate(e => !!e.closest('#vw-view-menu'));
+  if (inMenu && !(await el.isVisible())) {
+    await page.locator('#vw-view-menu-btn').click();
+    await page.waitForTimeout(300);
+  }
   await el.evaluate(el => {
     el.style.outline = '3px solid #f59e0b';
     el.style.outlineOffset = '2px';
@@ -73,6 +79,7 @@ async function highlight(page, selector) {
   });
   await page.waitForTimeout(400);
   await el.click({ force: true });
+  if (inMenu && (await page.locator('#vw-view-menu').isVisible())) await page.mouse.click(5, 5);
   await page.waitForTimeout(300);
   await el.evaluate(el => {
     el.style.outline = '';

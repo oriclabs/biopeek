@@ -6,6 +6,9 @@
 - **Example files on the start screen**: one click opens an example VCF (SNPs, indels, a multi-allelic site, FILTER failures), FASTQ, BED or GFF.
 - **Prev / Next in record details**: steps through records in the table's order after sorting and filtering; moving down the table with the keyboard updates the panel.
 - **Toolbar**: Display is a menu at every width, and number format, Wrap, # Rows, Expand INFO and Full screen moved into it. At 1280 px, Export, Share, Screenshot, NCBI, the theme switch and zoom used to be off the right edge. Table-only controls are hidden on Stats, Raw and BioLang.
+- **Summary** (was Split View, inside the Display menu) is a toggle next to the view buttons and on the `S` key, and BioPeek remembers it.
+- **Title bar**: help and the light/dark switch sit at its end, with clear sun and moon icons, and are there on the start screen too. The web viewer leaves the switch to the biolang.dev header, so the page no longer has two.
+- **Help menu** (the ? in the title bar): keyboard shortcuts, the user guide, what's new, Report a problem, and About BioPeek, which shows the version and says exactly when data leaves your computer (accession fetches, BLAST, genome-browser links, and the proxy only if chosen). Before, the guide could only be opened from the extension's popup.
 - **Proxy is a choice**: a link whose server blocks direct loading goes to AllOrigins only when you click *Load through AllOrigins*, with a warning when the link has a query string. HTTP errors are reported with their status.
 - **BioGist hand-off**: accepts links only from BioGist's Chrome and Edge store builds, and only http(s); the viewer reads `#url=`.
 - **BioLang 1.9.0** WASM in the console.

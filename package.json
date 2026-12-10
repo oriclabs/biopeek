@@ -10,7 +10,8 @@
     "test:unit": "node --test tests/unit/*.test.js",
     "test:e2e": "npm run build && playwright test tests/e2e",
     "test:visual": "npm run build && playwright test tests/visual",
-    "test": "npm run build && npm run test:unit && node --test tests/repository.test.mjs"
+    "test": "npm run build && npm run test:unit && node --test tests/repository.test.mjs",
+    "check:upgrade": "npm run build && node scripts/check-upgrade.cjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1"
