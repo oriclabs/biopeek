@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
@@ -158,4 +158,16 @@ test("the web viewer's version matches the package", async () => {
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   const js = await readFile(new URL("../src/viewer.js", import.meta.url), "utf8");
   assert.equal(js.match(/var CURRENT_VERSION = "([^"]+)"/)[1], pkg.version);
+});
+
+test("no page loads anything from another site", async () => {
+  // About promises data leaves only on request: no remote fonts, scripts or styles at load.
+  const remote = /<(?:script|link|img|iframe)\b[^>]*\b(?:src|href)=["']https?:|@import\s+url\(\s*["']?https?:|url\(\s*["']?https?:\/\/fonts\./i;
+  for (const dir of ["../dist/extension/chrome/", "../dist/extension/firefox/", "../dist/web/"]) {
+    for (const name of (await readdir(new URL(dir, import.meta.url))).filter(n => n.endsWith(".html") || n.endsWith(".css"))) {
+      const text = await readFile(new URL(dir + name, import.meta.url), "utf8");
+      const found = text.match(remote);
+      assert.equal(found, null, `${dir}${name}: ${found && found[0]}`);
+    }
+  }
 });
