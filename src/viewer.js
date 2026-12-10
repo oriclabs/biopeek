@@ -3269,6 +3269,14 @@
       }
       warn.appendChild(warnInner);
       container.appendChild(warn);
+    } else if (f.parsed.rows.length > 0 && f.parsed.columns.length > 0) {
+      // The whole file is loaded, so the per-column table needs no
+      // streaming: it is worked out from the rows in memory, exactly.
+      var colCard = document.createElement("div");
+      colCard.className = "vw-stat-card vw-column-stats";
+      colCard.style.gridColumn = "span 4";
+      renderFullStatsResults(colCard, columnStatsFromRows(f), f.parsed.columns, f.parsed.colTypes, { exact: true });
+      container.appendChild(colCard);
     }
 
     contentEl.appendChild(container);
@@ -3516,11 +3524,14 @@
     setTimeout(readNextChunk, 10);
   }
 
-  function renderFullStatsResults(container, stats, columns, colTypes) {
+  // opts.exact: every value is in memory, so medians are exact and the
+  // table is headed "Column stats" (a file that loaded whole).
+  function renderFullStatsResults(container, stats, columns, colTypes, opts) {
+    var exact = !!(opts && opts.exact);
     container.innerHTML = "";
     var header = document.createElement("div");
-    header.style.cssText = "margin:12px 0 8px;font-size:13px;font-weight:600;color:var(--vw-accent);font-family:var(--vw-sans);";
-    header.textContent = "Full-File Stats — " + stats.totalRows.toLocaleString() + " total rows (" + formatBytes(stats.fileSize) + ")";
+    header.style.cssText = "margin:" + (exact ? "0" : "12px") + " 0 8px;font-size:13px;font-weight:600;color:var(--vw-accent);font-family:var(--vw-sans);";
+    header.textContent = (exact ? "Column stats — " : "Full-File Stats — ") + stats.totalRows.toLocaleString() + " total rows (" + formatBytes(stats.fileSize) + ")";
     container.appendChild(header);
 
     var table = document.createElement("table");
@@ -3548,7 +3559,7 @@
         col.min !== undefined && col.min !== Infinity ? formatStatNum(col.min) : "-",
         col.max !== undefined && col.max !== -Infinity ? formatStatNum(col.max) : "-",
         col.mean !== undefined ? formatStatNum(col.mean) : "-",
-        col.median !== undefined ? formatStatNum(col.median) + " ~" : "-",
+        col.median !== undefined ? formatStatNum(col.median) + (exact ? "" : " ~") : "-",
         col.stdev !== undefined ? formatStatNum(col.stdev) : "-"
       ];
       vals.forEach(function(v) {
@@ -3564,8 +3575,54 @@
 
     var note = document.createElement("div");
     note.style.cssText = "font-size:10px;color:var(--vw-text-muted);margin-top:6px;font-family:var(--vw-sans);";
-    note.textContent = "Median values marked with ~ are approximated via reservoir sampling (10,000 samples). All other stats are exact.";
+    note.textContent = exact
+      ? "Worked out from every row of the file. All values are exact."
+      : "Median values marked with ~ are approximated via reservoir sampling (10,000 samples). All other stats are exact.";
     container.appendChild(note);
+  }
+
+  // The same figures as streamFullFileStats, from rows already in memory
+  // (a file that loaded whole). Medians are exact.
+  function columnStatsFromRows(f) {
+    var rows = f.parsed.rows, columns = f.parsed.columns, colTypes = f.parsed.colTypes || [];
+    var result = { totalRows: rows.length, fileSize: f.size || 0, columns: [] };
+    for (var ci = 0; ci < columns.length; ci++) {
+      var count = 0, nums = [], sum = 0, sumSq = 0, min = Infinity, max = -Infinity;
+      var uniq = new Set(), capped = false;
+      for (var ri = 0; ri < rows.length; ri++) {
+        var v = rows[ri] ? rows[ri][ci] : undefined;
+        if (v === undefined || v === null || v === "") continue;
+        count++;
+        if (colTypes[ci] === "num") {
+          var n = typeof v === "number" ? v : parseFloat(v);
+          if (!isNaN(n)) {
+            nums.push(n); sum += n; sumSq += n * n;
+            if (n < min) min = n;
+            if (n > max) max = n;
+          }
+        }
+        if (!capped) {
+          var sv = String(v);
+          if (sv.length <= 100) uniq.add(sv);
+          if (uniq.size > 10000) capped = true;
+        }
+      }
+      var col = { name: columns[ci], type: colTypes[ci], count: count, unique: capped ? ">10,000" : uniq.size };
+      if (nums.length > 0) {
+        col.numCount = nums.length;
+        col.sum = sum;
+        col.mean = sum / nums.length;
+        col.min = min;
+        col.max = max;
+        col.variance = Math.max(0, sumSq / nums.length - col.mean * col.mean);
+        col.stdev = Math.sqrt(col.variance);
+        nums.sort(function(a, b) { return a - b; });
+        var mid = Math.floor(nums.length / 2);
+        col.median = nums.length % 2 === 0 ? (nums[mid - 1] + nums[mid]) / 2 : nums[mid];
+      }
+      result.columns.push(col);
+    }
+    return result;
   }
 
   function formatStatNum(n) {
