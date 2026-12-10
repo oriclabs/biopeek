@@ -1282,6 +1282,7 @@
               validateParsed(fullParsed, entry.name);
               entry.parsed = fullParsed;
               entry.truncated = false;
+              entry._loadedInFull = true;
               entry.text = reader.result.length <= 10 * 1024 * 1024 ? reader.result : null;
               entry.rawPreview = reader.result.substring(0, 500000);
               entry._previewLines = null;
@@ -1301,6 +1302,7 @@
           validateParsed(fullParsed, entry.name);
           entry.parsed = fullParsed;
           entry.truncated = false;
+          entry._loadedInFull = true;
           entry.text = entry._fullText.length <= 10 * 1024 * 1024 ? entry._fullText : null;
           entry.rawPreview = entry._fullText.substring(0, 500000);
           entry._fullText = null;
@@ -1346,6 +1348,7 @@
             validateParsed(fullParsed, entry.name);
             entry.parsed = fullParsed;
             entry.truncated = false;
+            entry._loadedInFull = true;
             entry._previewLines = null;
             entry._totalLines = null;
             entry.text = reader.result.length <= 10 * 1024 * 1024 ? reader.result : null;
@@ -2946,14 +2949,17 @@
     var colors = ["#7c3aed", "#22d3ee", "#34d399", "#fbbf24", "#f87171", "#a78bfa"];
     f.parsed.columns.forEach(function(col, ci) {
       if (f.parsed.colTypes[ci] !== "num") return;
+      // Up to 10,000 rows spread evenly over the whole file: the first rows
+      // alone would show only the start of a sorted column (ids, positions).
       var vals = [];
-      var n = Math.min(f.parsed.rows.length, 10000);
-      for (var ri = 0; ri < n; ri++) {
-        var v = f.parsed.rows[ri][ci];
+      var total = f.parsed.rows.length;
+      var step = Math.max(1, total / 10000);
+      for (var k = 0; k < total; k += step) {
+        var v = f.parsed.rows[Math.floor(k)][ci];
         if (typeof v === "number" && !isNaN(v)) vals.push(v);
       }
       if (vals.length < 3) return;
-      charts.push({ col: col, svg: svgHistogram(vals, { color: colors[charts.length % colors.length], label: col }) });
+      charts.push({ col: col, sampled: step > 1, svg: svgHistogram(vals, { color: colors[charts.length % colors.length], label: col }) });
     });
     return charts;
   }
@@ -3173,15 +3179,18 @@
     if (f.parsed.format === "csv" || f.parsed.format === "tsv") {
       var numCharts = svgNumericColumns(f);
       numCharts.slice(0, 4).forEach(function(nc) {
-        addChartCard(container, nc.col + " Distribution", nc.svg, 2);
+        addChartCard(container, nc.col + " Distribution" + (nc.sampled ? " (10,000 rows sampled evenly)" : ""), nc.svg, 2);
       });
     }
 
     // Feature 8: Stats comparison across tabs
     renderStatsComparison(container, f.parsed.format);
 
-    // Truncated warning + full-file stats button
-    if (f.truncated) {
+    // Truncated warning + full-file stats button. A file loaded in full after
+    // a preview keeps the card: the stats above then cover every record, but
+    // the per-column table (count, unique, min, max, median, stdev) is only
+    // here, so it stays, along with any table already computed.
+    if (f.truncated || f._loadedInFull) {
       var warn = document.createElement("div");
       warn.className = "vw-stat-card";
       warn.style.cssText = "border-color:var(--vw-amber);grid-column:span 4;";
@@ -3190,18 +3199,22 @@
 
       var warnInner = document.createElement("div");
       var loadedBytes = f.parsed._streaming ? STREAM_PREVIEW_BYTES : MAX_PREVIEW;
-      var isReallyPartial = loadedBytes < f.size;
-      warnInner.innerHTML = '<div class="vw-stat-label" style="color:var(--vw-amber)">' +
-        (isReallyPartial ? 'Partial Load (first ' + formatBytes(loadedBytes) + ' of ' + formatBytes(f.size) + ')' : 'Loaded') +
+      var isReallyPartial = f.truncated && loadedBytes < f.size;
+      if (f._loadedInFull) warn.style.borderColor = "var(--vw-border)";
+      warnInner.innerHTML = '<div class="vw-stat-label" style="color:' + (f._loadedInFull ? 'var(--vw-text-dim)' : 'var(--vw-amber)') + '">' +
+        (isReallyPartial ? 'Partial Load (first ' + formatBytes(loadedBytes) + ' of ' + formatBytes(f.size) + ')' : f._loadedInFull ? 'Loaded in full (' + formatBytes(f.size) + ')' : 'Loaded') +
         '</div>' +
         '<div style="font-size:13px;color:var(--vw-text-dim);margin:6px 0">' + loadedRows + ' records loaded' +
-        (isReallyPartial ? ' — stats above reflect only the loaded portion.' : '.') + '</div>';
+        (isReallyPartial ? ' — stats above reflect only the loaded portion.' : f._loadedInFull ? ' — stats above cover the whole file.' : '.') + '</div>';
 
       // Full-file stats button (only if we have the File reference)
       if (f.fileRef) {
         // Show existing full stats if already computed
         if (f._fullStats) {
-          renderFullStatsResults(warnInner, f._fullStats, f.parsed.columns, f.parsed.colTypes);
+          // Its own box: the renderer empties the container it is given.
+          var doneDiv = document.createElement("div");
+          warnInner.appendChild(doneDiv);
+          renderFullStatsResults(doneDiv, f._fullStats, f.parsed.columns, f.parsed.colTypes);
         } else {
           var btnRow = document.createElement("div");
           btnRow.style.cssText = "display:flex;align-items:center;gap:12px;margin-top:8px;";
@@ -6214,7 +6227,7 @@
   });
 
   // ── Version update banner ─────────────────────────────────────
-  var CURRENT_VERSION = "1.4.0";
+  var CURRENT_VERSION = "1.4.1";
   var lastSeenVersion = store.get("vw-last-version");
   var isReturningUser = store.get("vw-install-dismissed") || store.get("theme") || store.get("vw-row-detail");
   if (lastSeenVersion !== CURRENT_VERSION && isReturningUser) {

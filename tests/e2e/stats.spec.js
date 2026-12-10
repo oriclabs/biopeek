@@ -104,3 +104,54 @@ test.describe('Statistics view tests', () => {
   });
 
 });
+
+// A file over the streaming threshold (10 MB) opens as a preview. Loading
+// all of it removes the partial-load warning, but the per-column table
+// lives only in that card, so the card must stay, worded for a full load.
+test.describe('Full-file stats after loading every record', () => {
+  const ROWS = 30000;
+  function bigCsv() {
+    const lines = ['id,gene,score,note'];
+    for (let i = 0; i < ROWS; i++) lines.push(`${i},G${i % 500},${(i % 1000) / 10},${'x'.repeat(380)}`);
+    return { name: 'big.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n') + '\n') };
+  }
+  async function openBig(page) {
+    await openViewer(page);
+    await page.locator('#vw-file-input').setInputFiles(bigCsv());
+    await page.waitForSelector('#vw-workspace.active', { timeout: 30000 });
+    await page.locator('#vw-view-stats').click();
+    await expect(page.getByText(/^Partial Load \(first 5\.0 MB of/)).toBeVisible({ timeout: 30000 });
+  }
+  async function loadAll(page) {
+    await page.getByRole('button', { name: 'Load All Records' }).click();
+    await expect(page.getByText(/^Loaded in full \(/)).toBeVisible({ timeout: 60000 });
+    await expect(page.getByText(/Partial Load/)).toHaveCount(0);
+    await expect(page.getByText(`${ROWS.toLocaleString('en-US')} records loaded — stats above cover the whole file.`)).toBeVisible();
+  }
+
+  test('a table computed before loading stays', async ({ page }) => {
+    await openBig(page);
+    await page.getByRole('button', { name: 'Compute Full-File Stats' }).click();
+    const header = page.getByText(`Full-File Stats — ${ROWS.toLocaleString('en-US')} total rows`);
+    await expect(header).toBeVisible({ timeout: 60000 });
+    await loadAll(page);
+    await expect(header).toBeVisible();
+  });
+
+  test('histograms sample the whole file, not just its first rows', async ({ page }) => {
+    await openBig(page);
+    await loadAll(page);
+    await expect(page.getByText('id Distribution (10,000 rows sampled evenly)')).toBeVisible();
+    // ids run 0..29,999; the top of the axis must be near the end, not ~9,999.
+    const labels = await page.locator('svg text').allTextContents();
+    const top = Math.max(...labels.map(Number).filter((n) => Number.isFinite(n)));
+    expect(top).toBeGreaterThan(25000);
+  });
+
+  test('the table can still be computed after loading', async ({ page }) => {
+    await openBig(page);
+    await loadAll(page);
+    await page.getByRole('button', { name: 'Compute Full-File Stats' }).click();
+    await expect(page.getByText(`Full-File Stats — ${ROWS.toLocaleString('en-US')} total rows`)).toBeVisible({ timeout: 60000 });
+  });
+});
