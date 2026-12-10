@@ -1242,7 +1242,14 @@
 
   // ── View rendering ─────────────────────────────────────────────
   var diffMode = false;
+  function syncModeButtons() {
+    var tb = document.getElementById("vw-transpose-btn");
+    if (tb) { tb.classList.toggle("active", !!transposeMode); tb.setAttribute("aria-pressed", transposeMode ? "true" : "false"); }
+    var hb = document.getElementById("vw-highlight-btn");
+    if (hb) { hb.classList.toggle("active", !!highlightRule); hb.setAttribute("aria-pressed", highlightRule ? "true" : "false"); }
+  }
   function renderView() {
+    syncModeButtons();
     if (diffMode) {
       diffMode = false;
       var db = document.getElementById("vw-diff-btn");
@@ -1656,6 +1663,16 @@
       showUniqueValuesPopup(f, colIndex, colName);
     });
     actions.appendChild(uniqBtn);
+
+    // The column's distribution and summary in the side panel
+    var statsBtn = document.createElement("button");
+    statsBtn.textContent = "Column stats";
+    statsBtn.style.cssText = uniqBtn.style.cssText;
+    statsBtn.addEventListener("click", function() {
+      drop.remove();
+      showColumnSidebar(f, colIndex);
+    });
+    actions.appendChild(statsBtn);
 
     // IGV/UCSC link for genomic columns
     var colNameLower = colName.toLowerCase();
@@ -6093,7 +6110,7 @@
     document.getElementById("vw-share-copy").addEventListener("click", function() {
       navigator.clipboard.writeText(shareUrl).then(function() {
         document.getElementById("vw-share-copy").textContent = "Copied!";
-        setTimeout(function() { document.getElementById("vw-share-copy").textContent = "Copy to clipboard"; }, 2000);
+        setTimeout(function() { var c = document.getElementById("vw-share-copy"); if (c) c.textContent = "Copy to clipboard"; }, 2000);
       });
     });
   }
@@ -6269,19 +6286,6 @@
   // We'll update diff button visibility in updateToolbar instead
 
   // Column sidebar: intercept double-click on column headers
-  document.addEventListener("dblclick", function(e) {
-    var th = e.target.closest && e.target.closest(".vw-table th");
-    if (!th) return;
-    var f = files[activeTab];
-    if (!f) return;
-    var idx = Array.prototype.indexOf.call(th.parentNode.children, th);
-    // Adjust for bookmark column
-    if (bookmarkMode) idx--;
-    if (idx >= 0 && idx < f.parsed.columns.length) {
-      showColumnSidebar(f, idx);
-    }
-  });
-
   // ── Notices ──────────────────────────────────────────────────
   // Short messages (an update, installing, restoring a session) in a box at
   // the bottom right, one at a time, instead of bars that push the page down.
@@ -6428,7 +6432,13 @@
   // Drag and drop
   // Global keyboard shortcuts
   document.addEventListener("keydown", function(e) {
-    if (e.key === "Escape") { closeDetailPanel(); closeHelpOverlay(); closeContextMenu(); var csp = document.getElementById("vw-colsearch"); if (csp) csp.remove(); }
+    if (e.key === "Escape") {
+      closeDetailPanel(); closeHelpOverlay(); closeContextMenu();
+      ["vw-colsearch", "vw-fastq-qc-panel", "vw-vcf-density-panel", "vw-vcf-filter-panel"].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (el) el.remove();
+      });
+    }
     if (e.key === "?" && e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") {
       e.preventDefault();
       showHelpOverlay();
@@ -6553,7 +6563,7 @@
   // View mode buttons (with transition animation - Feature 9)
   ["table", "stats", "raw", "console"].forEach(function(v) {
     document.getElementById("vw-view-" + v).addEventListener("click", function() {
-      if (currentView === v) return;
+      if (currentView === v && !diffMode) return;
       currentView = v;
       document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.remove("active"); });
       document.querySelector('.vw-tbtn[data-view="' + v + '"]').classList.add("active");
@@ -6729,7 +6739,7 @@
     var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console" };
     if (viewMap[e.key] && activeTab >= 0) {
       var v = viewMap[e.key];
-      if (currentView === v) return;
+      if (currentView === v && !diffMode) return;
       currentView = v;
       document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.remove("active"); });
       document.querySelector('.vw-tbtn[data-view="' + v + '"]').classList.add("active");
@@ -7659,6 +7669,7 @@
 
   // ── Feature 18: Cell Editing ──────────────────────────────────
   document.addEventListener("dblclick", function(e) {
+    if (diffMode) return; // a Diff cell is not a cell of the open file
     var td = e.target.closest && e.target.closest(".vw-table td");
     if (!td) return;
     var th = e.target.closest && e.target.closest(".vw-table th");
@@ -8909,6 +8920,7 @@
 
     // Listen for double-click on table cells
     document.addEventListener("dblclick", function(e) {
+      if (diffMode) return;
       var td = e.target.closest && e.target.closest("td");
       if (!td) return;
       var table = td.closest(".vw-table");

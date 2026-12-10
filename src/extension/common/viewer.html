@@ -161,6 +161,8 @@
     .vw-vi-icon { width:18px;text-align:center;flex-shrink:0; }
     .vw-vi-check { margin-left:auto;color:var(--vw-green);font-size:11px;opacity:0; }
     .vw-vi-check.on { opacity:1; }
+    /* A Display-menu toggle that is on (Transpose, Wrap, # Rows, 1,234, Fullscreen, Highlight). */
+    #vw-view-menu .vw-view-item.active { color:var(--vw-amber);background:rgba(251,191,36,0.1); }
     .vw-view-active { border-color:var(--vw-amber) !important;color:var(--vw-amber) !important;background:rgba(251,191,36,0.1) !important; }
     /* A control that does nothing in the current view (Stats, Raw, BioLang) is hidden. */
     .vw-off-view { display:none !important; }
@@ -461,7 +463,7 @@
       <!-- Column histogram sidebar -->
       <div class="vw-col-sidebar" id="vw-col-sidebar">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--vw-border)">
-          <span style="font-family:var(--vw-sans);font-size:12px;font-weight:600;color:var(--vw-accent)">Column Stats</span>
+          <span id="vw-col-sidebar-title" style="font-family:var(--vw-sans);font-size:12px;font-weight:600;color:var(--vw-accent)">Column Stats</span>
           <button id="vw-col-sidebar-close" style="background:none;border:none;color:var(--vw-text-muted);cursor:pointer;font-size:16px">&times;</button>
         </div>
         <div id="vw-col-sidebar-body" style="flex:1;overflow-y:auto;padding:12px 14px"></div>

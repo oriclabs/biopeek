@@ -5,6 +5,11 @@
 ### Changed
 - **No more bars across the top.** The update message, the offer to install and the offer to reopen your last file are now small notices in the bottom-right corner, one at a time, so they no longer push the page down. The update notice links to what's new and closes by itself after 15 seconds.
 - **Diff is an on/off button.** Clicking it again goes back to the table, and it shows when it's on. Selecting rows no longer makes the toolbar's Diff button disappear (the Diff Rows button used the same id and removed it).
+- **Display menu toggles show when they're on**: Transpose, Wrap, # Rows, 1,234, Fullscreen and Highlight (while a rule is set). Transpose stays right after Ctrl+T or undo.
+- **Table (or key 1) leaves Diff.** It did nothing while the Diff showed, as Table still counted as the current view.
+- **Double-clicking in the Diff table no longer edits the open file.** The cell editor took the Diff cell's position and changed a different cell of the file.
+- **Column stats** is in each column's menu (the filter icon). The side panel opened only on double-clicking a header, which never happened because the first click sorts and redraws the table; it would also have shown the next column. In the extension it failed outright (a missing element).
+- **Escape closes the FASTQ QC, VCF density and VCF filter panels.**
 - **The web app's Help links to its own guide** (peek.biolang.dev/help.html), the same one the extension ships, so "What's new" opens the changes for the version you're running. It linked to the biolang.dev page, whose version history stopped at 1.3.0.
 - **No feedback bar** at the top of the web app. Its link, to report a problem or suggest a feature, is in the Help menu and now also in About.
 - **Install BioPeek** is in the Help menu whenever the browser can install the web app, so dismissing the install bar no longer hides it for good.
