@@ -1015,7 +1015,7 @@
         warnings.map(function(w) { return '<li>' + escapeHtml(w) + '</li>'; }).join("") +
       '</ul>' +
       '<button style="margin-top:8px;padding:3px 12px;border-radius:6px;border:1px solid var(--vw-border);' +
-        'background:var(--vw-panel);color:var(--vw-text-dim);cursor:pointer;font-size:11px;font-family:var(--vw-sans)" ' +
+        'background:var(--vw-panel);color:var(--vw-text-dim);cursor:pointer;font-size:12px;font-family:var(--vw-sans)" ' +
         '">Dismiss</button>';
     document.body.appendChild(warnDiv);
     warnDiv.querySelector("button").addEventListener("click", function() { warnDiv.remove(); });
@@ -1047,7 +1047,7 @@
       var rcLabel = rc < 1000 ? String(rc) : rc < 1000000 ? (rc / 1000).toFixed(rc < 10000 ? 1 : 0) + "K" : (rc / 1000000).toFixed(1) + "M";
       var displayName = f.displayName || f.name;
       tab.innerHTML = '<span class="vw-tab-icon">' + info.icon + '</span>' +
-        '<span class="vw-tab-label">' + escapeHtml(displayName) + ' <span style="color:var(--vw-text-muted);font-size:10px">(' + rcLabel + ')</span></span>' +
+        '<span class="vw-tab-label">' + escapeHtml(displayName) + ' <span style="color:var(--vw-text-muted);font-size:12px">(' + rcLabel + ')</span></span>' +
         '<span class="vw-tab-close" data-idx="' + i + '">&times;</span>';
       // Feature 2: Tab tooltip with file info
       var colCount = f.parsed.columns ? f.parsed.columns.length : 0;
@@ -1072,7 +1072,7 @@
           var input = document.createElement("input");
           input.type = "text";
           input.value = curName;
-          input.style.cssText = "width:100px;font-size:11px;padding:1px 4px;border:1px solid var(--vw-accent);border-radius:3px;background:var(--vw-tab-bg);color:var(--vw-text);outline:none;font-family:var(--vw-sans);";
+          input.style.cssText = "width:100px;font-size:12px;padding:1px 4px;border:1px solid var(--vw-accent);border-radius:3px;background:var(--vw-tab-bg);color:var(--vw-text);outline:none;font-family:var(--vw-sans);";
           input.addEventListener("click", function(ev) { ev.stopPropagation(); });
           input.addEventListener("dblclick", function(ev) { ev.stopPropagation(); });
           lbl.textContent = "";
@@ -1439,7 +1439,7 @@
 
     // Transpose indicator
     var notice = document.createElement("div");
-    notice.style.cssText = "padding:6px 12px;font-family:var(--vw-sans);font-size:11px;color:var(--vw-accent);background:var(--vw-tab-bg);border-bottom:1px solid var(--vw-border);display:flex;justify-content:space-between;align-items:center;";
+    notice.style.cssText = "padding:6px 12px;font-family:var(--vw-sans);font-size:12px;color:var(--vw-accent);background:var(--vw-tab-bg);border-bottom:1px solid var(--vw-border);display:flex;justify-content:space-between;align-items:center;";
     notice.innerHTML = '<span>Transpose View — columns are rows (Ctrl+T to toggle)</span>' +
       '<span style="color:var(--vw-text-muted)">Showing ' + maxCols + ' of ' + rows.length + ' rows</span>';
     wrap.appendChild(notice);
@@ -1509,7 +1509,7 @@
     hdr.innerHTML = '<span style="color:var(--vw-accent);font-weight:600">' + escapeHtml(colName) + '</span>';
     var clearBtn = document.createElement("button");
     clearBtn.textContent = "Clear";
-    clearBtn.style.cssText = "background:none;border:none;color:var(--vw-text-dim);cursor:pointer;font-size:11px;padding:2px 6px;";
+    clearBtn.style.cssText = "background:none;border:none;color:var(--vw-text-dim);cursor:pointer;font-size:12px;padding:2px 6px;";
     clearBtn.addEventListener("click", function() {
       delete colFilters[colIndex];
       drop.remove();
@@ -1524,7 +1524,7 @@
 
     var hideBtn = document.createElement("button");
     hideBtn.textContent = "Hide column";
-    hideBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:10px;";
+    hideBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:12px;";
     hideBtn.addEventListener("click", function() {
       pushUndo();
       if (!hiddenCols[activeTab]) hiddenCols[activeTab] = new Set();
@@ -1538,7 +1538,7 @@
       // Quick histogram popup
       var chartBtn = document.createElement("button");
       chartBtn.textContent = "Chart";
-      chartBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-cyan);cursor:pointer;font-size:10px;";
+      chartBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-cyan);cursor:pointer;font-size:12px;";
       chartBtn.addEventListener("click", function() {
         var vals = [];
         for (var ri = 0; ri < f.parsed.rows.length; ri++) {
@@ -1552,7 +1552,7 @@
 
       var histBtn = document.createElement("button");
       histBtn.textContent = "Quick Histogram";
-      histBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-green);cursor:pointer;font-size:10px;";
+      histBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-green);cursor:pointer;font-size:12px;";
       histBtn.addEventListener("click", function() {
         drop.remove();
         showQuickHistogram(f, colIndex);
@@ -1562,7 +1562,7 @@
       var heatBtn = document.createElement("button");
       var isHeat = heatmapCols[colIndex] && heatmapCols[colIndex].enabled;
       heatBtn.textContent = isHeat ? "Remove heatmap" : "Heatmap";
-      heatBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:" + (isHeat ? "var(--vw-green)" : "var(--vw-text)") + ";cursor:pointer;font-size:10px;";
+      heatBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:" + (isHeat ? "var(--vw-green)" : "var(--vw-text)") + ";cursor:pointer;font-size:12px;";
       heatBtn.addEventListener("click", function() {
         if (isHeat) {
           delete heatmapCols[colIndex];
@@ -1585,7 +1585,7 @@
     // Feature 4: Pin/Unpin column
     var pinBtn = document.createElement("button");
     pinBtn.textContent = pinnedCols.has(colIndex) ? "Unpin column" : "Pin column";
-    pinBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:10px;";
+    pinBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:12px;";
     pinBtn.addEventListener("click", function() {
       if (pinnedCols.has(colIndex)) pinnedCols.delete(colIndex);
       else pinnedCols.add(colIndex);
@@ -1597,7 +1597,7 @@
     // Feature 19: Column type override
     var typeNumBtn = document.createElement("button");
     typeNumBtn.textContent = "Treat as Number";
-    typeNumBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-cyan);cursor:pointer;font-size:10px;";
+    typeNumBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-cyan);cursor:pointer;font-size:12px;";
     typeNumBtn.addEventListener("click", function() {
       pushUndo();
       f.parsed.colTypes[colIndex] = "num";
@@ -1615,7 +1615,7 @@
 
     var typeTextBtn = document.createElement("button");
     typeTextBtn.textContent = "Treat as Text";
-    typeTextBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:10px;";
+    typeTextBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:12px;";
     typeTextBtn.addEventListener("click", function() {
       pushUndo();
       f.parsed.colTypes[colIndex] = "str";
@@ -1632,7 +1632,7 @@
 
     var grpBtn = document.createElement("button");
     grpBtn.textContent = groupByCol === colIndex ? "Ungroup" : "Group by";
-    grpBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:10px;";
+    grpBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:12px;";
     grpBtn.addEventListener("click", function() {
       groupByCol = groupByCol === colIndex ? -1 : colIndex;
       currentPage = 0;
@@ -1644,7 +1644,7 @@
     // Feature 7: Copy entire column values
     var copyColBtn = document.createElement("button");
     copyColBtn.textContent = "Copy column";
-    copyColBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:10px;";
+    copyColBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:12px;";
     copyColBtn.addEventListener("click", function() {
       var filtered = getFilteredRows(f);
       var vals = filtered.map(function(item) { return String(item.row[colIndex]); });
@@ -1657,7 +1657,7 @@
     // Feature 8: Show unique values
     var uniqBtn = document.createElement("button");
     uniqBtn.textContent = "Unique values";
-    uniqBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-accent);cursor:pointer;font-size:10px;";
+    uniqBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-accent);cursor:pointer;font-size:12px;";
     uniqBtn.addEventListener("click", function() {
       drop.remove();
       showUniqueValuesPopup(f, colIndex, colName);
@@ -1679,7 +1679,7 @@
     if (colNameLower === "chrom" || colNameLower === "chr" || colNameLower === "#chrom") {
       var ucscBtn = document.createElement("button");
       ucscBtn.textContent = "UCSC Browser";
-      ucscBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-cyan);cursor:pointer;font-size:10px;";
+      ucscBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-cyan);cursor:pointer;font-size:12px;";
       ucscBtn.addEventListener("click", function() {
         var row = f.parsed.rows[0];
         if (row) {
@@ -1711,7 +1711,7 @@
     computeOpts.forEach(function(opt) {
       var btn = document.createElement("button");
       btn.textContent = opt.label;
-      btn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-green);cursor:pointer;font-size:10px;";
+      btn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-green);cursor:pointer;font-size:12px;";
       btn.addEventListener("click", function() { pushUndo(); addComputedColumn(f, opt.type, colIndex); drop.remove(); });
       actions.appendChild(btn);
     });
@@ -1722,7 +1722,7 @@
     if (hiddenCols[activeTab] && hiddenCols[activeTab].size > 0) {
       var restoreBtn = document.createElement("button");
       restoreBtn.textContent = "Show all " + hiddenCols[activeTab].size + " hidden cols";
-      restoreBtn.style.cssText = "background:none;border:none;color:var(--vw-accent);cursor:pointer;font-size:10px;padding:0 4px 6px;text-decoration:underline;";
+      restoreBtn.style.cssText = "background:none;border:none;color:var(--vw-accent);cursor:pointer;font-size:12px;padding:0 4px 6px;text-decoration:underline;";
       restoreBtn.addEventListener("click", function() {
         hiddenCols[activeTab] = new Set();
         drop.remove();
@@ -1762,7 +1762,7 @@
       text.title = val;
       label.appendChild(text);
       var cnt = document.createElement("span");
-      cnt.style.cssText = "color:var(--vw-text-muted);font-size:10px;font-family:var(--vw-mono);";
+      cnt.style.cssText = "color:var(--vw-text-muted);font-size:12px;font-family:var(--vw-mono);";
       cnt.textContent = count.toLocaleString();
       label.appendChild(cnt);
       list.appendChild(label);
@@ -2026,7 +2026,7 @@
     }
     var summaryTr = document.createElement("tr");
     summaryTr.className = "vw-summary-row";
-    summaryTr.style.cssText = "background:var(--vw-tab-bg);font-size:10px;color:var(--vw-text-dim);border-bottom:2px solid var(--vw-border);position:sticky;top:30px;z-index:3;";
+    summaryTr.style.cssText = "background:var(--vw-tab-bg);font-size:12px;color:var(--vw-text-dim);border-bottom:2px solid var(--vw-border);position:sticky;top:30px;z-index:3;";
     if (bookmarkMode) {
       var sTd = document.createElement("td");
       sTd.style.width = "30px";
@@ -2143,7 +2143,7 @@
           grpRow.style.cssText = "background:var(--vw-tab-bg);border-top:2px solid var(--vw-accent);";
           var grpTd = document.createElement("td");
           grpTd.colSpan = visibleColCount;
-          grpTd.style.cssText = "padding:4px 12px;font-family:var(--vw-sans);font-size:11px;font-weight:600;color:var(--vw-accent);";
+          grpTd.style.cssText = "padding:4px 12px;font-family:var(--vw-sans);font-size:12px;font-weight:600;color:var(--vw-accent);";
           grpTd.textContent = f.parsed.columns[groupByCol] + ": " + grpVal + " (" + (grpCounts[grpVal] || 0) + " rows)";
           grpRow.appendChild(grpTd);
           tbody.appendChild(grpRow);
@@ -2269,7 +2269,7 @@
               var color = q >= 30 ? "#4ade80" : q >= 20 ? "#fbbf24" : "#f87171";
               qualBar += '<span style="display:inline-block;width:3px;height:12px;background:' + color + ';margin:0 0.5px;border-radius:1px" title="Q' + q + '"></span>';
             }
-            td.innerHTML = '<div style="display:flex;align-items:center;gap:4px"><span style="font-size:10px;color:var(--vw-text-muted)">' + qstr.length + 'bp</span><span>' + qualBar + '</span></div>';
+            td.innerHTML = '<div style="display:flex;align-items:center;gap:4px"><span style="font-size:12px;color:var(--vw-text-muted)">' + qstr.length + 'bp</span><span>' + qualBar + '</span></div>';
           } else {
             td.innerHTML = colorQuality(qstr.substring(0, 80)) + (qstr.length > 80 ? '<span style="color:var(--vw-text-muted)">...</span>' : '');
           }
@@ -2350,7 +2350,7 @@
       pagBar.className = "vw-pagination";
       pagBar.style.cssText = "display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 12px;font-family:var(--vw-sans);font-size:12px;color:var(--vw-text-dim);border-top:1px solid var(--vw-border);";
 
-      var btnStyle = "background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:3px 10px;color:var(--vw-text);cursor:pointer;font-size:11px;";
+      var btnStyle = "background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:3px 10px;color:var(--vw-text);cursor:pointer;font-size:12px;";
 
       var firstBtn = document.createElement("button");
       firstBtn.textContent = "⏮ First";
@@ -2394,7 +2394,7 @@
       sizeLabel.style.marginLeft = "12px";
       pagBar.appendChild(sizeLabel);
       var sizeSelect = document.createElement("select");
-      sizeSelect.style.cssText = "background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:2px 4px;color:var(--vw-text);font-size:11px;";
+      sizeSelect.style.cssText = "background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:2px 4px;color:var(--vw-text);font-size:12px;";
       [50, 100, 250, 500, 1000].forEach(function(n) {
         var opt = document.createElement("option");
         opt.value = n;
@@ -2414,7 +2414,7 @@
         var mmToggle = document.createElement("button");
         mmToggle.textContent = showMinimap ? "Hide Map" : "Map";
         mmToggle.title = "Toggle row density minimap";
-        mmToggle.style.cssText = "background:" + (showMinimap ? "var(--vw-accent)" : "var(--vw-tab-bg)") + ";border:1px solid var(--vw-border);border-radius:4px;padding:3px 8px;color:var(--vw-text);cursor:pointer;font-size:11px;margin-left:8px;";
+        mmToggle.style.cssText = "background:" + (showMinimap ? "var(--vw-accent)" : "var(--vw-tab-bg)") + ";border:1px solid var(--vw-border);border-radius:4px;padding:3px 8px;color:var(--vw-text);cursor:pointer;font-size:12px;margin-left:8px;";
         mmToggle.addEventListener("click", function() {
           showMinimap = !showMinimap;
           renderView();
@@ -2433,7 +2433,7 @@
         jumpInput.min = 1;
         jumpInput.max = totalPages;
         jumpInput.value = currentPage + 1;
-        jumpInput.style.cssText = "width:60px;background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:2px 4px;color:var(--vw-text);font-size:11px;text-align:center;";
+        jumpInput.style.cssText = "width:60px;background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:2px 4px;color:var(--vw-text);font-size:12px;text-align:center;";
         jumpInput.addEventListener("keydown", function(e) {
           if (e.key === "Enter") {
             var pg = parseInt(this.value) - 1;
@@ -2845,7 +2845,7 @@
     var sorted = Object.entries(counts).sort(function(a, b) { return b[1] - a[1]; }).slice(0, topN);
 
     var table = document.createElement("table");
-    table.style.cssText = "width:100%;font-size:11px;font-family:var(--vw-mono);border-collapse:collapse;";
+    table.style.cssText = "width:100%;font-size:12px;font-family:var(--vw-mono);border-collapse:collapse;";
     table.innerHTML = '<thead><tr><th style="text-align:left;padding:2px 6px;color:var(--vw-text-dim);border-bottom:1px solid var(--vw-border)">K-mer</th>' +
       '<th style="text-align:right;padding:2px 6px;color:var(--vw-text-dim);border-bottom:1px solid var(--vw-border)">Count</th>' +
       '<th style="text-align:right;padding:2px 6px;color:var(--vw-text-dim);border-bottom:1px solid var(--vw-border)">Freq %</th>' +
@@ -3256,7 +3256,7 @@
           // Progress bar (hidden initially)
           var progWrap = document.createElement("div");
           progWrap.style.cssText = "display:none;margin-top:10px;";
-          progWrap.innerHTML = '<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--vw-text-dim);margin-bottom:4px"><span id="vw-fullstats-phase">Streaming...</span><span id="vw-fullstats-pct">0%</span></div>' +
+          progWrap.innerHTML = '<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--vw-text-dim);margin-bottom:4px"><span id="vw-fullstats-phase">Streaming...</span><span id="vw-fullstats-pct">0%</span></div>' +
             '<div style="height:4px;background:var(--vw-border);border-radius:2px;overflow:hidden"><div id="vw-fullstats-bar" style="height:100%;width:0%;background:var(--vw-accent);border-radius:2px;transition:width 0.2s"></div></div>';
           warnInner.appendChild(progWrap);
 
@@ -3558,13 +3558,13 @@
     container.appendChild(header);
 
     var table = document.createElement("table");
-    table.style.cssText = "width:100%;border-collapse:collapse;font-family:var(--vw-mono);font-size:11px;";
+    table.style.cssText = "width:100%;border-collapse:collapse;font-family:var(--vw-mono);font-size:12px;";
     var thead = document.createElement("thead");
     var htr = document.createElement("tr");
     ["Column", "Type", "Count", "Unique", "Min", "Max", "Mean", "Median", "Stdev"].forEach(function(h) {
       var th = document.createElement("th");
       th.textContent = h;
-      th.style.cssText = "text-align:left;padding:4px 8px;border-bottom:2px solid var(--vw-border);color:var(--vw-text-dim);font-size:10px;";
+      th.style.cssText = "text-align:left;padding:4px 8px;border-bottom:2px solid var(--vw-border);color:var(--vw-text-dim);font-size:12px;";
       htr.appendChild(th);
     });
     thead.appendChild(htr);
@@ -3597,7 +3597,7 @@
     container.appendChild(table);
 
     var note = document.createElement("div");
-    note.style.cssText = "font-size:10px;color:var(--vw-text-muted);margin-top:6px;font-family:var(--vw-sans);";
+    note.style.cssText = "font-size:12px;color:var(--vw-text-muted);margin-top:6px;font-family:var(--vw-sans);";
     note.textContent = exact
       ? "Worked out from every row of the file. All values are exact."
       : "Median values marked with ~ are approximated via reservoir sampling (10,000 samples). All other stats are exact.";
@@ -4074,7 +4074,7 @@
     var strip = document.createElement("div");
     strip.className = "vw-chrom-strip";
     var label = document.createElement("span");
-    label.style.cssText = "font-family:var(--vw-sans);font-size:10px;font-weight:600;color:var(--vw-text-muted);text-transform:uppercase;letter-spacing:0.5px;white-space:nowrap;margin-right:4px;";
+    label.style.cssText = "font-family:var(--vw-sans);font-size:12px;font-weight:600;color:var(--vw-text-muted);text-transform:uppercase;letter-spacing:0.5px;white-space:nowrap;margin-right:4px;";
     label.textContent = f.parsed.format === "sam" ? "Chroms" : "Regions";
     strip.appendChild(label);
 
@@ -4713,7 +4713,7 @@
       if (flag & 2048) parts.push('<span class="flag-secondary">supplementary</span>');
       if (flag & 16) parts.push('reverse');
     }
-    return flag + (parts.length ? ' <span style="font-size:10px;color:var(--vw-text-muted)">(' + parts.join(", ") + ')</span>' : '');
+    return flag + (parts.length ? ' <span style="font-size:12px;color:var(--vw-text-muted)">(' + parts.join(", ") + ')</span>' : '');
   }
 
   function colorFilter(val) {
@@ -5222,12 +5222,12 @@
 
       // Top 15 values
       unique.sort(function(a, b) { return freq[b] - freq[a]; });
-      var topHtml = '<div style="margin-top:8px"><div style="font-family:var(--vw-sans);font-size:10px;color:var(--vw-text-dim);text-transform:uppercase;font-weight:600;margin-bottom:4px">Top Values</div>';
+      var topHtml = '<div style="margin-top:8px"><div style="font-family:var(--vw-sans);font-size:12px;color:var(--vw-text-dim);text-transform:uppercase;font-weight:600;margin-bottom:4px">Top Values</div>';
       unique.slice(0, 15).forEach(function(v) {
         var pct = (freq[v] / values.length * 100).toFixed(1);
         topHtml += '<div class="vw-col-top-val"><span>' + escapeHtml(v) + '</span><span>' + freq[v] + ' (' + pct + '%)</span></div>';
       });
-      if (unique.length > 15) topHtml += '<div style="color:var(--vw-text-muted);font-size:10px;padding-top:4px">...and ' + (unique.length - 15) + ' more</div>';
+      if (unique.length > 15) topHtml += '<div style="color:var(--vw-text-muted);font-size:12px;padding-top:4px">...and ' + (unique.length - 15) + ' more</div>';
       topHtml += '</div>';
       body.innerHTML = statsHtml + topHtml;
     }
@@ -5319,7 +5319,7 @@
         if (hiddenCols[activeTab] && hiddenCols[activeTab].has(ci)) return;
         var div = document.createElement("div");
         div.style.cssText = "padding:4px 8px;cursor:pointer;border-radius:4px;font-size:12px;color:var(--vw-text);display:flex;justify-content:space-between;";
-        div.innerHTML = '<span>' + escapeHtml(col) + '</span><span style="color:var(--vw-text-muted);font-size:10px">' + (f.parsed.colTypes[ci] || "text") + '</span>';
+        div.innerHTML = '<span>' + escapeHtml(col) + '</span><span style="color:var(--vw-text-muted);font-size:12px">' + (f.parsed.colTypes[ci] || "text") + '</span>';
         div.addEventListener("mouseenter", function() { div.style.background = "var(--vw-row-hover)"; });
         div.addEventListener("mouseleave", function() { div.style.background = ""; });
         div.addEventListener("click", function() {
@@ -5390,7 +5390,7 @@
     var mean = sum / values.length;
     var med = values.length % 2 === 0 ? (values[values.length / 2 - 1] + values[values.length / 2]) / 2 : values[Math.floor(values.length / 2)];
     var statsLine = document.createElement("div");
-    statsLine.style.cssText = "font-size:11px;color:var(--vw-text-dim);margin-bottom:8px;font-family:var(--vw-mono);";
+    statsLine.style.cssText = "font-size:12px;color:var(--vw-text-dim);margin-bottom:8px;font-family:var(--vw-mono);";
     var fmt = function(n) { return n.toLocaleString(undefined, {maximumFractionDigits:2}); };
     statsLine.textContent = "n=" + values.length + "  min=" + fmt(values[0]) + "  max=" + fmt(values[values.length - 1]) + "  mean=" + fmt(mean) + "  median=" + fmt(med);
     popup.appendChild(statsLine);
@@ -5446,7 +5446,7 @@
     popup.appendChild(svgHistogram(vals, { width: 480, height: 180, color: "#7c3aed", label: colName }));
 
     var stats = document.createElement("div");
-    stats.style.cssText = "font-size:11px;color:var(--vw-text-dim);margin-top:8px;font-family:var(--vw-mono);line-height:1.6;";
+    stats.style.cssText = "font-size:12px;color:var(--vw-text-dim);margin-top:8px;font-family:var(--vw-mono);line-height:1.6;";
     stats.innerHTML = "n=" + n + "  min=" + fmt(vals[0]) + "  max=" + fmt(vals[n - 1]) +
       "<br>mean=" + fmt(mean) + "  median=" + fmt(med) + "  stdev=" + fmt(stdev);
     popup.appendChild(stats);
@@ -5510,7 +5510,7 @@
 
     var headerText = 'Conditional Highlight';
     if (highlightRule) {
-      headerText += '<div style="font-size:11px;font-weight:400;color:var(--vw-green);margin-top:4px">Active: ' +
+      headerText += '<div style="font-size:12px;font-weight:400;color:var(--vw-green);margin-top:4px">Active: ' +
         escapeHtml(f.parsed.columns[highlightRule.col] || '') + ' ' +
         escapeHtml(highlightRule.op) + ' ' + escapeHtml(highlightRule.value) + '</div>';
     }
@@ -6094,7 +6094,7 @@
     overlay.className = "vw-share-overlay";
     overlay.innerHTML =
       '<h3 style="font-size:14px;font-weight:700;color:var(--vw-text);margin:0 0 8px">Shareable Link</h3>' +
-      '<p style="font-size:11px;color:var(--vw-text-dim);margin:0 0 8px">Copy this URL — anyone who opens it will see this file in BioPeek.</p>' +
+      '<p style="font-size:12px;color:var(--vw-text-dim);margin:0 0 8px">Copy this URL — anyone who opens it will see this file in BioPeek.</p>' +
       '<textarea readonly id="vw-share-url"></textarea>' +
       '<div style="display:flex;gap:8px;margin-top:8px">' +
         '<button class="vw-tbtn" id="vw-share-copy" style="flex:1">Copy to clipboard</button>' +
@@ -6196,7 +6196,7 @@
     panel.appendChild(table);
 
     if (onlyIn1.length + onlyIn2.length > maxShow) {
-      panel.innerHTML += '<div style="padding:8px;color:var(--vw-text-muted);font-size:11px">Showing first ' + maxShow + ' of ' + (onlyIn1.length + onlyIn2.length) + ' differences</div>';
+      panel.innerHTML += '<div style="padding:8px;color:var(--vw-text-muted);font-size:12px">Showing first ' + maxShow + ' of ' + (onlyIn1.length + onlyIn2.length) + ' differences</div>';
     }
 
     content.appendChild(panel);
@@ -6538,7 +6538,7 @@
               panel.id = "vw-capture-panel";
               panel.style.cssText = "position:fixed;bottom:40px;right:16px;z-index:150;background:var(--vw-panel);" +
                 "border:1px solid var(--vw-border);border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,0.3);" +
-                "max-height:300px;max-width:420px;overflow:auto;font-family:var(--vw-mono);font-size:11px;";
+                "max-height:300px;max-width:420px;overflow:auto;font-family:var(--vw-mono);font-size:12px;";
               panel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
                 '<span style="font-family:var(--vw-sans);font-weight:600;color:var(--vw-accent)">Capture Groups (' + captures.length + ')</span>' +
                 '<button style="background:none;border:none;color:var(--vw-text-muted);cursor:pointer;font-size:14px">&times;</button></div>';
@@ -6696,7 +6696,7 @@
 
       modal.innerHTML =
         '<div style="font-size:14px;font-weight:600;color:var(--vw-accent);margin-bottom:4px">Fetch from NCBI</div>' +
-        '<div style="font-size:11px;color:var(--vw-text-muted);margin-bottom:12px">Enter accessions (comma or space separated for batch fetch).</div>' +
+        '<div style="font-size:12px;color:var(--vw-text-muted);margin-bottom:12px">Enter accessions (comma or space separated for batch fetch).</div>' +
         '<input id="vw-ncbi-modal-input" type="text" placeholder="NM_007294, NC_000017, NP_009225, P38398" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--vw-border);background:var(--vw-bg);color:var(--vw-text);font-size:13px;font-family:var(--vw-mono);outline:none;box-sizing:border-box;margin-bottom:12px" />' +
         '<div style="display:flex;gap:8px;justify-content:flex-end">' +
           '<button id="vw-ncbi-modal-cancel" style="padding:6px 14px;border-radius:6px;border:1px solid var(--vw-border);background:transparent;color:var(--vw-text-dim);cursor:pointer;font-size:12px">Cancel</button>' +
@@ -6940,7 +6940,7 @@
     // Streaming warning
     if (f.parsed._streaming) {
       var warn = document.createElement("div");
-      warn.style.cssText = "padding:6px 10px;font-size:11px;color:var(--vw-amber);border-bottom:1px solid var(--vw-border);margin-bottom:4px;";
+      warn.style.cssText = "padding:6px 10px;font-size:12px;color:var(--vw-amber);border-bottom:1px solid var(--vw-border);margin-bottom:4px;";
       warn.textContent = "Preview mode: exporting " + f.parsed.rows.length.toLocaleString() + " of " + (f.parsed._totalRecords || "?").toLocaleString() + " records. Load All Records first for full export.";
       menu.appendChild(warn);
     }
@@ -7354,7 +7354,7 @@
 
     var bar = document.createElement("div");
     bar.id = "vw-sel-stats-bar";
-    bar.style.cssText = "display:flex;align-items:center;gap:16px;padding:6px 12px;background:var(--vw-tab-bg);border-top:1px solid var(--vw-border);font-family:var(--vw-mono);font-size:11px;color:var(--vw-text-dim);flex-shrink:0;";
+    bar.style.cssText = "display:flex;align-items:center;gap:16px;padding:6px 12px;background:var(--vw-tab-bg);border-top:1px solid var(--vw-border);font-family:var(--vw-mono);font-size:12px;color:var(--vw-text-dim);flex-shrink:0;";
     var fmt = function(n) { return n.toLocaleString(undefined, {maximumFractionDigits: 2}); };
     bar.innerHTML =
       '<span style="color:var(--vw-accent);font-weight:600">' + f.parsed.columns[numCol] + '</span>' +
@@ -7480,7 +7480,7 @@
     input.type = "text";
     input.placeholder = "chr1:12345 or chr1:1k-5k";
     input.title = "Jump to coordinate (chr1:12345) or filter range (chr1:1000-5000)";
-    input.style.cssText = "font-family:var(--vw-mono);font-size:11px;padding:3px 8px;border-radius:5px;border:1px solid var(--vw-border);background:var(--vw-tab-bg);color:var(--vw-text);outline:none;width:170px;";
+    input.style.cssText = "font-family:var(--vw-mono);font-size:12px;padding:3px 8px;border-radius:5px;border:1px solid var(--vw-border);background:var(--vw-tab-bg);color:var(--vw-text);outline:none;width:170px;";
     input.addEventListener("keydown", function(e) {
       if (e.key === "Enter") {
         var val = input.value.trim();
@@ -7971,7 +7971,7 @@
 
     var exitFsBtn = document.createElement("button");
     exitFsBtn.textContent = "Exit fullscreen";
-    exitFsBtn.style.cssText = "position:fixed;top:8px;right:8px;z-index:10001;display:none;padding:4px 12px;border-radius:6px;border:1px solid var(--vw-border);background:var(--vw-panel);color:var(--vw-text);cursor:pointer;font-size:11px;font-family:var(--vw-sans);opacity:0.7;";
+    exitFsBtn.style.cssText = "position:fixed;top:8px;right:8px;z-index:10001;display:none;padding:4px 12px;border-radius:6px;border:1px solid var(--vw-border);background:var(--vw-panel);color:var(--vw-text);cursor:pointer;font-size:12px;font-family:var(--vw-sans);opacity:0.7;";
     exitFsBtn.id = "vw-exit-fs-btn";
     document.body.appendChild(exitFsBtn);
 
@@ -8058,7 +8058,7 @@
     });
     if (sorted.length > 50) {
       var more = document.createElement("div");
-      more.style.cssText = "padding:6px;font-size:11px;color:var(--vw-text-dim);text-align:center;";
+      more.style.cssText = "padding:6px;font-size:12px;color:var(--vw-text-dim);text-align:center;";
       more.textContent = "... and " + (sorted.length - 50) + " more";
       list.appendChild(more);
     }
@@ -8149,7 +8149,7 @@
     btn.innerHTML = ".*";
     btn.title = "Toggle regex search mode";
     btn.id = "vw-regex-toggle";
-    btn.style.cssText += "font-family:var(--vw-mono);font-size:11px;padding:2px 6px;min-width:unset;";
+    btn.style.cssText += "font-family:var(--vw-mono);font-size:12px;padding:2px 6px;min-width:unset;";
 
     btn.addEventListener("click", function() {
       regexSearch = !regexSearch;
@@ -8269,7 +8269,7 @@
     html += 'h2{color:#7c3aed;font-size:16px;margin:0 0 12px}';
     html += '</style></head><body>';
     html += '<h2>' + escapeHtml(f.displayName || f.name) + ' — ' + f.parsed.format.toUpperCase() + '</h2>';
-    html += '<p style="color:#565f89;font-size:11px">' + rows.length.toLocaleString() + ' total rows, showing ' + pageRows.length.toLocaleString() + ' rows' + (truncatedHtml ? ' (HTML export capped at ' + HTML_EXPORT_MAX.toLocaleString() + ' — use CSV for full export)' : '') + '</p>';
+    html += '<p style="color:#565f89;font-size:12px">' + rows.length.toLocaleString() + ' total rows, showing ' + pageRows.length.toLocaleString() + ' rows' + (truncatedHtml ? ' (HTML export capped at ' + HTML_EXPORT_MAX.toLocaleString() + ' — use CSV for full export)' : '') + '</p>';
     html += '<table><thead><tr>';
     html += '<th>#</th>';
     f.parsed.columns.forEach(function(col) { html += '<th>' + escapeHtml(col) + '</th>'; });
@@ -8296,7 +8296,7 @@
       html += '</tr>';
     });
     html += '</tbody></table>';
-    html += '<p style="color:#565f89;font-size:10px;margin-top:16px">Generated by BioPeek</p>';
+    html += '<p style="color:#565f89;font-size:12px;margin-top:16px">Generated by BioPeek</p>';
     html += '</body></html>';
 
     var blob = new Blob([html], { type: "text/html" });
@@ -8337,7 +8337,7 @@
 
     // Tab selector for right pane
     var selector = document.createElement("select");
-    selector.style.cssText = "position:absolute;top:4px;right:8px;z-index:10;background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:2px 6px;color:var(--vw-text);font-size:11px;font-family:var(--vw-sans);";
+    selector.style.cssText = "position:absolute;top:4px;right:8px;z-index:10;background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:2px 6px;color:var(--vw-text);font-size:12px;font-family:var(--vw-sans);";
     files.forEach(function(file, idx) {
       var opt = document.createElement("option");
       opt.value = idx;
@@ -8398,7 +8398,7 @@
 
     var gotoLabel = document.createElement("span");
     gotoLabel.textContent = "Row:";
-    gotoLabel.style.cssText = "margin-left:12px;color:var(--vw-text-dim);font-size:11px;";
+    gotoLabel.style.cssText = "margin-left:12px;color:var(--vw-text-dim);font-size:12px;";
     pagBar.appendChild(gotoLabel);
 
     var gotoInput = document.createElement("input");
@@ -8406,7 +8406,7 @@
     gotoInput.min = 1;
     gotoInput.max = f.parsed.rows.length;
     gotoInput.placeholder = "Go to row...";
-    gotoInput.style.cssText = "width:80px;background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:2px 4px;color:var(--vw-text);font-size:11px;text-align:center;";
+    gotoInput.style.cssText = "width:80px;background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:2px 4px;color:var(--vw-text);font-size:12px;text-align:center;";
     gotoInput.addEventListener("keydown", function(e) {
       if (e.key === "Enter") {
         var rowNum = parseInt(gotoInput.value);
@@ -8480,7 +8480,7 @@
       var cfBtn = document.createElement("button");
       cfBtn.className = "vw-cond-fmt-btn";
       cfBtn.textContent = "Conditional Format";
-      cfBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-amber);cursor:pointer;font-size:10px;";
+      cfBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-amber);cursor:pointer;font-size:12px;";
       cfBtn.addEventListener("click", function() {
         drop.remove();
         showConditionalFormatDialog(f, colIndex, colName);
@@ -8535,9 +8535,9 @@
         var list = document.getElementById("vw-cond-rules-list");
         if (!list) return;
         var rules = (f.conditionalRules || []).filter(function(r) { return r.col === colIndex; });
-        if (rules.length === 0) { list.innerHTML = '<span style="color:var(--vw-text-muted);font-size:11px">No rules set</span>'; return; }
+        if (rules.length === 0) { list.innerHTML = '<span style="color:var(--vw-text-muted);font-size:12px">No rules set</span>'; return; }
         list.innerHTML = rules.map(function(r, i) {
-          return '<div style="display:flex;align-items:center;gap:6px;padding:3px 0;font-size:11px;color:var(--vw-text-dim)">' +
+          return '<div style="display:flex;align-items:center;gap:6px;padding:3px 0;font-size:12px;color:var(--vw-text-dim)">' +
             '<span style="width:10px;height:10px;border-radius:50%;background:' + (COND_COLORS[r.color] || COND_COLORS.red) + ';display:inline-block"></span>' +
             '<span>' + escapeHtml(colName) + ' ' + r.op + ' ' + escapeHtml(String(r.value)) + '</span></div>';
         }).join("");
@@ -8622,7 +8622,7 @@
       toggleBtn.id = "vw-replace-toggle";
       toggleBtn.textContent = "Replace";
       toggleBtn.title = "Toggle Find & Replace";
-      toggleBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text-dim);cursor:pointer;font-size:10px;margin-left:4px;";
+      toggleBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text-dim);cursor:pointer;font-size:12px;margin-left:4px;";
       searchParent.appendChild(toggleBtn);
 
       replaceWrap = document.createElement("div");
@@ -8630,8 +8630,8 @@
       replaceWrap.style.cssText = "display:none;align-items:center;gap:6px;padding:4px 12px;background:var(--vw-tab-bg);border-bottom:1px solid var(--vw-border);font-family:var(--vw-sans);font-size:12px;";
       replaceWrap.innerHTML =
         '<input id="vw-replace-input" placeholder="Replace with..." style="background:var(--vw-bg);border:1px solid var(--vw-border);border-radius:4px;padding:4px 8px;color:var(--vw-text);font-size:12px;width:180px">' +
-        '<button id="vw-replace-one" style="background:none;border:1px solid var(--vw-border);border-radius:4px;padding:3px 10px;color:var(--vw-text);cursor:pointer;font-size:11px">Replace</button>' +
-        '<button id="vw-replace-all" style="background:none;border:1px solid var(--vw-border);border-radius:4px;padding:3px 10px;color:var(--vw-accent);cursor:pointer;font-size:11px">Replace All</button>';
+        '<button id="vw-replace-one" style="background:none;border:1px solid var(--vw-border);border-radius:4px;padding:3px 10px;color:var(--vw-text);cursor:pointer;font-size:12px">Replace</button>' +
+        '<button id="vw-replace-all" style="background:none;border:1px solid var(--vw-border);border-radius:4px;padding:3px 10px;color:var(--vw-accent);cursor:pointer;font-size:12px">Replace All</button>';
       searchParent.parentElement.insertBefore(replaceWrap, searchParent.nextSibling);
 
       toggleBtn.addEventListener("click", function() {
@@ -8764,7 +8764,7 @@
       var btn = document.createElement("button");
       btn.id = "vw-row-diff-btn";
       btn.textContent = "Diff Rows";
-      btn.style.cssText = "background:var(--vw-accent);color:var(--vw-bg);border:none;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:11px;margin-left:8px;";
+      btn.style.cssText = "background:var(--vw-accent);color:var(--vw-bg);border:none;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12px;margin-left:8px;";
       btn.addEventListener("click", function() { showRowDiff(f); });
       selEl.appendChild(btn);
     };
@@ -8803,8 +8803,8 @@
         var colorB = differs ? "color:var(--vw-green)" : "color:var(--vw-text)";
         html += '<tr style="' + bgStyle + '">' +
           '<td style="padding:5px 8px;font-weight:600;color:var(--vw-accent);border-bottom:1px solid var(--vw-border);white-space:nowrap">' + escapeHtml(col) + '</td>' +
-          '<td style="padding:5px 8px;font-family:var(--vw-mono);font-size:11px;border-bottom:1px solid var(--vw-border);max-width:250px;overflow:hidden;text-overflow:ellipsis;' + colorA + '" title="' + escapeHtml(vA) + '">' + escapeHtml(vA.substring(0, 100)) + '</td>' +
-          '<td style="padding:5px 8px;font-family:var(--vw-mono);font-size:11px;border-bottom:1px solid var(--vw-border);max-width:250px;overflow:hidden;text-overflow:ellipsis;' + colorB + '" title="' + escapeHtml(vB) + '">' + escapeHtml(vB.substring(0, 100)) + '</td></tr>';
+          '<td style="padding:5px 8px;font-family:var(--vw-mono);font-size:12px;border-bottom:1px solid var(--vw-border);max-width:250px;overflow:hidden;text-overflow:ellipsis;' + colorA + '" title="' + escapeHtml(vA) + '">' + escapeHtml(vA.substring(0, 100)) + '</td>' +
+          '<td style="padding:5px 8px;font-family:var(--vw-mono);font-size:12px;border-bottom:1px solid var(--vw-border);max-width:250px;overflow:hidden;text-overflow:ellipsis;' + colorB + '" title="' + escapeHtml(vB) + '">' + escapeHtml(vB.substring(0, 100)) + '</td></tr>';
       });
       html += '</tbody></table>';
       panel.innerHTML = html;
@@ -8837,7 +8837,7 @@
 
       var bar = document.createElement("div");
       bar.id = "vw-sel-stats-bar";
-      bar.style.cssText = "display:flex;align-items:center;gap:12px;padding:6px 12px;background:var(--vw-tab-bg);border-top:1px solid var(--vw-border);font-family:var(--vw-mono);font-size:11px;color:var(--vw-text-dim);flex-shrink:0;flex-wrap:wrap;";
+      bar.style.cssText = "display:flex;align-items:center;gap:12px;padding:6px 12px;background:var(--vw-tab-bg);border-top:1px solid var(--vw-border);font-family:var(--vw-mono);font-size:12px;color:var(--vw-text-dim);flex-shrink:0;flex-wrap:wrap;";
       var fmt = function(n) { return n.toLocaleString(undefined, {maximumFractionDigits: 2}); };
 
       // Show stats for up to 5 numeric columns
@@ -8888,7 +8888,7 @@
 
       var popup = document.createElement("div");
       popup.id = "vw-json-popup";
-      popup.style.cssText = "position:fixed;z-index:350;background:var(--vw-panel);border:1px solid var(--vw-border);border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,0.4);max-width:500px;max-height:400px;overflow:auto;font-family:var(--vw-mono);font-size:11px;line-height:1.5;";
+      popup.style.cssText = "position:fixed;z-index:350;background:var(--vw-panel);border:1px solid var(--vw-border);border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,0.4);max-width:500px;max-height:400px;overflow:auto;font-family:var(--vw-mono);font-size:12px;line-height:1.5;";
       popup.style.left = Math.min(x, window.innerWidth - 520) + "px";
       popup.style.top = Math.min(y, window.innerHeight - 420) + "px";
 
@@ -8949,7 +8949,7 @@
       var btn = document.createElement("button");
       btn.className = "vw-copy-colname-btn";
       btn.textContent = "Copy column name";
-      btn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:10px;";
+      btn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:12px;";
       btn.addEventListener("click", function() {
         navigator.clipboard.writeText(colName);
         showToast("Copied: " + colName);
@@ -9012,7 +9012,7 @@
         '<div style="font-weight:600;color:var(--vw-accent);margin-bottom:8px">Filter by Pasted Values</div>' +
         '<div style="color:var(--vw-text-dim);font-size:12px;margin-bottom:12px">' +
         'Filter column <b style="color:var(--vw-text)">' + escapeHtml(colName) + '</b> by ' + values.length + ' pasted value' + (values.length > 1 ? 's' : '') + ':</div>' +
-        '<div style="max-height:100px;overflow:auto;background:var(--vw-bg);border-radius:6px;padding:6px 8px;font-family:var(--vw-mono);font-size:11px;color:var(--vw-text-dim);margin-bottom:12px">' +
+        '<div style="max-height:100px;overflow:auto;background:var(--vw-bg);border-radius:6px;padding:6px 8px;font-family:var(--vw-mono);font-size:12px;color:var(--vw-text-dim);margin-bottom:12px">' +
         values.slice(0, 20).map(function(v) { return escapeHtml(v); }).join("<br>") +
         (values.length > 20 ? '<br><span style="color:var(--vw-text-muted)">...and ' + (values.length - 20) + ' more</span>' : '') +
         '</div>' +
@@ -9267,7 +9267,7 @@
       } else {
         // Column headers
         var colHeader = document.createElement("div");
-        colHeader.style.cssText = "display:flex;padding:4px 6px;font-size:11px;color:var(--vw-text-dim);border-bottom:1px solid var(--vw-border);flex-shrink:0;font-weight:600;";
+        colHeader.style.cssText = "display:flex;padding:4px 6px;font-size:12px;color:var(--vw-text-dim);border-bottom:1px solid var(--vw-border);flex-shrink:0;font-weight:600;";
         colHeader.innerHTML =
           '<span style="width:50px">Row</span>' +
           '<span style="width:70px">Position</span>' +
@@ -9305,9 +9305,9 @@
 
           row.innerHTML =
             '<span style="width:50px;color:var(--vw-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Row ' + (r.row + 1) + '">' + escapeHtml(rowLabel) + '</span>' +
-            '<span style="width:70px;color:var(--vw-text-muted);font-family:var(--vw-mono);font-size:11px">' + (r.position + 1) + '</span>' +
-            '<span style="flex:1;font-family:var(--vw-mono);font-size:11px;color:var(--vw-text)">' + escapeHtml(r.match) + '</span>' +
-            '<span style="width:120px;text-align:right;font-family:var(--vw-mono);font-size:10px;color:var(--vw-text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + context + '</span>';
+            '<span style="width:70px;color:var(--vw-text-muted);font-family:var(--vw-mono);font-size:12px">' + (r.position + 1) + '</span>' +
+            '<span style="flex:1;font-family:var(--vw-mono);font-size:12px;color:var(--vw-text)">' + escapeHtml(r.match) + '</span>' +
+            '<span style="width:120px;text-align:right;font-family:var(--vw-mono);font-size:12px;color:var(--vw-text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + context + '</span>';
 
           row.addEventListener("mouseenter", function() { this.style.background = "var(--vw-row-hover)"; });
           row.addEventListener("mouseleave", function() { this.style.background = ""; });
@@ -9341,7 +9341,7 @@
 
         if (results.length > maxShow) {
           var more = document.createElement("div");
-          more.style.cssText = "padding:6px;font-size:11px;color:var(--vw-text-dim);text-align:center;";
+          more.style.cssText = "padding:6px;font-size:12px;color:var(--vw-text-dim);text-align:center;";
           more.textContent = "... and " + (results.length - maxShow) + " more matches";
           list.appendChild(more);
         }
@@ -9351,7 +9351,7 @@
 
       // Summary stats
       var summary = document.createElement("div");
-      summary.style.cssText = "margin-top:8px;padding-top:8px;border-top:1px solid var(--vw-border);font-size:11px;color:var(--vw-text-dim);flex-shrink:0;";
+      summary.style.cssText = "margin-top:8px;padding-top:8px;border-top:1px solid var(--vw-border);font-size:12px;color:var(--vw-text-dim);flex-shrink:0;";
       var uniqueRows = new Set(results.map(function(r) { return r.row; }));
       summary.textContent = results.length + " matches across " + uniqueRows.size + " sequence" + (uniqueRows.size !== 1 ? "s" : "");
       overlay.appendChild(summary);
@@ -9539,7 +9539,7 @@
         '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">Q30+ reads</td><td style="text-align:right;font-family:var(--vw-mono)">' + q30Pct + '%</td></tr>' +
         '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">GC content</td><td style="text-align:right;font-family:var(--vw-mono)">' + gcPct + '%</td></tr>' +
         '</table>' +
-        '<div style="margin-top:10px;font-size:11px;font-weight:600;color:var(--vw-text-dim)">Read Length Distribution</div>' +
+        '<div style="margin-top:10px;font-size:12px;font-weight:600;color:var(--vw-text-dim)">Read Length Distribution</div>' +
         histSvg +
         '<button id="vw-fastq-qc-close" style="position:absolute;top:8px;right:10px;background:none;border:none;color:var(--vw-text-dim);cursor:pointer;font-size:16px">&times;</button>';
 
@@ -9636,7 +9636,7 @@
       panel.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">' +
         '<span style="font-weight:600;font-size:14px;color:var(--vw-text)">Variant Density</span>' +
-        '<span style="font-size:11px;color:var(--vw-text-dim)">' + totalVariants.toLocaleString() + ' total across ' + entries.length + ' chromosomes</span>' +
+        '<span style="font-size:12px;color:var(--vw-text-dim)">' + totalVariants.toLocaleString() + ' total across ' + entries.length + ' chromosomes</span>' +
         '</div>' +
         svgParts.join("") +
         '<button id="vw-density-close" style="position:absolute;top:8px;right:10px;background:none;border:none;color:var(--vw-text-dim);cursor:pointer;font-size:16px">&times;</button>';
@@ -9732,7 +9732,7 @@
         legendParts.push('<div style="display:flex;align-items:center;gap:6px;padding:2px 0">' +
           '<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:' + (pieColors[entry[0]] || "#94a3b8") + '"></span>' +
           '<span style="color:var(--vw-text);font-size:12px;font-family:var(--vw-mono)">' + escapeHtml(entry[0]) + '</span>' +
-          '<span style="color:var(--vw-text-dim);font-size:11px;margin-left:auto">' + entry[1].toLocaleString() + ' (' + pct + '%)</span></div>');
+          '<span style="color:var(--vw-text-dim);font-size:12px;margin-left:auto">' + entry[1].toLocaleString() + ' (' + pct + '%)</span></div>');
       });
 
       var panel = document.createElement("div");

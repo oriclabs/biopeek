@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- **Larger text.** The table, raw view and sequences are 13px (were 12px), and labels, notes and small table text are 12px (were 10–11px). The toolbar and tabs stay at 12px. A+ in the Display menu makes it larger still.
 - **No more bars across the top.** The update message, the offer to install and the offer to reopen your last file are now small notices in the bottom-right corner, one at a time, so they no longer push the page down. The update notice links to what's new and closes by itself after 15 seconds.
 - **Diff is an on/off button.** Clicking it again goes back to the table, and it shows when it's on. Selecting rows no longer makes the toolbar's Diff button disappear (the Diff Rows button used the same id and removed it).
 - **Display menu toggles show when they're on**: Transpose, Wrap, # Rows, 1,234, Fullscreen and Highlight (while a rule is set). Transpose stays right after Ctrl+T or undo.
