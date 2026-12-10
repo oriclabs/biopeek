@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
 const exists = (path) => access(new URL(path, import.meta.url));
@@ -116,4 +117,31 @@ test("the bundled BioLang WASM is the labelled core build", async () => {
   assert.equal(label.target, "core");
   const info = JSON.parse(await readFile(new URL("../src/extension/common/wasm/build-info.json", import.meta.url), "utf8"));
   assert.deepEqual(info, label, "build-info.json describes a different build from the module");
+});
+
+// The icons users already have, from the live 1.3.0 store package. A new
+// version must not change the product's icon by accident: if the change is
+// meant, update these hashes in the same commit.
+const STORE_ICONS = {
+  "icons/icon16.png": "9cd26bd67a2cbdba5e333f961f8c7b166c59bebeee93a7d6dbf352b0ce2e989a",
+  "icons/icon48.png": "395f7a8e70c3e36add7d6f7271b5be0a34a810451e9e7c5fd26ae75ab6ac0709",
+  "icons/icon128.png": "c6f08d0ee223ed1f4cc730c53302d7b6941cd0f003200b3baf2f38b25dba15dd"
+};
+
+test("browser packages keep the published store icons", async () => {
+  for (const browser of ["chrome", "firefox", "edge"]) {
+    for (const [file, sha256] of Object.entries(STORE_ICONS)) {
+      const bytes = await readFile(new URL(`../dist/extension/${browser}/${file}`, import.meta.url));
+      assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256, `${browser} ${file}`);
+    }
+  }
+});
+
+const PAGES = ["popup.html", "viewer.html"];
+
+test("extension pages take their version label from the manifest", async () => {
+  for (const page of PAGES) {
+    const html = await readFile(new URL(`../dist/extension/chrome/${page}`, import.meta.url), "utf8");
+    assert.doesNotMatch(html, /(BioPeek|BioGist|BioKhoj)?\s*<span>v\d+\.\d+|\b(BioPeek|BioGist|BioKhoj) v\d+\.\d+/, page);
+  }
 });
