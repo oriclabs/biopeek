@@ -1,5 +1,11 @@
 # BioPeek — Changelog
 
+## v1.4.1
+
+### Fixed
+- **Statistics after loading a large file in full**: the per-column table (count, unique, min, max, mean, median, stdev) was shown only while a file was partly loaded, so "Load All Records" or "Load Full File" made it disappear, even when it had already been computed. The card now stays, says the file is loaded in full, and keeps the table or the button to compute it. When the table had been computed before loading, its card also lost its heading.
+- **Histograms in Stats**: they used only the first 10,000 rows, so a sorted column (ids, positions) showed only the start of the file. They now use up to 10,000 rows spread evenly over the whole file, and say so in the title.
+
 ## v1.4.0
 
 ### New
