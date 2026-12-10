@@ -145,6 +145,8 @@ test('the theme switch shows the theme it switches to, and the choice is kept', 
   const other = dark ? 'light' : 'dark';
   await expect(btn).toHaveAttribute('aria-label', `Switch to ${other} theme`);
   await expect(btn.locator(dark ? '.vw-ico-sun' : '.vw-ico-moon')).toBeVisible();
+  // Measure settled colours: buttons fade between themes.
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
   for (const d of [true, false]) {
     await page.evaluate((on) => document.documentElement.classList.toggle('dark', on), d);
     const box = await btn.locator('svg:visible').boundingBox();
