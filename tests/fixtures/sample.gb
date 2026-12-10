@@ -1,0 +1,39 @@
+LOCUS       pTEST1                   600 bp    DNA     circular SYN 11-DEC-2026
+DEFINITION  Test plasmid pTEST1, complete sequence, with a feature across
+            the origin.
+ACCESSION   TEST0001
+VERSION     TEST0001.1
+SOURCE      synthetic construct
+  ORGANISM  synthetic construct
+            other sequences; artificial sequences.
+FEATURES             Location/Qualifiers
+     source          1..600
+                     /organism="synthetic construct"
+                     /mol_type="other DNA"
+     gene            10..120
+                     /gene="ampR"
+     CDS             10..120
+                     /gene="ampR"
+                     /product="beta-lactamase"
+                     /translation="MSIQHFRVALIPFFAAFCLPVFA"
+     promoter        complement(200..260)
+                     /label="lac promoter"
+                     /note="a promoter on the
+                     reverse strand"
+     misc_feature    join(300..330,
+                     350..380)
+                     /label="split"
+     rep_origin      join(560..600,1..30)
+                     /label="ori"
+ORIGIN
+        1 gctaaagaca attacataac atacacgtca gcacgaaact tgttggccca gtgtgaatcg
+       61 cttaagggtt aagtaagtgt gatgcatacg cctttacttg ctgtgtccac cccatcggac
+      121 tggcattttt attacactca gaaacagaac tcgggtaatt ttgacaggtc acgcagaggc
+      181 gcgccctcct gaagtgcgtg gacactcgct atgaatctct gatttaccca ctctgccaaa
+      241 ctccagcgcg gtcagttcca tcaccctaag taaccgaata atgcgttcgc tctattgact
+      301 acgacgcgct cattcccttg tcggagagtt atggaacaag gacgctgtct gagactagaa
+      361 gacagatagt gcacacgacc ggcgtcggag aaactctatt tgccgcctga caagtcaatg
+      421 cgatccgtag gggcagcgca gtatgccaag actataggca ctgtcgcatc acaaacgatt
+      481 aactgataaa tgagcccttt atgacacggg catatgactg gtttacgata gtatgtccaa
+      541 cggcgagctt tacatttgct gtgagaggta cagggattag tgagaagccg tgcgtatcaa
+//

@@ -250,6 +250,7 @@
     fa: 1, fna: 1, faa: 1, fasta: 1, fq: 1, fastq: 1,
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
+    gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
     pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
   };
@@ -636,7 +637,422 @@
       };
       if (withQ.length) stats["q < 0.05"] = withQ.filter(function(r) { return r[8] > 1.30103; }).length;
     }
-    return { columns: cols, colTypes: types, rows: rows, subtype: sub, stats: stats };
+    return { columns: cols, colTypes: types, rows: rows, subtype: sub, label: spec.label, stats: stats };
+  }
+
+  // ── GenBank and EMBL ─────────────────────────────────────────
+  // Flat files of one or more records (LOCUS ... // or ID ... //). Each
+  // feature is a row; parsed.records keeps each record's name, length,
+  // topology and sequence for the stats, the feature map and FASTA export.
+  // Locations stay 1-based and inclusive, as in the file. EMBL's FT lines
+  // have the same layout as GenBank's feature table once "FT" is blanked.
+  var GENBANK_COLUMNS = ["record", "type", "start", "end", "strand", "length", "name", "product", "location", "qualifiers", "translation"];
+
+  // A location such as complement(join(<1..206,4410..>4800)) as parts
+  // [[start, end], ...], its strand, and whether it is partial.
+  function parseFeatureLocation(loc) {
+    var clean = loc.replace(/[A-Za-z][A-Za-z0-9_]*(\.\d+)?:<?\d+(\.\.>?\d+)?/g, ""); // parts in other entries
+    var parts = [], re = /<?(\d+)(?:\.\.>?(\d+)|\^(\d+))?/g, m;
+    while ((m = re.exec(clean))) {
+      var a = parseInt(m[1], 10), b = m[2] ? parseInt(m[2], 10) : m[3] ? parseInt(m[3], 10) : a;
+      parts.push([Math.min(a, b), Math.max(a, b)]);
+    }
+    return { parts: parts, strand: /complement\(/.test(loc) ? "-" : "+", partial: /[<>]/.test(loc) };
+  }
+
+  function genbankQualifiers(lines) {
+    var q = {}, key = null;
+    lines.forEach(function(l) {
+      var m = l.match(/^\/([A-Za-z0-9_]+)(?:=(.*))?$/);
+      if (m) {
+        key = m[1];
+        var v = m[2] === undefined ? "" : m[2];
+        q[key] = q[key] !== undefined ? q[key] + "; " + v : v;
+      } else if (key) {
+        q[key] += (key === "translation" ? "" : " ") + l;
+      }
+    });
+    Object.keys(q).forEach(function(k) {
+      var v = q[k];
+      if (v.charAt(0) === '"') v = v.replace(/^"|"$/g, "").replace(/""/g, '"');
+      if (k === "translation") v = v.replace(/\s+/g, "");
+      q[k] = v;
+    });
+    return q;
+  }
+
+  function parseGenbank(text) {
+    var embl = /^ID {3}/.test(text.replace(/^\s+/, ""));
+    var lines = text.split("\n");
+    var records = [], rows = [], extras = [];
+    var rec = null, section = null, field = null, feat = null;
+    var seqParts = [];
+
+    function finishFeature() {
+      if (!feat || !rec) { feat = null; return; }
+      var loc = parseFeatureLocation(feat.location);
+      var q = genbankQualifiers(feat.lines);
+      feat = { type: feat.type, location: feat.location, loc: loc, q: q };
+      rec.features.push(feat);
+      feat = null;
+    }
+    function finishRecord() {
+      if (!rec) return;
+      finishFeature();
+      rec.sequence = seqParts.join("").toUpperCase();
+      if (!rec.length) rec.length = rec.sequence.length;
+      records.push(rec);
+      rec = null; seqParts = []; section = null;
+    }
+    function newRecord(name, length, topology, mol) {
+      finishRecord();
+      rec = { name: name, length: length, topology: topology, molType: mol, definition: "", accession: "", organism: "", features: [] };
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].replace(/\s+$/, "");
+      if (!line) continue;
+      if (line === "//") { finishRecord(); continue; }
+      if (embl) {
+        var code = line.substring(0, 2), body = line.substring(5);
+        if (code === "ID") {
+          var idp = body.split(";").map(function(s) { return s.trim(); });
+          var bp = (body.match(/(\d+)\s*(BP|AA)\.?\s*$/i) || [])[1];
+          newRecord(idp[0], bp ? parseInt(bp, 10) : 0, /circular/i.test(body) ? "circular" : "linear", idp[3] || "");
+        } else if (!rec) { continue; }
+        else if (code === "AC") { if (!rec.accession) rec.accession = body.replace(/;.*$/, "").trim(); }
+        else if (code === "DE") { rec.definition += (rec.definition ? " " : "") + body.trim(); }
+        else if (code === "OS") { if (!rec.organism) rec.organism = body.trim(); }
+        else if (code === "FT") { line = "  " + line.substring(2); section = "features"; }
+        else if (code === "SQ") { finishFeature(); section = "seq"; continue; }
+        else if (code === "  " && section === "seq") { seqParts.push(line.replace(/[^A-Za-z]/g, "")); continue; }
+        else { continue; }
+        if (section !== "features" || code !== "FT") continue;
+      } else {
+        if (/^LOCUS\s/.test(line)) {
+          var t = line.substring(12).trim().split(/\s+/);
+          var len = 0;
+          for (var k = 1; k < t.length; k++) if (/^(bp|aa)$/i.test(t[k]) && /^\d+$/.test(t[k - 1])) len = parseInt(t[k - 1], 10);
+          newRecord(t[0], len, /\bcircular\b/i.test(line) ? "circular" : "linear", (line.match(/\b(DNA|RNA|mRNA|rRNA|tRNA|ss-DNA|ds-DNA|ss-RNA|ds-RNA|protein)\b/i) || [])[1] || "");
+          continue;
+        }
+        if (!rec) continue;
+        if (/^[A-Z]/.test(line)) {
+          // A new top-level keyword ends the previous section.
+          finishFeature();
+          field = line.substring(0, 12).trim();
+          var val = line.substring(12).trim();
+          section = field === "FEATURES" ? "features" : field === "ORIGIN" ? "seq" : null;
+          if (field === "DEFINITION") rec.definition = val;
+          else if (field === "ACCESSION") rec.accession = val.split(/\s+/)[0];
+          continue;
+        }
+        if (section === "seq") { seqParts.push(line.replace(/[^A-Za-z]/g, "")); continue; }
+        if (section === null) {
+          if (/^ {2}ORGANISM/.test(line)) { rec.organism = line.substring(12).trim(); field = "ORGANISM"; }
+          else if (/^ {12}/.test(line) && field === "DEFINITION") rec.definition += " " + line.trim();
+          else if (/^ {2}\S/.test(line)) field = line.substring(0, 12).trim();
+          continue;
+        }
+        if (section !== "features") continue;
+      }
+      // Feature table: key in columns 6-20, location or qualifiers from 22.
+      var key = line.substring(5, 21).trim();
+      var rest = line.substring(21).trim();
+      if (key && line.charAt(5) !== " ") {
+        finishFeature();
+        feat = { type: key, location: rest, lines: [] };
+      } else if (feat) {
+        if (!feat.lines.length && rest.charAt(0) !== "/") feat.location += rest; // a location over several lines
+        else feat.lines.push(rest);
+      }
+    }
+    finishRecord();
+
+    records.forEach(function(r) {
+      r.features.forEach(function(ft) {
+        var p = ft.loc.parts;
+        if (!p.length) return;
+        var start = Math.min.apply(null, p.map(function(x) { return x[0]; }));
+        var end = Math.max.apply(null, p.map(function(x) { return x[1]; }));
+        // A feature across the origin of a circular sequence
+        // (join(4900..5000,1..60)) runs from its first part to its last.
+        var atEnd = -1, atOne = -1;
+        p.forEach(function(x, k) { if (x[1] === r.length && atEnd < 0) atEnd = k; if (x[0] === 1 && atOne < 0) atOne = k; });
+        ft.wraps = r.topology === "circular" && p.length > 1 && atEnd >= 0 && atOne >= 0 && atEnd < atOne;
+        if (ft.wraps) { start = p[atEnd][0]; end = p[atOne][1]; }
+        var length = p.reduce(function(a, x) { return a + x[1] - x[0] + 1; }, 0);
+        var q = ft.q;
+        var name = q.gene || q.locus_tag || q.label || q.standard_name || q.name || "";
+        var others = Object.keys(q).filter(function(k) {
+          return ["gene", "product", "translation"].indexOf(k) === -1;
+        }).map(function(k) { return q[k] === "" ? k : k + "=" + q[k]; }).join("; ");
+        rows.push([r.name, ft.type, start, end, ft.loc.strand, length, name, q.product || "", ft.location, others, q.translation || ""]);
+        extras.push({ parts: p, wraps: !!ft.wraps });
+      });
+    });
+
+    var hasTranslation = rows.some(function(r) { return r[10]; });
+    var columns = hasTranslation ? GENBANK_COLUMNS.slice() : GENBANK_COLUMNS.slice(0, 10);
+    if (!hasTranslation) rows.forEach(function(r) { r.length = 10; });
+    var types = columns.map(function(c) { return c === "start" || c === "end" || c === "length" ? "num" : c === "translation" ? "seq" : "str"; });
+
+    var seqAll = records.map(function(r) { return r.sequence; }).join("");
+    var gc = 0, acgt = 0;
+    for (var s = 0; s < seqAll.length; s++) {
+      var c = seqAll.charCodeAt(s);
+      if (c === 71 || c === 67) { gc++; acgt++; } else if (c === 65 || c === 84) acgt++;
+    }
+    var notSource = rows.filter(function(r) { return r[1] !== "source"; });
+    var stats = {
+      "Records": records.length,
+      "Total length": records.reduce(function(a, r) { return a + (r.length || 0); }, 0),
+      "Features": notSource.length,
+      "Genes": rows.filter(function(r) { return r[1] === "gene"; }).length,
+      "CDS": rows.filter(function(r) { return r[1] === "CDS"; }).length
+    };
+    if (acgt) stats["GC %"] = Number((gc / acgt * 100).toFixed(1));
+    if (records.length === 1) stats["Topology"] = records[0].topology;
+    if (records.length === 1 && records[0].organism) stats["Organism"] = records[0].organism;
+
+    return {
+      columns: columns, colTypes: types, rows: rows, stats: stats,
+      records: records.map(function(r) {
+        return { name: r.name, length: r.length, topology: r.topology, molType: r.molType, definition: r.definition, accession: r.accession, organism: r.organism, sequence: r.sequence };
+      }),
+      featureParts: extras,
+      label: embl ? "EMBL" : "GenBank"
+    };
+  }
+
+  // ── Feature map (GenBank/EMBL) ───────────────────────────────
+  // Common types keep their colour; any other type takes the next colour
+  // from a list of distinct hues, the same for the rest of the visit.
+  var FEATURE_COLOURS = {
+    CDS: "#7c3aed", gene: "#64748b", mRNA: "#0891b2", rRNA: "#059669", tRNA: "#059669", ncRNA: "#059669",
+    misc_RNA: "#059669", misc_feature: "#d97706", repeat_region: "#dc2626", rep_origin: "#db2777",
+    promoter: "#ea580c", regulatory: "#ea580c", primer_bind: "#0d9488", protein_bind: "#0d9488"
+  };
+  var EXTRA_FEATURE_COLOURS = ["#2563eb", "#65a30d", "#c026d3", "#ca8a04", "#0284c7", "#be123c", "#4d7c0f", "#9333ea", "#b45309", "#0f766e"];
+  function featureColour(type) {
+    if (!FEATURE_COLOURS[type]) {
+      var used = Object.keys(FEATURE_COLOURS).length - 14;
+      FEATURE_COLOURS[type] = EXTRA_FEATURE_COLOURS[used % EXTRA_FEATURE_COLOURS.length];
+    }
+    return FEATURE_COLOURS[type];
+  }
+
+  function mapFeatures(f, recordName) {
+    var out = [];
+    f.parsed.rows.forEach(function(r, i) {
+      if (r[0] !== recordName || r[1] === "source") return;
+      var ex = (f.parsed.featureParts || [])[i] || { parts: [[r[2], r[3]]], wraps: false };
+      out.push({ type: r[1], start: r[2], end: r[3], strand: r[4], name: r[6] || r[7] || "", parts: ex.parts, wraps: ex.wraps });
+    });
+    return out;
+  }
+
+  function featureTitle(ft, recordName) {
+    return (ft.name ? ft.name + " — " : "") + ft.type + ", " + recordName + ":" + ft.start.toLocaleString() + "–" + ft.end.toLocaleString() + " (" + ft.strand + ")";
+  }
+
+  // Lanes so features on one strand don't overlap: each goes in the first
+  // lane that is free at its start (in map units), up to maxLanes.
+  function assignLanes(items, startOf, endOf, minGap, maxLanes) {
+    var ends = [];
+    items.slice().sort(function(a, b) { return startOf(a) - startOf(b); }).forEach(function(it) {
+      var lane = 0;
+      while (lane < ends.length && ends[lane] + minGap > startOf(it)) lane++;
+      if (lane >= maxLanes) lane = maxLanes - 1;
+      ends[lane] = Math.max(ends[lane] || 0, endOf(it));
+      it.lane = lane;
+    });
+    return Math.min(ends.length, maxLanes);
+  }
+
+  // A key of the feature types shown, in rows that fit maxW; returns the
+  // y below it.
+  function featureLegend(svg, features, x0, y, maxW) {
+    var seen = [];
+    features.forEach(function(ft) { if (seen.indexOf(ft.type) === -1) seen.push(ft.type); });
+    var x = x0;
+    seen.forEach(function(t) {
+      var w = 22 + t.length * 7;
+      if (x > x0 && x + w > x0 + maxW) { x = x0; y += 16; }
+      svg.appendChild(svgEl("rect", { x: x, y: y - 9, width: 10, height: 10, fill: featureColour(t), rx: 2 }));
+      var tx = svgEl("text", { x: x + 14, y: y, "font-size": 11, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text-dim)" });
+      tx.textContent = t;
+      svg.appendChild(tx);
+      x += w;
+    });
+    return y + 10;
+  }
+
+  function niceStep(len, target) {
+    var raw = len / target, p = Math.pow(10, Math.floor(Math.log10(raw)));
+    var n = raw / p;
+    return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p;
+  }
+
+  // One record as a line: forward-strand features above the axis, reverse
+  // below, each an arrow pointing its way.
+  function svgLinearFeatureMap(rec, features) {
+    var W = 960, left = 10, plotW = W - 2 * left, laneH = 14, maxLanes = 8;
+    var L = Math.max(1, rec.length || Math.max.apply(null, features.map(function(ft) { return ft.end; }).concat([1])));
+    var px = function(pos) { return left + plotW * (pos - 1) / L; };
+    var pieces = [];
+    features.forEach(function(ft) {
+      var segs = ft.wraps ? [[ft.start, L], [1, ft.end]] : [[ft.start, ft.end]];
+      segs.forEach(function(sg, k) { pieces.push({ ft: ft, s: sg[0], e: sg[1], tip: ft.strand === "-" ? k === 0 : k === segs.length - 1 }); });
+    });
+    var fwd = pieces.filter(function(p) { return p.ft.strand !== "-"; }), rev = pieces.filter(function(p) { return p.ft.strand === "-"; });
+    var minGap = L / plotW * 2;
+    var nf = assignLanes(fwd, function(p) { return p.s; }, function(p) { return p.e; }, minGap, maxLanes);
+    var nr = assignLanes(rev, function(p) { return p.s; }, function(p) { return p.e; }, minGap, maxLanes);
+    var svg = svgEl("svg", { class: "vw-feature-map" });
+    var title = svgEl("text", { x: left, y: 12, "font-size": 11, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text)" });
+    title.textContent = rec.name + " — " + L.toLocaleString() + " bp, " + rec.topology;
+    svg.appendChild(title);
+    var top = featureLegend(svg, features, left, 30, plotW) + 8;
+    var axisY = top + Math.max(nf, 1) * laneH + 6, H = axisY + 8 + Math.max(nr, 1) * laneH + 30;
+    svg.setAttribute("width", W);
+    svg.setAttribute("height", H);
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svg.style.maxWidth = "100%";
+    svg.appendChild(svgEl("line", { x1: px(1), x2: px(L), y1: axisY, y2: axisY, stroke: "#94a3b8", "stroke-width": 2 }));
+    var step = niceStep(L, 8);
+    for (var t = 0; t <= L; t += step) {
+      var tx = px(Math.max(1, t));
+      svg.appendChild(svgEl("line", { x1: tx, x2: tx, y1: axisY - 3, y2: axisY + 3, stroke: "#94a3b8" }));
+    }
+    function draw(p, y) {
+      var x1 = px(p.s), x2 = px(p.e + 1), w = Math.max(1.5, x2 - x1), h = 10;
+      var tipW = p.tip ? Math.min(6, w / 2) : 0;
+      var pts = p.ft.strand === "-"
+        ? [[x1 + tipW, y], [x1 + w, y], [x1 + w, y + h], [x1 + tipW, y + h], [x1, y + h / 2]]
+        : [[x1, y], [x1 + w - tipW, y], [x1 + w, y + h / 2], [x1 + w - tipW, y + h], [x1, y + h]];
+      var poly = svgEl("polygon", { points: pts.map(function(q) { return q[0].toFixed(1) + "," + q[1]; }).join(" "), fill: featureColour(p.ft.type), opacity: 0.9 });
+      poly.innerHTML = "<title>" + escapeHtml(featureTitle(p.ft, rec.name)) + "</title>";
+      svg.appendChild(poly);
+    }
+    fwd.forEach(function(p) { draw(p, axisY - 6 - (p.lane + 1) * laneH + 2); });
+    rev.forEach(function(p) { draw(p, axisY + 6 + p.lane * laneH); });
+    var ly = H - 14;
+    for (var t2 = 0; t2 <= L; t2 += step) {
+      var lx = px(Math.max(1, t2));
+      var lt = svgEl("text", { x: lx, y: ly, "text-anchor": t2 === 0 ? "start" : "middle", "font-size": 11, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text-dim)" });
+      lt.textContent = formatBp(t2);
+      if (lx < W - 30) svg.appendChild(lt);
+    }
+    return svg;
+  }
+
+  // A circular record (a plasmid) as a ring: forward features outside the
+  // backbone, reverse inside. Each name is labelled once (at its longest
+  // feature) when there are up to 40 names, with labels spread so they
+  // don't overlap and a line back to the feature.
+  function svgCircularFeatureMap(rec, features) {
+    var W = 760, R = 150, laneW = 13, maxLanes = 4;
+    var L = Math.max(1, rec.length);
+    var svg = svgEl("svg", { class: "vw-feature-map vw-circular-map" });
+    var legendBottom = featureLegend(svg, features, 10, 14, W - 20);
+    var cx = W / 2, cy = legendBottom + 60 + R + maxLanes * laneW;
+    var H = cy + R + maxLanes * laneW + 70;
+    svg.setAttribute("width", W);
+    svg.setAttribute("height", H);
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svg.style.maxWidth = "100%";
+    var ang = function(pos) { return (pos - 1) / L * Math.PI * 2 - Math.PI / 2; };
+    var fwd = features.filter(function(ft) { return ft.strand !== "-"; }), rev = features.filter(function(ft) { return ft.strand === "-"; });
+    var sOf = function(ft) { return ft.start; }, eOf = function(ft) { return ft.wraps ? ft.end + L : ft.end; };
+    assignLanes(fwd, sOf, eOf, L / 360, maxLanes);
+    assignLanes(rev, sOf, eOf, L / 360, maxLanes);
+    svg.appendChild(svgEl("circle", { cx: cx, cy: cy, r: R, fill: "none", stroke: "#94a3b8", "stroke-width": 2 }));
+    var step = niceStep(L, 12);
+    for (var t = 0; t < L; t += step) {
+      var a = ang(t + 1);
+      svg.appendChild(svgEl("line", { x1: cx + (R - 4) * Math.cos(a), y1: cy + (R - 4) * Math.sin(a), x2: cx + (R + 4) * Math.cos(a), y2: cy + (R + 4) * Math.sin(a), stroke: "#94a3b8" }));
+      if (t > 0) {
+        var tl = svgEl("text", { x: cx + (R - 18) * Math.cos(a), y: cy + (R - 18) * Math.sin(a) + 4, "text-anchor": "middle", "font-size": 10, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text-dim)" });
+        tl.textContent = formatBp(t);
+        svg.appendChild(tl);
+      }
+    }
+    function arc(ft, r0, r1) {
+      var a0 = ang(ft.start), a1 = ang(ft.wraps ? ft.end + L : ft.end + 1);
+      if (a1 - a0 < 0.004) a1 = a0 + 0.004;
+      var large = a1 - a0 > Math.PI ? 1 : 0;
+      var p = function(r, a) { return (cx + r * Math.cos(a)).toFixed(2) + "," + (cy + r * Math.sin(a)).toFixed(2); };
+      var d = "M" + p(r1, a0) + " A" + r1 + "," + r1 + " 0 " + large + ",1 " + p(r1, a1) + " L" + p(r0, a1) + " A" + r0 + "," + r0 + " 0 " + large + ",0 " + p(r0, a0) + "Z";
+      var path = svgEl("path", { d: d, fill: featureColour(ft.type), opacity: 0.9 });
+      path.innerHTML = "<title>" + escapeHtml(featureTitle(ft, rec.name)) + "</title>";
+      svg.appendChild(path);
+    }
+    fwd.forEach(function(ft) { var r0 = R + 6 + ft.lane * laneW; arc(ft, r0, r0 + 10); });
+    rev.forEach(function(ft) { var r1 = R - 26 - ft.lane * laneW; arc(ft, r1 - 10, r1); });
+
+    // Labels: one per name, at the middle of its longest feature
+    var byName = {};
+    features.forEach(function(ft) {
+      if (!ft.name) return;
+      var span = ft.wraps ? ft.end + L - ft.start : ft.end - ft.start;
+      if (!byName[ft.name] || span > byName[ft.name].span) byName[ft.name] = { ft: ft, span: span };
+    });
+    var names = Object.keys(byName);
+    if (names.length && names.length <= 40) {
+      var rOut = R + 6 + maxLanes * laneW + 4, rLab = rOut + 26;
+      var labels = names.map(function(n) {
+        var ft = byName[n].ft;
+        var a = ang(ft.wraps ? (ft.start + ft.end + L) / 2 : (ft.start + ft.end) / 2);
+        return { name: n, a: a, right: Math.cos(a) >= 0, y: cy + rLab * Math.sin(a) };
+      });
+      [true, false].forEach(function(side) {
+        var col = labels.filter(function(l) { return l.right === side; }).sort(function(p, q) { return p.y - q.y; });
+        for (var i = 1; i < col.length; i++) if (col[i].y < col[i - 1].y + 13) col[i].y = col[i - 1].y + 13;
+        // Pushed past the bottom: shift the column back up.
+        var over = col.length ? col[col.length - 1].y - (H - 10) : 0;
+        if (over > 0) col.forEach(function(l) { l.y -= over; });
+        col.forEach(function(l) {
+          var x = cx + (side ? 1 : -1) * (Math.abs(rLab * Math.cos(l.a)) + 8);
+          svg.appendChild(svgEl("polyline", {
+            points: [cx + rOut * Math.cos(l.a), cy + rOut * Math.sin(l.a), x - (side ? 4 : -4), l.y - 4].map(function(v) { return v.toFixed(1); }).join(" "),
+            fill: "none", stroke: "#94a3b8", "stroke-width": 0.75
+          }));
+          var tx = svgEl("text", { x: x, y: l.y, "text-anchor": side ? "start" : "end", "font-size": 11, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text)" });
+          tx.textContent = l.name;
+          svg.appendChild(tx);
+        });
+      });
+    }
+    var c1 = svgEl("text", { x: cx, y: cy - 4, "text-anchor": "middle", "font-size": 14, "font-weight": 600, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text)" });
+    c1.textContent = rec.name;
+    var c2 = svgEl("text", { x: cx, y: cy + 14, "text-anchor": "middle", "font-size": 11, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text-dim)" });
+    c2.textContent = L.toLocaleString() + " bp";
+    svg.appendChild(c1);
+    svg.appendChild(c2);
+    return svg;
+  }
+
+  // Up to five records: a ring for a circular record up to 2 Mb (plasmids,
+  // small genomes), a line otherwise.
+  function svgFeatureMaps(f) {
+    var wrap = document.createElement("div");
+    var recs = f.parsed.records || [];
+    recs.slice(0, 5).forEach(function(rec) {
+      var feats = mapFeatures(f, rec.name);
+      var svg = rec.topology === "circular" && rec.length <= 2000000 ? svgCircularFeatureMap(rec, feats) : svgLinearFeatureMap(rec, feats);
+      var box = document.createElement("div");
+      box.style.marginBottom = "8px";
+      box.appendChild(svg);
+      wrap.appendChild(box);
+    });
+    if (recs.length > 5) {
+      var more = document.createElement("div");
+      more.style.cssText = "font-size:12px;color:var(--vw-text-dim)";
+      more.textContent = "Showing the first 5 of " + recs.length + " records.";
+      wrap.appendChild(more);
+    }
+    return wrap;
   }
 
   function parseFile(name, text) {
@@ -656,6 +1072,7 @@
       case "csv":   result = parseCsv(text, ","); break;
       case "tsv":   result = parseCsv(text, "\t"); break;
       case "sam":   result = parseSam(text); break;
+      case "genbank": result = parseGenbank(text); break;
       default:
         // Auto-detect delimiter for plain text files
         var autoDelim = detectDelimiter(text);
@@ -1293,7 +1710,7 @@
     var f = files[activeTab];
     if (!f) return;
     var info = FORMAT_MAP[f.parsed.format] || FORMAT_MAP.txt;
-    formatChip.textContent = f.parsed.subtype && BED_SUBTYPES[f.parsed.subtype] ? BED_SUBTYPES[f.parsed.subtype].label : f.parsed.format.toUpperCase();
+    formatChip.textContent = f.parsed.label || f.parsed.format.toUpperCase();
     if (f.parsed._streaming && f.parsed._totalRecords) {
       countChip.textContent = f.parsed.rows.length.toLocaleString() + " of " + f.parsed._totalRecords.toLocaleString() + " records";
     } else {
@@ -3374,6 +3791,19 @@
         addChartCard(container, "Regions by Chromosome", svgChromDistribution(bedRows, 0), 3);
         addChartCard(container, "Regions along Chromosomes", svgPositionTrack(bedRows, { chrom: 0, start: 1, end: 2, noun: "regions" }), "full");
       }
+    }
+
+    // GenBank/EMBL: a map of each record's features, and feature types
+    if (f.parsed.format === "genbank") {
+      addChartCard(container, "Feature Map", svgFeatureMaps(f), "full");
+      var gbTypes = {};
+      f.parsed.rows.forEach(function(r) { if (r[1] !== "source") gbTypes[r[1]] = (gbTypes[r[1]] || 0) + 1; });
+      var gbEntries = Object.entries(gbTypes).sort(function(a, b) { return b[1] - a[1]; }).slice(0, 12);
+      if (gbEntries.length) addChartCard(container, "Feature Types", svgBarChart(gbEntries.map(function(e) {
+        return { label: e[0], value: e[1], color: featureColour(e[0]) };
+      }), { labelWidth: 100 }), 3);
+      var gbLens = f.parsed.rows.filter(function(r) { return r[1] !== "source"; }).map(function(r) { return r[5]; });
+      if (gbLens.length) addChartCard(container, "Feature Lengths", svgHistogram(gbLens, { color: "#7c3aed", label: "Length (bp)" }), 3);
     }
 
     // GFF: Feature types + Chromosome distribution
@@ -5465,6 +5895,26 @@
     } else if (targetFormat === "tsv") {
       lines.push(cols.join("\t"));
       rows.forEach(function(r) { lines.push(r.join("\t")); });
+    } else if (targetFormat === "fasta" && f.parsed.format === "genbank") {
+      (f.parsed.records || []).forEach(function(rec) {
+        if (!rec.sequence) return;
+        lines.push(">" + rec.name + (rec.definition ? " " + rec.definition : ""));
+        for (var i = 0; i < rec.sequence.length; i += 60) lines.push(rec.sequence.substring(i, i + 60));
+      });
+    } else if (targetFormat === "gff" && f.parsed.format === "genbank") {
+      // GFF3: one line per part of each feature, 1-based like GenBank.
+      lines.push("##gff-version 3");
+      (f.parsed.records || []).forEach(function(rec) { if (rec.length) lines.push("##sequence-region " + rec.name + " 1 " + rec.length); });
+      var enc = function(v) { return String(v).replace(/%/g, "%25").replace(/;/g, "%3B").replace(/=/g, "%3D").replace(/&/g, "%26").replace(/,/g, "%2C").replace(/\t/g, "%09"); };
+      rows.forEach(function(r, i) {
+        var parts = ((f.parsed.featureParts || [])[i] || {}).parts || [[r[2], r[3]]];
+        var attrs = ["ID=f" + (i + 1)];
+        if (r[6]) attrs.push("Name=" + enc(r[6]));
+        if (r[7]) attrs.push("product=" + enc(r[7]));
+        parts.forEach(function(p) {
+          lines.push([r[0], "GenBank", r[1], p[0], p[1], ".", r[4], ".", attrs.join(";")].join("\t"));
+        });
+      });
     } else if (targetFormat === "fasta-rc" && f.parsed.format === "fasta") {
       rows.forEach(function(r) {
         lines.push(">" + r[0] + " reverse_complement");
@@ -7151,6 +7601,8 @@
     if (f.parsed.format === "vcf") formats.push({ label: "Convert to BED", fmt: "convert:bed" });
     if (f.parsed.format === "gff") formats.push({ label: "Convert to BED", fmt: "convert:bed" });
     if (f.parsed.format === "fasta") formats.push({ label: "Reverse complement FASTA", fmt: "convert:fasta-rc" });
+    if (f.parsed.format === "genbank" && (f.parsed.records || []).some(function(r) { return r.sequence; })) formats.push({ label: "Sequence as FASTA", fmt: "convert:fasta" });
+    if (f.parsed.format === "genbank") formats.push({ label: "Features as GFF3", fmt: "convert:gff" });
 
     formats.forEach(function(item) {
       var btn = document.createElement("div");
@@ -7165,7 +7617,7 @@
           var target = item.fmt.split(":")[1];
           var converted = convertFormat(f, target);
           if (converted) {
-            var ext = target === "fasta-rc" ? ".rc.fa" : "." + target;
+            var ext = target === "fasta-rc" ? ".rc.fa" : target === "fasta" ? ".fa" : target === "gff" ? ".gff3" : "." + target;
             var blob = new Blob([converted], { type: "text/plain" });
             var url = URL.createObjectURL(blob);
             var a = document.createElement("a");

@@ -34,6 +34,7 @@
     csv:   { icon: "📋", color: "#22d3ee" },
     tsv:   { icon: "📋", color: "#22d3ee" },
     sam:   { icon: "🗂️", color: "#fb923c" },
+    genbank: { icon: "📜", color: "#4ade80" },
     txt:   { icon: "📄", color: "#94a3b8" }
   };
 
@@ -49,6 +50,7 @@
     if (ext === "csv") return "csv";
     if (ext === "tsv") return "tsv";
     if (ext === "sam") return "sam";
+    if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") return "genbank";
     return null;
   }
 
@@ -59,12 +61,16 @@
     if (ext === "gff3" || ext === "gtf") ext = "gff";
     // bedGraph and ENCODE peak files are BED with more columns.
     if (ext === "bedgraph" || ext === "bdg" || ext === "narrowpeak" || ext === "broadpeak") ext = "bed";
+    if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") ext = "genbank";
 
     // Content sniff first (overrides wrong extensions)
     var head = text.substring(0, 2000);
     var firstLine = head.split("\n")[0] || "";
 
     // Strong signatures (unique first chars / headers)
+    // GenBank starts with LOCUS; EMBL with ID and two-letter line codes.
+    if (/^LOCUS\s/.test(head.replace(/^\s+/, ""))) return "genbank";
+    if (/^ID {3}\S/.test(head.replace(/^\s+/, "")) && /^(AC|DE|FT|SQ|XX)(\s|$)/m.test(head)) return "genbank";
     if (head.indexOf("##fileformat=VCF") !== -1) return "vcf";
     if (head.indexOf("##gff-version") !== -1) return "gff";
 

@@ -27,6 +27,7 @@
         "text/x-bed": [".bed", ".bedgraph", ".bdg", ".narrowPeak", ".broadPeak"],
         "text/x-gff": [".gff", ".gff3", ".gtf"],
         "text/x-sam": [".sam"],
+        "chemical/x-genbank": [".gb", ".gbk", ".gbff", ".embl"],
         "text/csv": [".csv"],
         "text/tab-separated-values": [".tsv"],
         "text/plain": [".txt"]

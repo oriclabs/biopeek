@@ -21,6 +21,7 @@
 - Contrast tests now cover the Stats, Raw and BioLang views, a large file's banner and Stats card, the Display, Export and Help menus, About and the NCBI dialog, and chart text, in both themes.
 
 ### Added
+- **GenBank and EMBL** (.gb, .gbk, .gbff, .embl, or a LOCUS/ID line): a row per feature with its record, type, start, end, strand, length, name, product, location and qualifiers (and the translation for CDS); joined and split locations, complement(), partial ends and features across the origin of a circular sequence. Stats give records, length, features, genes, CDS, GC % and topology. The **feature map** shows a circular record (a plasmid) as a ring with labelled features, and others as a line with features as arrows on each strand. Export the sequence as FASTA or the features as GFF3.
 - **bedGraph** (.bedgraph, .bdg, or a `track type=bedGraph` line): chrom, start, end and value columns; intervals, bases covered, length-weighted mean, min and max; a signal track along each chromosome (negative values in red) and the value distribution.
 - **narrowPeak and broadPeak** (ENCODE peak calls; also known by their columns under another name): named columns, peak count, median width, mean signal and how many peaks pass q < 0.05; peak, width, signal and q-value charts.
 - **Position track** in the Stats view for BED, GFF and VCF too: where records fall along each chromosome, shaded by how many there are.
