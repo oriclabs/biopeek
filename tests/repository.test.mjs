@@ -152,3 +152,10 @@ test("the web viewer leaves the theme switch to the biolang.dev header", async (
   assert.match(html, /data-component="header"/);
   assert.doesNotMatch(html, /vw-theme-btn"/);
 });
+
+test("the web viewer's version matches the package", async () => {
+  // The web build has no manifest: About and the update banner use CURRENT_VERSION.
+  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const js = await readFile(new URL("../src/viewer.js", import.meta.url), "utf8");
+  assert.equal(js.match(/var CURRENT_VERSION = "([^"]+)"/)[1], pkg.version);
+});

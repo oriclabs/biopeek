@@ -7547,9 +7547,128 @@
     });
     syncThemeButtons();
     document.querySelectorAll(".vw-help-btn").forEach(function(btn) {
-      btn.addEventListener("click", function() { showHelpOverlay(); });
+      btn.addEventListener("click", function() {
+        if (helpMenu && helpMenuButton === btn) closeHelpMenu(false); else openHelpMenu(btn);
+      });
     });
   })();
+
+  // ── Help menu and About ──
+  var HELP_WEB_URL = "https://biolang.dev/docs/tools/viewer-help";
+  var helpMenu = null, helpMenuButton = null;
+
+  function productVersion() {
+    try {
+      if (window.chrome && chrome.runtime && chrome.runtime.getManifest) return chrome.runtime.getManifest().version;
+    } catch (e) {}
+    return CURRENT_VERSION;
+  }
+
+  // The extension ships help.html beside the viewer; the web viewer uses the biolang.dev page.
+  function guideUrl(hash) {
+    return document.querySelector(".ext-header") ? "help.html" + (hash || "") : HELP_WEB_URL;
+  }
+
+  function onPointerOutsideHelpMenu(e) {
+    if (helpMenu && !helpMenu.contains(e.target) && !helpMenuButton.contains(e.target)) closeHelpMenu(false);
+  }
+
+  function closeHelpMenu(returnFocus) {
+    if (!helpMenu) return;
+    helpMenu.remove();
+    helpMenu = null;
+    document.removeEventListener("mousedown", onPointerOutsideHelpMenu, true);
+    helpMenuButton.setAttribute("aria-expanded", "false");
+    if (returnFocus) helpMenuButton.focus();
+  }
+
+  function openHelpMenu(btn) {
+    closeHelpMenu(false);
+    helpMenuButton = btn;
+    var menu = document.createElement("div");
+    menu.className = "vw-help-menu";
+    menu.id = "vw-help-menu";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "Help");
+    [
+      { label: "Keyboard shortcuts", key: "?", run: function() { showHelpOverlay(); } },
+      { label: "User guide", href: guideUrl() },
+      { label: "What\u2019s new in v" + productVersion(), href: guideUrl("#recent-changes") },
+      { label: "Report a problem", href: "https://github.com/oriclabs/biopeek/issues" },
+      null,
+      { label: "About BioPeek", run: showAbout }
+    ].forEach(function(item) {
+      if (!item) {
+        var sep = document.createElement("div");
+        sep.className = "vw-help-sep";
+        sep.setAttribute("role", "separator");
+        menu.appendChild(sep);
+        return;
+      }
+      var el = document.createElement(item.href ? "a" : "button");
+      el.className = "vw-help-item";
+      el.setAttribute("role", "menuitem");
+      el.tabIndex = -1;
+      el.textContent = item.label;
+      if (item.key) {
+        var k = document.createElement("kbd");
+        k.textContent = item.key;
+        k.setAttribute("aria-hidden", "true");
+        el.appendChild(k);
+      }
+      if (item.href) {
+        el.href = item.href;
+        el.target = "_blank";
+        el.rel = "noopener noreferrer";
+        el.addEventListener("click", function() { closeHelpMenu(false); });
+      } else {
+        el.type = "button";
+        el.addEventListener("click", function() { closeHelpMenu(false); item.run(); });
+      }
+      menu.appendChild(el);
+    });
+    menu.addEventListener("keydown", function(e) {
+      var items = Array.prototype.slice.call(menu.querySelectorAll(".vw-help-item"));
+      var i = items.indexOf(document.activeElement);
+      var go = { ArrowDown: i + 1, ArrowUp: i - 1 + items.length, Home: 0, End: items.length - 1 }[e.key];
+      if (go !== undefined) { e.preventDefault(); items[go % items.length].focus(); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeHelpMenu(true); }
+      else if (e.key === "Tab") closeHelpMenu(false);
+    });
+    document.body.appendChild(menu);
+    helpMenu = menu;
+    var r = btn.getBoundingClientRect();
+    menu.style.top = (r.bottom + 4) + "px";
+    menu.style.right = Math.max(8, window.innerWidth - r.right) + "px";
+    btn.setAttribute("aria-expanded", "true");
+    document.addEventListener("mousedown", onPointerOutsideHelpMenu, true);
+    menu.querySelector(".vw-help-item").focus();
+  }
+
+  function showAbout() {
+    var d = document.createElement("dialog");
+    d.className = "vw-about";
+    d.setAttribute("aria-labelledby", "vw-about-title");
+    d.innerHTML =
+      '<h2 id="vw-about-title">BioPeek<span class="vw-about-version">v' + escapeHtml(productVersion()) + '</span></h2>' +
+      '<p>View sequence, variant, interval and table files in your browser.</p>' +
+      '<p><strong>Your files stay on your computer.</strong> BioPeek reads them in this browser and uploads nothing.</p>' +
+      '<p>Data leaves only when you ask. Fetching an accession asks NCBI or UniProt for it. BLAST and the UCSC, Ensembl and GeneCards links send the sequence, region or gene you chose to that site. A link you open is fetched from its own server, and goes through the AllOrigins proxy only if you choose <em>Load through AllOrigins</em>.</p>' +
+      '<p class="vw-about-links">' +
+        '<a href="https://github.com/oriclabs/biopeek" target="_blank" rel="noopener noreferrer">Source code</a>' +
+        '<a href="https://github.com/oriclabs/biopeek/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT licence</a>' +
+        '<a href="https://biolang.dev" target="_blank" rel="noopener noreferrer">biolang.dev</a>' +
+      '</p>' +
+      '<p>Made by Oric Labs.</p>' +
+      '<form method="dialog"><button class="vw-tbtn" autofocus>Close</button></form>';
+    d.addEventListener("close", function() {
+      d.remove();
+      if (helpMenuButton) helpMenuButton.focus();
+    });
+    d.addEventListener("click", function(e) { if (e.target === d) d.close(); });
+    document.body.appendChild(d);
+    d.showModal();
+  }
 
   // ── Feature 9 & 11 & 14: Add toolbar buttons ──────────────────
   (function() {

@@ -1,7 +1,7 @@
 // The toolbar fits the window, shows only what the current view can use,
 // the start screen opens examples, and charts draw a whole ring.
 const { test, expect } = require('@playwright/test');
-const { openViewer, loadFixture, getRecordCount } = require('./helpers');
+const { openViewer, loadFixture, getRecordCount, VIEWER_URL } = require('./helpers');
 
 /** Visible toolbar controls whose right edge is past the window. */
 function controlsOffScreen() {
@@ -171,14 +171,65 @@ test('the start screen has the theme switch and help before any file is open', a
   await toggle.click();
   expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(!before);
   await page.locator('#vw-help-btn').click();
+  await expect(page.getByRole('menu', { name: 'Help' })).toBeVisible();
+});
+
+test('the help menu lists shortcuts, guide, what\'s new, a problem report and About', async ({ page }) => {
+  await openViewer(page);
+  await loadFixture(page, 'sample.vcf');
+  const help = page.getByRole('button', { name: 'Help', exact: true });
+  await expect(help).toHaveAttribute('aria-expanded', 'false');
+  await help.click();
+  await expect(help).toHaveAttribute('aria-expanded', 'true');
+  const menu = page.getByRole('menu', { name: 'Help' });
+  const items = menu.getByRole('menuitem');
+  await expect(items).toHaveText(['Keyboard shortcuts?', 'User guide', 'What\u2019s new in v1.4.0', 'Report a problem', 'About BioPeek']);
+  await expect(menu.getByRole('menuitem', { name: 'User guide' })).toHaveAttribute('href', 'help.html');
+  await expect(menu.getByRole('menuitem', { name: /What.s new/ })).toHaveAttribute('href', 'help.html#recent-changes');
+  await expect(menu.getByRole('menuitem', { name: 'Report a problem' })).toHaveAttribute('href', 'https://github.com/oriclabs/biopeek/issues');
+  for (const box of await items.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(24);
+  // Inside the window, under the button.
+  const m = await menu.boundingBox();
+  expect(m.x + m.width).toBeLessThanOrEqual(page.viewportSize().width);
+
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(items.last()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(help).toBeFocused();
+  await expect(help).toHaveAttribute('aria-expanded', 'false');
+
+  await help.click();
+  await page.mouse.click(400, 400);
+  await expect(menu).toHaveCount(0);
+
+  await help.click();
+  await menu.getByRole('menuitem', { name: 'Keyboard shortcuts' }).click();
   await expect(page.locator('.vw-help-overlay')).toBeVisible();
 });
 
-test('the help button opens the keyboard shortcuts', async ({ page }) => {
+test('About shows the version and says where data goes', async ({ page }) => {
   await openViewer(page);
-  await loadFixture(page, 'sample.vcf');
-  await page.getByRole('button', { name: 'Help and keyboard shortcuts' }).click();
-  await expect(page.locator('.vw-help-overlay')).toBeVisible();
+  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'About BioPeek' }).click();
+  const about = page.getByRole('dialog', { name: /BioPeek/ });
+  await expect(about).toBeVisible();
+  await expect(about).toContainText('v1.4.0');
+  await expect(about).toContainText('Your files stay on your computer');
+  await expect(about).toContainText('AllOrigins');
+  await expect(about.getByRole('link', { name: 'MIT licence' })).toHaveAttribute('href', /LICENSE$/);
+  await expect(about.getByRole('button', { name: 'Close' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(about).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Help', exact: true })).toBeFocused();
+});
+
+test('the user guide has the What\'s new anchor the menu links to', async ({ page }) => {
+  await page.goto(VIEWER_URL.replace('viewer.html', 'help.html#recent-changes'));
+  await expect(page.locator('#recent-changes')).toHaveText('Recent Changes');
 });
 
 // ── Summary beside the table (was Split View, inside the Display menu) ──
