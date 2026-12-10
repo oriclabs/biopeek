@@ -173,3 +173,35 @@ test("proxy: the link is sent whole and encoded, and a query is noticed", () => 
   assert.strictEqual(core.linkCarriesQuery(link), true);
   assert.strictEqual(core.linkCarriesQuery("https://example.org/reads.fq"), false);
 });
+
+// ── VCF and BED statistics, against counts worked out by hand ──────────
+
+test("vcfVariantStats — counts SNPs, indels and others; no-ALT and * are not variants", () => {
+  const rec = (ref, alt) => ["chr1", 1, ".", ref, alt];
+  const s = core.vcfVariantStats([
+    rec("A", "G"),            // SNP, transition
+    rec("C", "A"),            // SNP, transversion
+    rec("A", "G,T"),          // SNP site: one transition, one transversion
+    rec("c", "t"),            // lower case: SNP, transition
+    rec("A", "."),            // reference-only (gVCF / all-sites)
+    rec("G", "*"),            // only an upstream deletion's allele
+    rec("A", "AT"),           // insertion
+    rec("AT", "A"),           // deletion
+    rec("A", "AT,G"),         // indel site; its A>G allele is a transition
+    rec("AC", "GT"),          // MNP: other
+    rec("N", "<DEL>"),        // symbolic structural variant: other
+    rec("G", "G]17:198982]"), // breakend: other
+  ]);
+  assert.deepStrictEqual({ ...s }, { snps: 4, indels: 3, other: 3, refOnly: 2, ti: 4, tv: 2 });
+});
+
+test("bedCoveredBases — overlapping regions count their shared bases once", () => {
+  const rows = [
+    ["chr1", 150, 300], ["chr1", 100, 200], // overlap: 100-300
+    ["chr1", 300, 400],                     // touching: 100-400 is 300 bp
+    ["chr2", 0, 10], ["chr2", 20, 30],      // apart: 20 bp
+    ["chr2", 50, 40],                       // end before start: skipped
+  ];
+  assert.strictEqual(core.bedCoveredBases(rows), 320);
+  assert.strictEqual(core.bedCoveredBases([]), 0);
+});

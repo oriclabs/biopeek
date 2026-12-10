@@ -357,7 +357,71 @@
     try { return new URL(url).search.length > 1; } catch (e) { return String(url).indexOf("?") !== -1; }
   }
 
+  // ── VCF and BED summary statistics ─────────────────────────────────
+
+  var TRANSITIONS = { AG: 1, GA: 1, CT: 1, TC: 1 };
+
+  /**
+   * Variant counts for VCF rows (REF at [3], ALT at [4]). Each record is
+   * counted once, by its alternate alleles:
+   * - ALT "." (a reference-only record, as in gVCF and all-sites files) and
+   *   the "*" allele (deleted by an upstream variant) are not variants; a
+   *   record with no other allele is counted in refOnly;
+   * - symbolic alleles (<DEL>, <INS:ME>) and breakends are structural
+   *   variants, counted as other;
+   * - all alleles one base, REF one base: SNP; any allele of a different
+   *   length from REF: indel; otherwise (MNPs) other.
+   * Ti/Tv counts every single-base substitution allele with A, C, G or T on
+   * both sides, so A>G,T adds one transition and one transversion.
+   */
+  function vcfVariantStats(rows) {
+    var out = { snps: 0, indels: 0, other: 0, refOnly: 0, ti: 0, tv: 0 };
+    rows.forEach(function(r) {
+      var ref = String(r[3]).toUpperCase();
+      var alts = String(r[4]).toUpperCase().split(",").filter(function(a) { return a && a !== "." && a !== "*"; });
+      if (!alts.length) { out.refOnly++; return; }
+      var structural = alts.some(function(a) { return a.charAt(0) === "<" || /[\[\]]/.test(a); });
+      if (structural) out.other++;
+      else if (ref.length === 1 && alts.every(function(a) { return a.length === 1; })) out.snps++;
+      else if (alts.some(function(a) { return a.length !== ref.length; })) out.indels++;
+      else out.other++;
+      alts.forEach(function(a) {
+        if (ref.length === 1 && a.length === 1 && a !== ref && /^[ACGT]$/.test(ref) && /^[ACGT]$/.test(a)) {
+          if (TRANSITIONS[ref + a]) out.ti++; else out.tv++;
+        }
+      });
+    });
+    return out;
+  }
+
+  /**
+   * Bases covered by BED rows (chrom at [0], start at [1], end at [2], 0-based
+   * half-open), with overlapping and touching regions counted once, as
+   * bedtools merge would join them. Rows with end <= start are skipped.
+   */
+  function bedCoveredBases(rows) {
+    var byChrom = {};
+    rows.forEach(function(r) {
+      var s = Number(r[1]), e = Number(r[2]);
+      if (!isFinite(s) || !isFinite(e) || e <= s) return;
+      (byChrom[r[0]] = byChrom[r[0]] || []).push([s, e]);
+    });
+    var total = 0;
+    Object.keys(byChrom).forEach(function(c) {
+      var iv = byChrom[c].sort(function(a, b) { return a[0] - b[0]; });
+      var cs = iv[0][0], ce = iv[0][1];
+      for (var i = 1; i < iv.length; i++) {
+        if (iv[i][0] <= ce) { if (iv[i][1] > ce) ce = iv[i][1]; }
+        else { total += ce - cs; cs = iv[i][0]; ce = iv[i][1]; }
+      }
+      total += ce - cs;
+    });
+    return total;
+  }
+
   var core = {
+    vcfVariantStats: vcfVariantStats,
+    bedCoveredBases: bedCoveredBases,
     proxyUrl: proxyUrl,
     linkCarriesQuery: linkCarriesQuery,
     expandIUPAC: expandIUPAC,

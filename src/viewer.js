@@ -13,6 +13,8 @@
   var detectFormat = core.detectFormat;
   var detectSeqType = core.detectSeqType;
   var parseFasta = core.parseFasta;
+  var vcfVariantStats = core.vcfVariantStats;
+  var bedCoveredBases = core.bedCoveredBases;
   var fastaStats = core.fastaStats;
   var proteinStats = core.proteinStats;
   var countKmers = core.countKmers;
@@ -386,32 +388,16 @@
     }
     var cols = headerLine ? headerLine.slice(0, 8) : ["CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"];
     var types = ["str", "num", "str", "seq", "seq", "str", "str", "str"];
-    // Variant type stats
-    var snps = 0, indels = 0, other = 0;
-    rows.forEach(function(r) {
-      var ref = String(r[3]), alt = String(r[4]);
-      var alts = alt.split(",");
-      var isSnp = alts.every(function(a) { return a.length === ref.length && a.length === 1; });
-      if (isSnp) snps++; else if (alts.some(function(a) { return a.length !== ref.length; })) indels++; else other++;
-    });
-    // Ti/Tv ratio
-    var ti = 0, tv = 0;
-    rows.forEach(function(r) {
-      var ref = String(r[3]).toUpperCase(), alt = String(r[4]).toUpperCase();
-      if (ref.length !== 1 || alt.length !== 1) return;
-      var pair = ref + alt;
-      if (pair === "AG" || pair === "GA" || pair === "CT" || pair === "TC") ti++;
-      else tv++;
-    });
-    return {
-      columns: cols, colTypes: types, rows: rows,
-      stats: {
-        "Variants": rows.length, "SNPs": snps, "Indels": indels, "Other": other,
-        "Ti/Tv ratio": tv ? (ti / tv).toFixed(2) : "N/A",
-        "Meta lines": metaLines,
-        "Chromosomes": new Set(rows.map(function(r) { return r[0]; })).size
-      }
+    var v = vcfVariantStats(rows);
+    var stats = {
+      "Variants": rows.length - v.refOnly, "SNPs": v.snps, "Indels": v.indels, "Other": v.other,
+      "Ti/Tv ratio": v.tv ? (v.ti / v.tv).toFixed(2) : "N/A"
     };
+    // gVCF and all-sites files list positions with no variant (ALT ".").
+    if (v.refOnly) stats["No-variant records"] = v.refOnly;
+    stats["Meta lines"] = metaLines;
+    stats["Chromosomes"] = new Set(rows.map(function(r) { return r[0]; })).size;
+    return { columns: cols, colTypes: types, rows: rows, stats: stats };
   }
 
   function parseBed(text) {
@@ -430,12 +416,13 @@
     var colNames = ["chrom", "start", "end", "name", "score", "strand", "thickStart", "thickEnd", "itemRgb", "blockCount", "blockSizes", "blockStarts"];
     var cols = colNames.slice(0, maxCols);
     var types = cols.map(function(c) { return (c === "start" || c === "end" || c === "score") ? "num" : "str"; });
-    var totalBp = rows.reduce(function(a, r) { return a + (r[2] - r[1]); }, 0);
+    // Overlapping regions cover their shared bases once.
+    var totalLength = rows.reduce(function(a, r) { return a + (r[2] - r[1]); }, 0);
     return {
       columns: cols, colTypes: types, rows: rows,
       stats: {
-        "Regions": rows.length, "Total bp covered": totalBp,
-        "Avg region size": rows.length ? Math.round(totalBp / rows.length) : 0,
+        "Regions": rows.length, "Total bp covered": bedCoveredBases(rows),
+        "Avg region size": rows.length ? Math.round(totalLength / rows.length) : 0,
         "Chromosomes": new Set(rows.map(function(r) { return r[0]; })).size
       }
     };
@@ -2112,6 +2099,7 @@
       }
 
       var row = document.createElement("tr");
+      row.dataset.recordIdx = item.idx;
 
       // Row anomaly highlighting
       if (isSam) {
@@ -2488,6 +2476,9 @@
           prevCell = cells[selectedColIdx];
         }
         trs[selectedRowIdx].scrollIntoView({ block: "nearest" });
+        // With the detail panel open, it follows the keyboard.
+        var rec = trs[selectedRowIdx].dataset.recordIdx;
+        if (detailPanel && rec !== undefined) showDetailPanel(f, Number(rec));
       }
     }
 
@@ -2561,12 +2552,14 @@
       svg.appendChild(bar);
     }
 
-    // Y-axis ticks
-    for (var t = 0; t <= 4; t++) {
-      var yv = Math.round(maxC * t / 4);
-      var yy = pad.top + ch - (t / 4) * ch;
+    // Y-axis ticks: whole counts, each drawn at its own height. (Rounded
+    // quarter steps once put "1" halfway to 2 and labelled two lines "2".)
+    var steps = Math.max(1, Math.min(4, maxC));
+    for (var t = 0; t <= steps; t++) {
+      var yv = Math.round(maxC * t / steps);
+      var yy = pad.top + ch - (maxC ? yv / maxC : 0) * ch;
       var tick = svgEl("text", { x: pad.left - 6, y: yy + 3, fill: "#64748b", "font-size": 9, "text-anchor": "end", "font-family": "var(--vw-mono)" });
-      tick.textContent = yv >= 1000 ? (yv / 1000).toFixed(0) + "k" : yv;
+      tick.textContent = yv >= 10000 ? Math.round(yv / 1000) + "k" : yv >= 1000 ? (yv / 1000).toFixed(1) + "k" : yv;
       svg.appendChild(tick);
       if (t > 0) {
         svg.appendChild(svgEl("line", { x1: pad.left, x2: w - pad.right, y1: yy, y2: yy, stroke: "#1e293b", "stroke-dasharray": "2,3" }));
@@ -2722,11 +2715,21 @@
   }
 
   // GC content per sequence (FASTA)
-  function svgGcContent(rows) {
+  // GC% per sequence. DNA FASTA rows carry gc_pct; otherwise it is counted
+  // from the sequence column. (Column 3 was read as the sequence, but for
+  // DNA FASTA it is gc_pct, so the chart was always empty.)
+  function svgGcContent(parsed) {
+    var rows = parsed.rows;
+    var gcCol = parsed.columns.indexOf("gc_pct");
+    if (gcCol >= 0) {
+      return svgHistogram(rows.slice(0, 5000).map(function(r) { return Number(r[gcCol]); }), { color: "#22d3ee", label: "GC %", bins: 30 });
+    }
+    var seqCol = parsed.colTypes.indexOf("seq");
+    if (seqCol < 0) return document.createTextNode("(no sequence column)");
     var gcValues = [];
     var sampleN = Math.min(rows.length, 5000);
     for (var ri = 0; ri < sampleN; ri++) {
-      var seq = String(rows[ri][3] || rows[ri][rows[ri].length - 1]); // sequence column
+      var seq = String(rows[ri][seqCol] || "");
       if (!seq) continue;
       var gc = 0, total = 0;
       for (var j = 0; j < seq.length; j++) {
@@ -3081,7 +3084,7 @@
     if (f.parsed.format === "fasta") {
       var lenVals = f.parsed.rows.map(function(r) { return r[2]; });
       addChartCard(container, "Length Distribution", svgHistogram(lenVals, { color: "#34d399", label: "Sequence length (bp)" }), 3);
-      addChartCard(container, "GC Content Distribution", svgGcContent(f.parsed.rows), 3);
+      if (f.parsed.seqType !== "protein") addChartCard(container, "GC Content Distribution", svgGcContent(f.parsed), 3);
 
       // GC sliding window plot (first sequence only, if long enough)
       if (f.parsed.seqType !== "protein") {
@@ -4594,12 +4597,34 @@
     detailPanel = document.createElement("div");
     detailPanel.className = "vw-detail-panel";
 
+    // Prev / Next follow the table as shown: sorted, filtered, this page.
+    var shown = Array.prototype.slice.call(contentEl.querySelectorAll("tr[data-record-idx]"));
+    var pos = shown.findIndex(function(tr) { return Number(tr.dataset.recordIdx) === rowIdx; });
+    shown.forEach(function(tr) { tr.classList.toggle("vw-row-current", Number(tr.dataset.recordIdx) === rowIdx); });
+    if (pos >= 0) shown[pos].scrollIntoView({ block: "nearest" });
+
     var header = document.createElement("div");
     header.className = "vw-detail-header";
-    header.innerHTML = '<span>Record #' + (rowIdx + 1) + ' — ' + f.parsed.format.toUpperCase() + '</span>';
+    header.innerHTML = '<span>Record #' + (rowIdx + 1) + ' — ' + f.parsed.format.toUpperCase() +
+      (pos >= 0 ? ' <span class="vw-detail-pos">(' + (pos + 1) + ' of ' + shown.length + ' shown)</span>' : '') + '</span>';
+    var nav = document.createElement("div");
+    nav.className = "vw-detail-nav";
+    [["Previous record", "\u2039 Prev", pos - 1], ["Next record", "Next \u203a", pos + 1]].forEach(function(b) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "vw-detail-step";
+      btn.textContent = b[1];
+      btn.setAttribute("aria-label", b[0]);
+      var target = pos >= 0 ? shown[b[2]] : null;
+      btn.disabled = !target;
+      if (target) btn.addEventListener("click", function() { showDetailPanel(f, Number(target.dataset.recordIdx)); });
+      nav.appendChild(btn);
+    });
+    header.appendChild(nav);
     var closeBtn = document.createElement("button");
     closeBtn.className = "vw-detail-close";
     closeBtn.textContent = "\u00d7";
+    closeBtn.setAttribute("aria-label", "Close record details");
     closeBtn.addEventListener("click", closeDetailPanel);
     header.appendChild(closeBtn);
     detailPanel.appendChild(header);
@@ -4690,6 +4715,7 @@
   }
 
   function closeDetailPanel() {
+    document.querySelectorAll("tr.vw-row-current").forEach(function(tr) { tr.classList.remove("vw-row-current"); });
     if (detailPanel) {
       detailPanel.remove();
       detailPanel = null;
