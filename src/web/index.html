@@ -220,7 +220,9 @@
     .vw-stat-value { font-family: var(--vw-mono); font-size: 20px; font-weight: 700; color: var(--vw-text); }
     .vw-stat-sub { font-family: var(--vw-mono); font-size: 11px; color: var(--vw-text-muted); margin-top: 2px; }
     .vw-stat-card { position: relative; }
-    .vw-chart-save { position: absolute; top: 8px; right: 8px; background: rgba(124, 58, 237, 0.15); border: 1px solid rgba(124, 58, 237, 0.4); border-radius: 5px; padding: 4px 10px; cursor: pointer; color: var(--vw-accent); font-size: 11px; font-family: var(--vw-sans); font-weight: 600; opacity: 0.85; transition: all 0.15s; z-index: 5; line-height: 1; }
+    .vw-chart-save { position: absolute; top: 8px; right: 8px; background: rgba(124, 58, 237, 0.15); border: 1px solid rgba(124, 58, 237, 0.4); border-radius: 5px; padding: 4px 10px; cursor: pointer; color: var(--vw-accent); font-size: 11px; font-family: var(--vw-sans); font-weight: 600; transition: all 0.15s; z-index: 5; line-height: 1; }
+    /* On a heat-map colour, coloured digits drop to 2:1; plain text stays readable. */
+    .vw-table td.heat-cell { color: var(--vw-text); }
     .vw-chart-save:hover { opacity: 1; background: rgba(124, 58, 237, 0.25); border-color: var(--vw-accent); }
     .vw-table tr.bookmarked { background: rgba(251, 191, 36, 0.08) !important; }
     .vw-table td .bookmark-star { cursor: pointer; color: var(--vw-text-muted); font-size: 13px; user-select: none; }
@@ -416,7 +418,7 @@
       .vw-toolbar, .vw-footer, .vw-tabs, .vw-drop-zone, .vw-install-banner,
       .vw-experimental-banner, .vw-pagination, .vw-split-right,
       #vw-col-filter, #vw-export-menu, #vw-ctx-menu, #vw-colsearch,
-      button, [data-component="header"] { display: none !important; }
+      button { display: none !important; }
       .vw-workspace { margin: 0 !important; padding: 0 !important; overflow: visible !important; }
       .vw-content { overflow: visible !important; max-height: none !important; height: auto !important; }
       .vw-table-wrap { overflow: visible !important; max-height: none !important; }
@@ -430,9 +432,8 @@
     }
   </style>
 </head>
-<body class="bg-slate-950 text-slate-300" style="margin:0;overflow:hidden;height:100vh;display:flex;flex-direction:column">
+<body class="bg-slate-950 text-slate-300 components-loaded" style="margin:0;overflow:hidden;height:100vh;display:flex;flex-direction:column">
   <noscript><style>body>*{opacity:1!important}</style></noscript>
-  <div data-component="header" data-base-path="."></div>
 
   <!-- Feedback banner -->
   <div class="vw-experimental-banner" id="vw-experimental-banner">
@@ -457,7 +458,7 @@
   <!-- Drop zone (shown when no files open) -->
   <div class="vw-app" id="vw-app">
     <div class="vw-drop-zone" id="vw-drop-zone">
-      <div class="vw-start-corner"><button type="button" class="vw-tbtn vw-icon-btn vw-help-btn" id="vw-help-btn-start" aria-label="Help" title="Help" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="12" cy="16.9" r="0.6" fill="currentColor"/></svg></button></div>
+      <div class="vw-start-corner"><button type="button" class="vw-tbtn vw-icon-btn vw-help-btn" id="vw-help-btn-start" aria-label="Help" title="Help" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="12" cy="16.9" r="0.6" fill="currentColor"/></svg></button><button type="button" class="vw-tbtn vw-icon-btn vw-theme-btn" id="vw-theme-toggle-start" aria-label="Switch theme" title="Switch theme"><svg class="vw-ico-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg><svg class="vw-ico-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z" fill="currentColor"/></svg></button></div>
       <svg class="vw-drop-icon" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="1.5">
         <rect x="8" y="16" width="64" height="52" rx="4" stroke-dasharray="4 3"/>
         <path d="M40 28v20M30 38l10-10 10 10" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -557,7 +558,7 @@
           <button class="vw-tbtn" id="vw-share-btn" title="Share link">&#128279;</button>
           <button class="vw-tbtn vw-export-btn" id="vw-export-btn">Export &#9662;</button>
           <span class="vw-tb-divider" aria-hidden="true"></span>
-          <button type="button" class="vw-tbtn vw-icon-btn vw-help-btn" id="vw-help-btn" aria-label="Help" title="Help" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="12" cy="16.9" r="0.6" fill="currentColor"/></svg></button>
+          <button type="button" class="vw-tbtn vw-icon-btn vw-help-btn" id="vw-help-btn" aria-label="Help" title="Help" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="12" cy="16.9" r="0.6" fill="currentColor"/></svg></button><button type="button" class="vw-tbtn vw-icon-btn vw-theme-btn" id="vw-theme-toggle" aria-label="Switch theme" title="Switch theme"><svg class="vw-ico-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg><svg class="vw-ico-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z" fill="currentColor"/></svg></button>
         </div>
       </div>
       <div class="vw-content" id="vw-content"></div>
@@ -584,8 +585,24 @@
     <div class="vw-col-sidebar-body" id="vw-col-sidebar-body"></div>
   </div>
 
-  <script src="main.js"></script>
-  <script src="viewer-core.js"></script>
-  <script src="viewer.js"></script>
+  <script src="move-from-biolang-dev.js"></script>
+  <script>
+    // On the first visit here, bring saved settings and recent files over from
+    // biolang.dev/viewer before the viewer reads them; then start the viewer.
+    (function () {
+      function load(src) {
+        return new Promise(function (resolve, reject) {
+          var s = document.createElement("script");
+          s.src = src;
+          s.onload = resolve;
+          s.onerror = reject;
+          document.body.appendChild(s);
+        });
+      }
+      function start() { load("viewer-core.js").then(function () { return load("viewer.js"); }); }
+      var move = window.BiolangMove ? window.BiolangMove.run() : Promise.resolve();
+      move.then(start, start);
+    })();
+  </script>
 </body>
 </html>

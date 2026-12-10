@@ -205,7 +205,9 @@
     .vw-stat-label { font-family: var(--vw-sans); font-size: 11px; color: var(--vw-text-dim); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
     .vw-stat-value { font-family: var(--vw-mono); font-size: 20px; font-weight: 700; color: var(--vw-text); }
     .vw-stat-sub { font-family: var(--vw-mono); font-size: 11px; color: var(--vw-text-muted); margin-top: 2px; }
-    .vw-chart-save { position: absolute; top: 8px; right: 8px; background: rgba(124, 58, 237, 0.15); border: 1px solid rgba(124, 58, 237, 0.4); border-radius: 5px; padding: 4px 10px; cursor: pointer; color: var(--vw-accent); font-size: 11px; font-family: var(--vw-sans); font-weight: 600; opacity: 0.85; transition: all 0.15s; z-index: 5; }
+    .vw-chart-save { position: absolute; top: 8px; right: 8px; background: rgba(124, 58, 237, 0.15); border: 1px solid rgba(124, 58, 237, 0.4); border-radius: 5px; padding: 4px 10px; cursor: pointer; color: var(--vw-accent); font-size: 11px; font-family: var(--vw-sans); font-weight: 600; transition: all 0.15s; z-index: 5; }
+    /* On a heat-map colour, coloured digits drop to 2:1; plain text stays readable. */
+    .vw-table td.heat-cell { color: var(--vw-text); }
     .vw-chart-save:hover { opacity: 1; background: rgba(124, 58, 237, 0.25); }
     .vw-stats-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--vw-border); background: var(--vw-tab-bg); flex-shrink: 0; }
     .vw-stats-bar-label { font-family: var(--vw-sans); font-size: 11px; font-weight: 600; color: var(--vw-text-dim); text-transform: uppercase; letter-spacing: 0.5px; margin-right: auto; }

@@ -3,6 +3,7 @@
 ## v1.4.0
 
 ### New
+- **Web version at peek.biolang.dev**: its own address instead of biolang.dev/viewer, with its own light/dark switch, and it works offline once opened. On the first visit it brings settings, saved views and recent files over from biolang.dev and then clears them there; it never overwrites anything already saved at the new address. The extensions' homepage link points there.
 - **Example files on the start screen**: one click opens an example VCF (SNPs, indels, a multi-allelic site, FILTER failures), FASTQ, BED or GFF.
 - **Prev / Next in record details**: steps through records in the table's order after sorting and filtering; moving down the table with the keyboard updates the panel.
 - **Toolbar**: Display is a menu at every width, and number format, Wrap, # Rows, Expand INFO and Full screen moved into it. At 1280 px, Export, Share, Screenshot, NCBI, the theme switch and zoom used to be off the right edge. Table-only controls are hidden on Stats, Raw and BioLang.
@@ -14,6 +15,8 @@
 - **BioLang 1.9.0** WASM in the console.
 
 ### Fixed
+- **Saved settings**: a browser that blocks or damages saved data (private windows, blocked site data) no longer stops the viewer from starting; settings fall back to their defaults.
+- **Heat-map cells** show numbers in plain text, in the table and in screenshots; coloured digits on heat colours were hard to read.
 - **VCF statistics**:
   - records with no variant (ALT `.`) and `*` alleles were counted as SNPs and transversions;
   - symbolic alleles and breakends were counted as indels (now Other);
