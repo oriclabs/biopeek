@@ -39,10 +39,12 @@ function lowContrastText() {
     const box = el.getBoundingClientRect();
     const s = getComputedStyle(el);
     if (box.width === 0 || box.height === 0 || s.visibility === 'hidden' || Number(s.opacity) <= 0.1) continue;
-    if (el.closest('[aria-hidden="true"]') || el.closest('svg')) continue;
+    // Chart labels count too: SVG text is coloured by its fill.
+    const inSvg = !!el.closest('svg');
+    if (el.closest('[aria-hidden="true"]') || (inSvg && !['text', 'tspan'].includes(el.tagName))) continue;
     const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
     if (!text) continue;
-    const fg = parse(s.color);
+    const fg = parse(inSvg ? s.fill : s.color);
     const bg = background(el);
     if (!fg || !bg) continue;
     const [hi, lo] = [lum(blend(fg, bg)), lum(bg)].sort((a, b) => b - a);
@@ -78,6 +80,63 @@ test.describe('Text contrast (WCAG AA)', () => {
         await openViewer(page);
         await loadFixture(page, fixture);
         await setTheme(page, dark);
+        expect(await page.evaluate(lowContrastText)).toEqual([]);
+      });
+    }
+  }
+
+  // The other views, and a file large enough to open as a preview: its
+  // banner and the Stats card are amber or cyan text on a tinted background.
+  for (const dark of [true, false]) {
+    const theme = dark ? 'dark' : 'light';
+
+    for (const view of ['stats', 'raw', 'console']) {
+      test(`${view} view with sample.vcf, ${theme} theme`, async ({ page }) => {
+        await openViewer(page);
+        await loadFixture(page, 'sample.vcf');
+        await setTheme(page, dark);
+        await page.locator(`#vw-view-${view}`).click();
+        await page.waitForTimeout(500);
+        expect(await page.evaluate(lowContrastText)).toEqual([]);
+      });
+    }
+
+    test(`a large file's banner and Stats card, ${theme} theme`, async ({ page }) => {
+      const lines = ['id,gene,score,note'];
+      for (let i = 0; i < 30000; i++) lines.push(`${i},G${i % 500},${(i % 1000) / 10},${'x'.repeat(380)}`);
+      await openViewer(page);
+      await setTheme(page, dark);
+      await page.locator('#vw-file-input').setInputFiles({ name: 'big.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n') + '\n') });
+      await expect(page.getByRole('button', { name: 'Load All Records' })).toBeVisible({ timeout: 30000 });
+      expect(await page.evaluate(lowContrastText)).toEqual([]);
+      await page.locator('#vw-view-stats').click();
+      await expect(page.getByText(/^Partial Load/)).toBeVisible();
+      expect(await page.evaluate(lowContrastText)).toEqual([]);
+      await page.getByRole('button', { name: 'Load All Records' }).click();
+      await expect(page.getByText(/^Loaded in full/)).toBeVisible({ timeout: 60000 });
+      expect(await page.evaluate(lowContrastText)).toEqual([]);
+    });
+  }
+
+  for (const dark of [true, false]) {
+    // Menus and dialogs, one at a time, with a file open.
+    const popups = {
+      'Display menu': async (page) => { await page.locator('#vw-view-menu-btn').click(); await expect(page.locator('#vw-view-menu')).toBeVisible(); },
+      'Export menu': async (page) => { await page.locator('#vw-export-btn').click(); await page.waitForTimeout(300); },
+      'Help menu': async (page) => { await page.locator('#vw-help-btn').click(); await expect(page.getByRole('menu', { name: 'Help' })).toBeVisible(); },
+      'About dialog': async (page) => {
+        await page.locator('#vw-help-btn').click();
+        await page.getByRole('menuitem', { name: 'About BioPeek' }).click();
+        await page.waitForTimeout(300);
+      },
+      'NCBI dialog': async (page) => { await page.locator('#vw-ncbi-toolbar-btn').click(); await expect(page.locator('#vw-ncbi-modal-fetch')).toBeVisible(); },
+    };
+    for (const [name, open] of Object.entries(popups)) {
+      test(`${name}, ${dark ? 'dark' : 'light'} theme`, async ({ page }) => {
+        await openViewer(page);
+        await loadFixture(page, 'sample.vcf');
+        await setTheme(page, dark);
+        await open(page);
         expect(await page.evaluate(lowContrastText)).toEqual([]);
       });
     }
