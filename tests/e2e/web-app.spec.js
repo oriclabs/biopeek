@@ -72,3 +72,24 @@ test('once opened, BioPeek works offline and keeps the interpreter', async ({ br
   await expect(page.locator('#vw-count-chip')).toContainText('2');
   await context.close();
 });
+
+test('Help offers Install BioPeek after the install bar is dismissed', async ({ page }) => {
+  await page.goto(WEB_URL);
+  const help = page.locator('.vw-help-btn:visible').first();
+  // Not installable: no menu item.
+  await help.click();
+  await expect(page.getByRole('menuitem', { name: 'Install BioPeek' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  // The browser offers to install; the user dismisses the bar.
+  await page.evaluate(() => {
+    const e = new Event('beforeinstallprompt', { cancelable: true });
+    e.prompt = () => { window.__prompted = true; };
+    e.userChoice = Promise.resolve({ outcome: 'accepted' });
+    window.dispatchEvent(e);
+  });
+  await page.locator('#vw-install-dismiss').click();
+  await expect(page.locator('#vw-install-banner')).toBeHidden();
+  await help.click();
+  await page.getByRole('menuitem', { name: 'Install BioPeek' }).click();
+  expect(await page.evaluate(() => window.__prompted)).toBe(true);
+});

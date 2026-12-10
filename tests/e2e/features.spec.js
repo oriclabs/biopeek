@@ -224,16 +224,13 @@ test.describe('Feature tests', () => {
     expect(format2.toLowerCase()).toBe('csv');
   });
 
-  test('experimental banner can be dismissed', async ({ page }) => {
+  test('no feedback bar; About links to the issue tracker', async ({ page }) => {
     await openViewer(page);
-
-    const banner = page.locator('#vw-experimental-banner');
-    // Banner may or may not be visible depending on localStorage
-    if (await banner.isVisible()) {
-      await page.locator('#vw-experimental-dismiss').click();
-      await page.waitForTimeout(200);
-      await expect(banner).not.toBeVisible();
-    }
+    await expect(page.locator('#vw-experimental-banner')).toHaveCount(0);
+    await page.locator('.vw-help-btn:visible').first().click();
+    await page.getByRole('menuitem', { name: 'About BioPeek' }).click();
+    await expect(page.locator('dialog.vw-about a', { hasText: 'Report a problem' }))
+      .toHaveAttribute('href', 'https://github.com/oriclabs/biopeek/issues');
   });
 
 });

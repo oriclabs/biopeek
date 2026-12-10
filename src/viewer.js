@@ -6222,14 +6222,18 @@
     }
   });
 
-  document.getElementById("vw-install-btn").addEventListener("click", function() {
+  // Also run from Help > Install BioPeek, which stays available after the
+  // bar is dismissed, for as long as the browser offers to install.
+  function installApp() {
     if (deferredPrompt) {
       deferredPrompt.prompt();
       deferredPrompt.userChoice.then(function() { deferredPrompt = null; });
     }
     document.getElementById("vw-install-banner").style.display = "none";
     store.set("vw-install-dismissed", "1");
-  });
+  }
+
+  document.getElementById("vw-install-btn").addEventListener("click", installApp);
 
   document.getElementById("vw-install-dismiss").addEventListener("click", function() {
     document.getElementById("vw-install-banner").style.display = "none";
@@ -6266,21 +6270,6 @@
     if (ws) ws.insertBefore(updateBanner, ws.firstChild);
   }
   store.set("vw-last-version", CURRENT_VERSION);
-
-  // ── Experimental banner dismiss ────────────────────────────────
-  (function() {
-    var expBanner = document.getElementById("vw-experimental-banner");
-    var expDismiss = document.getElementById("vw-experimental-dismiss");
-    if (expBanner && expDismiss) {
-      if (tabStore.get("vw-exp-dismissed")) {
-        expBanner.style.display = "none";
-      }
-      expDismiss.addEventListener("click", function() {
-        expBanner.style.display = "none";
-        tabStore.set("vw-exp-dismissed", "1");
-      });
-    }
-  })();
 
   // ── Event wiring ───────────────────────────────────────────────
 
@@ -7660,9 +7649,10 @@
       { label: "User guide", href: guideUrl() },
       { label: "What\u2019s new in v" + productVersion(), href: guideUrl("#recent-changes") },
       { label: "Report a problem", href: "https://github.com/oriclabs/biopeek/issues" },
+      deferredPrompt ? { label: "Install BioPeek", run: installApp } : false,
       null,
       { label: "About BioPeek", run: showAbout }
-    ].forEach(function(item) {
+    ].filter(function(item) { return item !== false; }).forEach(function(item) {
       if (!item) {
         var sep = document.createElement("div");
         sep.className = "vw-help-sep";
@@ -7721,6 +7711,7 @@
       '<p>Data leaves only when you ask. Fetching an accession asks NCBI or UniProt for it. BLAST and the UCSC, Ensembl and GeneCards links send the sequence, region or gene you chose to that site. A link you open is fetched from its own server, and goes through the AllOrigins proxy only if you choose <em>Load through AllOrigins</em>.</p>' +
       '<p class="vw-about-links">' +
         '<a href="https://github.com/oriclabs/biopeek" target="_blank" rel="noopener noreferrer">Source code</a>' +
+        '<a href="https://github.com/oriclabs/biopeek/issues" target="_blank" rel="noopener noreferrer">Report a problem</a>' +
         '<a href="https://github.com/oriclabs/biopeek/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT licence</a>' +
         '<a href="https://biolang.dev" target="_blank" rel="noopener noreferrer">biolang.dev</a>' +
       '</p>' +
