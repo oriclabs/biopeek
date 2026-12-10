@@ -2836,6 +2836,25 @@
   }
 
   // Variant type donut (VCF)
+  // SVG path for one slice of a ring, from angle a0 to a1 (radians). An arc
+  // whose ends meet draws nothing, so a slice of the whole ring (every
+  // variant one type, every FILTER PASS) is drawn as two halves; any slice
+  // over half the ring is split the same way.
+  function donutSlicePath(cx, cy, r, ir, a0, a1) {
+    if (a1 - a0 > Math.PI) {
+      var mid = (a0 + a1) / 2;
+      return donutSlicePath(cx, cy, r, ir, a0, mid) + " " + donutSlicePath(cx, cy, r, ir, mid, a1);
+    }
+    var x1 = cx + r * Math.cos(a0), y1 = cy + r * Math.sin(a0);
+    var x2 = cx + r * Math.cos(a1), y2 = cy + r * Math.sin(a1);
+    var ix1 = cx + ir * Math.cos(a0), iy1 = cy + ir * Math.sin(a0);
+    var ix2 = cx + ir * Math.cos(a1), iy2 = cy + ir * Math.sin(a1);
+    return "M" + ix1 + "," + iy1 + " L" + x1 + "," + y1 +
+      " A" + r + "," + r + " 0 0,1 " + x2 + "," + y2 +
+      " L" + ix2 + "," + iy2 +
+      " A" + ir + "," + ir + " 0 0,0 " + ix1 + "," + iy1 + "Z";
+  }
+
   function svgVariantDonut(stats) {
     var items = [
       { label: "SNPs", value: stats["SNPs"] || 0, color: "#34d399" },
@@ -2846,22 +2865,14 @@
 
     var total = items.reduce(function(a, d) { return a + d.value; }, 0);
     var w = 200, h = 200, cx = 100, cy = 100, r = 70, ir = 42;
-    var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h });
+    // 30 px either side for slice labels such as "Indels", which sit outside the ring.
+    var svg = svgEl("svg", { width: w + 60, height: h, viewBox: "-30 0 " + (w + 60) + " " + h });
 
     var startAngle = -Math.PI / 2;
     items.forEach(function(d) {
       var angle = (d.value / total) * Math.PI * 2;
       var endAngle = startAngle + angle;
-      var large = angle > Math.PI ? 1 : 0;
-      var x1 = cx + r * Math.cos(startAngle), y1 = cy + r * Math.sin(startAngle);
-      var x2 = cx + r * Math.cos(endAngle), y2 = cy + r * Math.sin(endAngle);
-      var ix1 = cx + ir * Math.cos(startAngle), iy1 = cy + ir * Math.sin(startAngle);
-      var ix2 = cx + ir * Math.cos(endAngle), iy2 = cy + ir * Math.sin(endAngle);
-      var path = "M" + ix1 + "," + iy1 + " L" + x1 + "," + y1 +
-        " A" + r + "," + r + " 0 " + large + ",1 " + x2 + "," + y2 +
-        " L" + ix2 + "," + iy2 +
-        " A" + ir + "," + ir + " 0 " + large + ",0 " + ix1 + "," + iy1 + "Z";
-      var p = svgEl("path", { d: path, fill: d.color, opacity: 0.85 });
+      var p = svgEl("path", { d: donutSlicePath(cx, cy, r, ir, startAngle, endAngle), fill: d.color, opacity: 0.85 });
       p.innerHTML = "<title>" + d.label + ": " + d.value.toLocaleString() + " (" + (d.value / total * 100).toFixed(1) + "%)</title>";
       svg.appendChild(p);
 
@@ -9325,13 +9336,7 @@
         var sliceAngle = (entry[1] / total) * 2 * Math.PI;
         if (sliceAngle < 0.001) return;
         var endAngle = startAngle + sliceAngle;
-        var largeArc = sliceAngle > Math.PI ? 1 : 0;
-        var x1 = cx + radius * Math.cos(startAngle), y1 = cy + radius * Math.sin(startAngle);
-        var x2 = cx + radius * Math.cos(endAngle), y2 = cy + radius * Math.sin(endAngle);
-        var ix1 = cx + innerR * Math.cos(startAngle), iy1 = cy + innerR * Math.sin(startAngle);
-        var ix2 = cx + innerR * Math.cos(endAngle), iy2 = cy + innerR * Math.sin(endAngle);
-        var d = "M" + x1 + "," + y1 + " A" + radius + "," + radius + " 0 " + largeArc + " 1 " + x2 + "," + y2 +
-                " L" + ix2 + "," + iy2 + " A" + innerR + "," + innerR + " 0 " + largeArc + " 0 " + ix1 + "," + iy1 + " Z";
+        var d = donutSlicePath(cx, cy, radius, innerR, startAngle, endAngle);
         svgParts.push('<path d="' + d + '" fill="' + (pieColors[entry[0]] || "#94a3b8") + '" opacity="0.9"/>');
         startAngle = endAngle;
       });
@@ -9387,6 +9392,65 @@
       var f = files[activeTab];
       filterBtn.style.display = (f && f.parsed && f.parsed.format === "vcf") ? "" : "none";
     };
+  })();
+
+
+  // ── Examples on the start screen ───────────────────────────────────
+  // For a first look without a file of one's own. Small, but shaped like
+  // real data: the VCF has SNPs, insertions, deletions and a multi-allelic
+  // site on several chromosomes, and some records fail FILTER.
+  var EXAMPLE_FILES = {
+    vcf: { name: "example-variants.vcf", text: "##fileformat=VCFv4.2\n##reference=GRCh38\n##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">\n##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele frequency\">\n##INFO=<ID=GENE,Number=1,Type=String,Description=\"Gene\">\n##FILTER=<ID=LowQual,Description=\"Quality below 50\">\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE1\nchr7\t55181378\trs121434568\tC\tT\t812\tPASS\tDP=212;AF=0.48;GENE=EGFR\tGT\t0/1\nchr7\t55174772\t.\tGGAATTAAGAGAAGCAACATC\tG\t640\tPASS\tDP=187;AF=0.41;GENE=EGFR\tGT\t0/1\nchr12\t25245350\trs121913529\tC\tA\t905\tPASS\tDP=240;AF=0.52;GENE=KRAS\tGT\t0/1\nchr13\t32340300\trs80359550\tGT\tG\t388\tPASS\tDP=96;AF=0.47;GENE=BRCA2\tGT\t0/1\nchr17\t7674220\trs28934576\tC\tT\t702\tPASS\tDP=176;AF=0.88;GENE=TP53\tGT\t1/1\nchr17\t43057062\t.\tT\tTG\t41\tLowQual\tDP=14;AF=0.21;GENE=BRCA1\tGT\t0/1\nchr17\t43094464\trs80357906\tC\tCT\t455\tPASS\tDP=121;AF=0.46;GENE=BRCA1\tGT\t0/1\nchr19\t44908684\trs429358\tT\tC\t530\tPASS\tDP=150;AF=0.50;GENE=APOE\tGT\t0/1\nchr19\t44908822\trs7412\tC\tT\t36\tLowQual\tDP=9;AF=0.33;GENE=APOE\tGT\t0/1\nchrX\t31119219\t.\tA\tAT,ATT\t210\tPASS\tDP=63;AF=0.30,0.12;GENE=DMD\tGT\t1/2\n" },
+    fastq: { name: "example-reads.fastq", text: "@read1 run=demo lane=1\nGGGTAATCATGGAAAGTTAACTTAGCGGCAGCCTAGTCGAGCTCCTGTCTATAACGGCCT\n+\nEIEGHBAADE@BDC>BBB?@>>?>=?<==9<:89<:88:759775537344336455011\n@read2 run=demo lane=1\nTGCTCTACATGAGTGTCACGGCAGGGTCTTAATATAAGGTTCGGAAACACTGCTAGAAGT\n+\nHHFEFFBADAACD@?@BB>?BB?<?;=?:;:=;::8:86665744693456263401122\n@read3 run=demo lane=1\nTAGTGTTTTGGGTTAAAATTTGGAACGGTTGATATGCAGGCTACTAGGATGGGTATTACG\n+\nFGEHFCDFE@@??DAA?@A??<>=<<@=?<9;<9<;7:875:794458686644253350\n@read4 run=demo lane=1\nTAACTGGCACAGTAACACTGGAGGGAAAGCTCTATATTTGTCTAGCTTCTCCTGCGAGGC\n+\nFGCFBEBCDAEDDDAA>>A=?<<@><;::999<:8<9::86;66877734264552114.\n@read5 run=demo lane=1\nCCAAGGTCGGAACCTGCGGCCATTGACCCTAAGCAGACCCCGGCATGACGACTTGAAGCT\n+\nCCGCCGEDDD@ADD@?C@@>B>;?=>;:>;:<<;:9;7967:7:5737775753312343\n@read6 run=demo lane=1\nCGACGACCAACCCGTGTTAAGTGGAACGATCCGCAAGGCGGGGGCGTTCTCATTTTTTGG\n+\nEFGDCBCBCBBC@D?@A==?A>>;;??=:::::8::9:;66:687438652456410440\n" },
+    bed: { name: "example-exons.bed", text: "track name=cancer_exons description=\"Exons of common cancer genes (GRCh38)\"\nchr7\t55019017\t55019365\tEGFR_exon1\t0\t+\nchr7\t55181293\t55181478\tEGFR_exon20\t0\t+\nchr12\t25245274\t25245395\tKRAS_exon2\t0\t-\nchr13\t32315507\t32315667\tBRCA2_exon2\t0\t+\nchr17\t7673701\t7673837\tTP53_exon8\t0\t-\nchr17\t7674181\t7674290\tTP53_exon7\t0\t-\nchr17\t43044295\t43045802\tBRCA1_exon24\t0\t-\nchr17\t43124017\t43124115\tBRCA1_exon2\t0\t-\n" },
+    gff: { name: "example-TP53.gff3", text: "##gff-version 3\n##sequence-region chr17 7661779 7687538\nchr17\tRefSeq\tgene\t7661779\t7687538\t.\t-\t.\tID=gene-TP53;Name=TP53;gene_biotype=protein_coding\nchr17\tRefSeq\tmRNA\t7668421\t7687490\t.\t-\t.\tID=rna-NM_000546.6;Parent=gene-TP53;Name=NM_000546.6\nchr17\tRefSeq\texon\t7687377\t7687490\t.\t-\t.\tID=exon-1;Parent=rna-NM_000546.6\nchr17\tRefSeq\texon\t7676521\t7676622\t.\t-\t.\tID=exon-2;Parent=rna-NM_000546.6\nchr17\tRefSeq\texon\t7675994\t7676272\t.\t-\t.\tID=exon-4;Parent=rna-NM_000546.6\nchr17\tRefSeq\tCDS\t7676521\t7676594\t.\t-\t0\tID=cds-NP_000537.3;Parent=rna-NM_000546.6\nchr17\tRefSeq\tCDS\t7675994\t7676272\t.\t-\t1\tID=cds-NP_000537.3;Parent=rna-NM_000546.6\nchr17\tRefSeq\texon\t7668421\t7669690\t.\t-\t.\tID=exon-11;Parent=rna-NM_000546.6\n" }
+  };
+  document.querySelectorAll(".vw-example-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      var ex = EXAMPLE_FILES[btn.getAttribute("data-example")];
+      if (ex) addFile(ex.name, ex.text.length, ex.text, false, null);
+    });
+  });
+
+  // ── Toolbar: primary actions in one row, the rest in menus ─────────
+  // The toolbar had grown past the window: at 1280 px Export, Share and the
+  // theme switch were off the right edge. Display options (number format,
+  // wrapping, row numbers, INFO columns, full screen) join the Display
+  // menu, which is now a menu at every width. The row wraps rather than
+  // running off the edge. Controls that only act on the table are hidden on
+  // Stats, Raw and BioLang, where they did nothing.
+  (function() {
+    var menu = document.getElementById("vw-view-menu");
+    var rightGroup = document.querySelector("#vw-toolbar > div:last-child");
+    if (!menu || !rightGroup) return;
+    rightGroup.style.flexWrap = "wrap";
+    rightGroup.style.justifyContent = "flex-end";
+    var firstSeparator = menu.querySelector(":scope > div");
+    ["vw-numfmt-toggle", "vw-wrap-toggle", "vw-rownum-toggle", "vw-info-btn", "vw-fullscreen-btn"].forEach(function(id) {
+      var b = document.getElementById(id);
+      if (!b) return;
+      b.classList.remove("vw-tbtn");
+      b.classList.add("vw-view-item");
+      menu.insertBefore(b, firstSeparator);
+    });
+
+    var TABLE_ONLY = [
+      "vw-wrap-toggle", "vw-rownum-toggle", "vw-info-btn", "vw-views-btn", "vw-vcf-filter-btn", "vw-bookmark-filter",
+      "vw-heatmap-toggle", "vw-detail-toggle", "vw-bookmark-toggle", "vw-pin-toggle",
+      "vw-transpose-btn", "vw-highlight-btn", "vw-split-toggle", "vw-coord-input", "vw-coord-sep"
+    ];
+    function showControlsForView() {
+      TABLE_ONLY.forEach(function(id) {
+        var el = document.getElementById(id);
+        if (el) el.classList.toggle("vw-off-view", currentView !== "table");
+      });
+    }
+    var renderViewBefore = renderView;
+    renderView = function() {
+      showControlsForView();
+      return renderViewBefore.apply(this, arguments);
+    };
+    showControlsForView();
   })();
 
 })();

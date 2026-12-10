@@ -4,8 +4,7 @@ const {
   openViewer,
   loadFixture,
   getVisibleRowCount,
-  getCellText,
-} = require('./helpers');
+  getCellText, openDisplayMenu } = require('./helpers');
 
 test.describe('Table interaction tests', () => {
 
@@ -116,6 +115,7 @@ test.describe('Table interaction tests', () => {
     await loadFixture(page, 'sample.vcf');
 
     // Enable detail mode
+    await openDisplayMenu(page);
     await page.locator('#vw-detail-toggle').click();
     await page.waitForTimeout(200);
 
