@@ -75,7 +75,7 @@
   <div class="detail-body">
     <p><strong>Drag &amp; drop</strong> any supported file onto the viewer, use the file picker, or <strong>paste</strong> text with <span class="kbd">Ctrl+V</span>. Pasted bioinformatics data (starting with <code>&gt;</code>, <code>@</code>, <code>##</code>, etc.) is auto-detected and opened as a new tab.</p>
     <p><strong>URL loading:</strong> Append <code>?url=https://example.com/data.vcf</code> to load a remote file. If the remote server lacks CORS headers, BioPeek automatically retries through a CORS proxy fallback.</p>
-    <img src="screenshots/landing.png" alt="BioPeek landing page" loading="lazy" style="margin:10px 0">
+    <img src="screenshots/landing.webp" alt="BioPeek landing page" loading="lazy" style="margin:10px 0">
     <table>
       <thead><tr><th>Format</th><th>Extensions</th><th>Auto-detected by</th></tr></thead>
       <tbody>
@@ -89,9 +89,9 @@
       </tbody>
     </table>
     <div class="img-grid">
-      <div><img src="screenshots/loading-vcf.png" alt="VCF" loading="lazy"><div class="img-cap">VCF</div></div>
-      <div><img src="screenshots/loading-fasta.png" alt="FASTA" loading="lazy"><div class="img-cap">FASTA</div></div>
-      <div><img src="screenshots/loading-fastq.png" alt="FASTQ" loading="lazy"><div class="img-cap">FASTQ</div></div>
+      <div><img src="screenshots/loading-vcf.webp" alt="VCF" loading="lazy"><div class="img-cap">VCF</div></div>
+      <div><img src="screenshots/loading-fasta.webp" alt="FASTA" loading="lazy"><div class="img-cap">FASTA</div></div>
+      <div><img src="screenshots/loading-fastq.webp" alt="FASTQ" loading="lazy"><div class="img-cap">FASTQ</div></div>
     </div>
     <p><strong>GZ decompression:</strong> <code>.gz</code> files are transparently decompressed using the browser's native <code>DecompressionStream</code> API. Drop a <code>.vcf.gz</code>, <code>.fastq.gz</code>, or any gzipped file and it is decompressed on the fly.</p>
     <p><strong>Smart paste:</strong> Pasted content is auto-detected &mdash; raw sequences become FASTA, tab-delimited genomic rows become BED, comma-separated data becomes CSV. No manual format selection needed.</p>
@@ -112,15 +112,15 @@
       <li><strong>BioLang</strong> (<span class="kbd">4</span>) &mdash; WASM-powered console with file pre-loaded as a <code>data</code> Table variable</li>
     </ul>
     <div class="img-grid">
-      <div><img src="screenshots/view-table.png" alt="Table view" loading="lazy"><div class="img-cap">Table</div></div>
-      <div><img src="screenshots/view-stats.png" alt="Stats view" loading="lazy"><div class="img-cap">Stats</div></div>
-      <div><img src="screenshots/view-raw.png" alt="Raw view" loading="lazy"><div class="img-cap">Raw</div></div>
+      <div><img src="screenshots/view-table.webp" alt="Table view" loading="lazy"><div class="img-cap">Table</div></div>
+      <div><img src="screenshots/view-stats.webp" alt="Stats view" loading="lazy"><div class="img-cap">Stats</div></div>
+      <div><img src="screenshots/view-raw.webp" alt="Raw view" loading="lazy"><div class="img-cap">Raw</div></div>
     </div>
     <p><strong>Split view:</strong> Click <span class="btn">Split</span> to show table and stats side by side (2/3 + 1/3).</p>
-    <img src="screenshots/split-view.png" alt="Split view" loading="lazy" style="margin:8px 0">
+    <img src="screenshots/split-view.webp" alt="Split view" loading="lazy" style="margin:8px 0">
     <p><strong>BioLang Console examples:</strong></p>
     <pre><code>data |> head(5)
-mean(column(data, "length"))
+mean(col(data, "length"))
 data |> filter(|r| r.gc > 0.5)</code></pre>
   </div>
 </details>
@@ -133,19 +133,19 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
   <div class="detail-body">
     <p><strong>Sort:</strong> Click a column header to cycle ascending/descending/unsorted. Arrow indicators show sort direction. Hold <span class="kbd">Shift</span>+click for multi-column sort with priority numbers.</p>
     <div class="img-grid cols-2">
-      <div><img src="screenshots/sort-ascending.png" alt="Ascending" loading="lazy"><div class="img-cap">Ascending</div></div>
-      <div><img src="screenshots/sort-descending.png" alt="Descending" loading="lazy"><div class="img-cap">Descending</div></div>
+      <div><img src="screenshots/sort-ascending.webp" alt="Ascending" loading="lazy"><div class="img-cap">Ascending</div></div>
+      <div><img src="screenshots/sort-descending.webp" alt="Descending" loading="lazy"><div class="img-cap">Descending</div></div>
     </div>
     <p><strong>Search:</strong> Press <span class="kbd">/</span> to focus the search box. Supports regex patterns. Capture groups show extracted matches in a floating panel (e.g., <code>AF=([0-9.]+)</code>).</p>
-    <img src="screenshots/search-filter.png" alt="Search filtered" loading="lazy" style="margin:8px 0">
+    <img src="screenshots/search-filter.webp" alt="Search filtered" loading="lazy" style="margin:8px 0">
     <p><strong>Column header tooltips:</strong> Hover numeric headers for min/max/mean/median + inline sparkline histogram.</p>
-    <img src="screenshots/column-header-hover.png" alt="Column tooltip" loading="lazy" style="margin:8px 0">
+    <img src="screenshots/column-header-hover.webp" alt="Column tooltip" loading="lazy" style="margin:8px 0">
     <p><strong>Inline column filters:</strong> Click the filter icon in any header to show a checklist of unique values. Multiple column filters combine with AND logic. Paste a list of values to bulk-filter.</p>
     <p><strong>Column context menu</strong> (right-click header): Pin, Copy Name, Copy Column, Unique Values, Change Type, Conditional Format, Numeric Format, Filter.</p>
     <p><strong>Cell context menu</strong> (right-click cell): Copy Cell, Copy Row, Reverse Complement, BLAST Sequence, Open in dbSNP/GeneCards/Ensembl.</p>
     <div class="img-grid cols-2">
-      <div><img src="screenshots/header-menu.png" alt="Header menu" loading="lazy"><div class="img-cap">Header context menu</div></div>
-      <div><img src="screenshots/cell-menu.png" alt="Cell menu" loading="lazy"><div class="img-cap">Cell context menu</div></div>
+      <div><img src="screenshots/header-menu.webp" alt="Header menu" loading="lazy"><div class="img-cap">Header context menu</div></div>
+      <div><img src="screenshots/cell-menu.webp" alt="Cell menu" loading="lazy"><div class="img-cap">Cell context menu</div></div>
     </div>
     <p><strong>Column resize:</strong> Drag the right edge of any header. Double-click the handle to auto-fit width.</p>
     <p><strong>Column reorder:</strong> Drag headers to rearrange. A blue indicator shows placement.</p>
@@ -160,9 +160,9 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
   <summary>Bookmarks &amp; Row Detail</summary>
   <div class="detail-body">
     <p><strong>Bookmarks:</strong> Click <span class="btn">Bookmarks</span> to reveal a star column. Click stars to flag rows. Click the filled star in the header to export only bookmarked rows.</p>
-    <img src="screenshots/bookmarks.png" alt="Bookmarks" loading="lazy" style="margin:8px 0">
+    <img src="screenshots/bookmarks.webp" alt="Bookmarks" loading="lazy" style="margin:8px 0">
     <p><strong>Row detail:</strong> Enable the <span class="btn">Detail</span> toggle, then click any row to open a detail panel. VCF INFO fields are auto-expanded into labeled key=value pairs.</p>
-    <img src="screenshots/row-detail.png" alt="Row detail" loading="lazy" style="margin:8px 0">
+    <img src="screenshots/row-detail.webp" alt="Row detail" loading="lazy" style="margin:8px 0">
     <p><strong>Selection stats:</strong> <span class="kbd">Ctrl</span>+click rows to multi-select. The footer shows count, sum, average, min, max for the selection.</p>
   </div>
 </details>
@@ -171,7 +171,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
   <summary>Tabs &amp; Diff</summary>
   <div class="detail-body">
     <p><strong>Tab colors:</strong> Tabs are color-coded by format: VCF=cyan, FASTA=green, FASTQ=violet, BED=amber, GFF=pink, SAM=orange, CSV/TSV=slate. Row count badges update with filter state.</p>
-    <img src="screenshots/multi-tab.png" alt="Multi-tab" loading="lazy" style="margin:8px 0">
+    <img src="screenshots/multi-tab.webp" alt="Multi-tab" loading="lazy" style="margin:8px 0">
     <p><strong>Tab actions:</strong> Double-click to rename. Right-click to duplicate. Hover for tooltip with size, rows, format, and quality score.</p>
     <p><strong>Diff:</strong> When 2+ same-format files are open, click <span class="btn">Diff</span> to compare. Rows are matched by natural keys (VCF: CHROM:POS:REF&gt;ALT, BED: CHROM:START-END, FASTA/FASTQ: ID). Shows shared, only-in-A, only-in-B counts.</p>
     <p><strong>Row diff:</strong> Select exactly 2 rows with <span class="kbd">Ctrl</span>+click, then Diff to see a side-by-side comparison with differences highlighted.</p>
@@ -326,9 +326,9 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 </details>
 
 <details>
-  <summary>PostMessage File Receive</summary>
+  <summary>Open files from BioGist</summary>
   <div class="detail-body">
-    <p>BioPeek listens for <code>postMessage</code> events from other browser contexts. The BioGist extension uses this to send detected file links directly to BioPeek for visualization.</p>
+    <p>The BioGist extension finds links to data files on a page. Its <strong>Open in BioPeek</strong> button sends the link (not the file) to the BioPeek extension, which opens it in a new viewer tab and loads it like any URL you give it. BioPeek accepts these requests only from BioGist, and only for http(s) links. Without the BioPeek extension, BioGist opens the web viewer instead, with the link after the <code>#</code> in its address (<code>/viewer#url=...</code>), so it is not sent to the server.</p>
   </div>
 </details>
 
@@ -361,8 +361,8 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
   <div class="detail-body">
     <p><strong>Theme:</strong> Click <span class="btn">Theme</span> to toggle dark/light mode. Persists in localStorage. Applies to screenshots and HTML exports.</p>
     <div class="img-grid cols-2">
-      <div><img src="screenshots/theme-dark.png" alt="Dark" loading="lazy"><div class="img-cap">Dark</div></div>
-      <div><img src="screenshots/theme-light.png" alt="Light" loading="lazy"><div class="img-cap">Light</div></div>
+      <div><img src="screenshots/theme-dark.webp" alt="Dark" loading="lazy"><div class="img-cap">Dark</div></div>
+      <div><img src="screenshots/theme-light.webp" alt="Light" loading="lazy"><div class="img-cap">Light</div></div>
     </div>
     <p><strong>Saved views:</strong> Save current table config (sort, filters, column order, widths, pins) as a named view. Views are format-tied, not file-tied.</p>
     <p><strong>Recent files:</strong> Landing page shows recently opened files with format, size, row count, and date. Cached files (green dot) restore instantly from IndexedDB.</p>
@@ -406,7 +406,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <details open>
   <summary>All Keyboard Shortcuts</summary>
   <div class="detail-body">
-    <img src="screenshots/keyboard-help.png" alt="Keyboard shortcuts" loading="lazy" style="margin:0 0 12px">
+    <img src="screenshots/keyboard-help.webp" alt="Keyboard shortcuts" loading="lazy" style="margin:0 0 12px">
     <table>
       <thead><tr><th>Key</th><th>Action</th></tr></thead>
       <tbody>

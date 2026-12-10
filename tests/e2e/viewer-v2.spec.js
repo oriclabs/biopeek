@@ -7,6 +7,8 @@ const {
   getVisibleRowCount,
   getTableHeaders,
   switchView,
+  VIEWER_URL,
+  FIXTURES_DIR,
 } = require('./helpers');
 
 test.describe('Smart Paste Detection', () => {
@@ -174,13 +176,14 @@ test.describe('Inline Doc Tooltips', () => {
   });
 });
 
-test.describe('PostMessage File Receive', () => {
+// BioGist hands files to the BioPeek extension through a runtime message, and
+// opens the web viewer with the link after the #. The viewer no longer takes
+// file content posted by other pages: any page that opened or framed it
+// could have pushed files in.
+test.describe('BioGist hand-off', () => {
 
-  test.beforeEach(async ({ page }) => {
+  test('posted files from other pages are ignored', async ({ page }) => {
     await openViewer(page);
-  });
-
-  test('viewer accepts file via postMessage', async ({ page }) => {
     await page.evaluate(() => {
       window.postMessage({
         type: 'biogist-file',
@@ -189,10 +192,24 @@ test.describe('PostMessage File Receive', () => {
       }, '*');
     });
     await page.waitForTimeout(1000);
-    const tab = page.locator('.vw-tab');
-    if (await tab.count() > 0) {
-      const tabText = await tab.first().textContent();
-      expect(tabText).toContain('test.csv');
-    }
+    await expect(page.locator('.vw-tab')).toHaveCount(0);
+  });
+
+  test('a URL after #url= is loaded', async ({ page }) => {
+    const fs = require('fs');
+    const vcf = fs.readFileSync(require('path').join(FIXTURES_DIR, 'sample.vcf'), 'utf8');
+    await page.route('https://data.example.org/**', route => route.fulfill({
+      status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: vcf
+    }));
+    await page.goto(VIEWER_URL + '#url=' + encodeURIComponent('https://data.example.org/files/sample.vcf'));
+    await page.waitForSelector('#vw-workspace.active', { timeout: 15000 });
+    await expect(page.locator('#vw-format-chip')).toHaveText(/VCF/);
+  });
+
+  test('a non-http URL after # is not fetched', async ({ page }) => {
+    await page.goto(VIEWER_URL + '#url=' + encodeURIComponent('javascript:alert(1)'));
+    await page.waitForSelector('#vw-drop-zone', { state: 'visible' });
+    await page.waitForTimeout(500);
+    await expect(page.locator('.vw-tab')).toHaveCount(0);
   });
 });

@@ -1,5 +1,8 @@
 // BioPeek — Firefox Background Script
 // Uses browser.* namespace (Firefox MV3)
+// Handles context menus and viewer tab management. Like the Chrome build it
+// does not watch downloads; files are opened from the right-click menu and
+// the popup.
 
 const BIO_EXTENSIONS = [
   ".fasta", ".fa", ".fna", ".faa",
@@ -57,25 +60,6 @@ browser.contextMenus.onClicked.addListener(function (info, tab) {
   }
 });
 
-// ── Download Interception ─────────────────────────────────────────
-
-browser.downloads.onChanged.addListener(function (delta) {
-  if (delta.filename && delta.filename.current) {
-    var filename = delta.filename.current.toLowerCase();
-    var isBioFile = BIO_EXTENSIONS.some(function (ext) {
-      return filename.endsWith(ext);
-    });
-    if (isBioFile) {
-      browser.storage.session.set({
-        lastBioDownload: {
-          filename: delta.filename.current,
-          timestamp: Date.now()
-        }
-      });
-    }
-  }
-});
-
 // ── Viewer Tab Management ─────────────────────────────────────────
 
 function openUrlInViewer(url) {
@@ -89,10 +73,7 @@ function openTextInViewer(text) {
   });
 }
 
-// Register BioPeek extension ID so BioGist can find us
-browser.storage.local.set({ biopeek_extension_id: browser.runtime.id });
-
-// Listen for messages from popup, viewer, or external extensions (BioGist)
+// Messages from BioPeek's own popup and viewer
 browser.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (msg.type === "open-viewer") {
     browser.tabs.create({ url: browser.runtime.getURL("viewer.html") });
@@ -100,38 +81,26 @@ browser.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   } else if (msg.type === "open-viewer-url") {
     openUrlInViewer(msg.url);
     sendResponse({ ok: true });
-  } else if (msg.type === "fetch-for-viewer") {
-    // BioGist or other extension asks us to fetch a URL (we bypass CORS)
-    var name = msg.url.split("/").pop().split("?")[0] || "remote-file.txt";
-    var isGz = /\.(gz|bgz)$/i.test(name);
-
-    fetch(msg.url).then(function(resp) {
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      return isGz ? resp.arrayBuffer() : resp.text();
-    }).then(function(data) {
-      var pendingFile;
-      if (isGz) {
-        var bytes = new Uint8Array(data);
-        var chunks = [];
-        var chunkSize = 8192;
-        for (var i = 0; i < bytes.length; i += chunkSize) {
-          var slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-          chunks.push(String.fromCharCode.apply(null, slice));
-        }
-        pendingFile = { name: name, content: btoa(chunks.join("")), binary: true };
-      } else {
-        pendingFile = { name: name, content: data, binary: false };
-      }
-      browser.storage.session.set({ pendingFile: pendingFile }).then(function() {
-        browser.tabs.create({
-          url: browser.runtime.getURL("viewer.html") + "?source=extension"
-        });
-      });
-      sendResponse({ ok: true });
-    }).catch(function(err) {
-      sendResponse({ ok: false, error: String(err) });
-    });
-    return true; // keep sendResponse alive for async
   }
-  return true;
+});
+
+// ── BioGist hand-off ──────────────────────────────────────────────
+// BioGist finds links to data files on a page and sends one here to open in
+// the viewer. Only BioGist may ask (by its store ids; the Edge store gives it
+// a different id from the Chrome Web Store), and only for an http(s) URL. The
+// viewer then loads the URL as it does any URL the user gives it.
+// Firefox does not support externally_connectable, so this check is what
+// keeps other extensions out.
+var BIOGIST_IDS = [
+  "biogist@oriclabs.com"
+];
+
+browser.runtime.onMessageExternal.addListener(function (msg, sender, sendResponse) {
+  if (!sender || BIOGIST_IDS.indexOf(sender.id) === -1) return;
+  if (!msg || msg.type !== "open-url" || !/^https?:\/\//i.test(String(msg.url || ""))) {
+    sendResponse({ ok: false, error: "BioPeek opens http(s) links only" });
+    return;
+  }
+  openUrlInViewer(msg.url);
+  sendResponse({ ok: true });
 });

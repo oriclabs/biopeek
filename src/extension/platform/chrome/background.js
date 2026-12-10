@@ -76,10 +76,7 @@ function openTextInViewer(text) {
   });
 }
 
-// Register BioPeek extension ID so BioGist can find us
-chrome.storage.local.set({ biopeek_extension_id: chrome.runtime.id });
-
-// Listen for messages from popup, viewer, or external extensions (BioGist)
+// Messages from BioPeek's own popup and viewer
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (msg.type === "open-viewer") {
     chrome.tabs.create({ url: chrome.runtime.getURL("viewer.html") });
@@ -87,39 +84,28 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   } else if (msg.type === "open-viewer-url") {
     openUrlInViewer(msg.url);
     sendResponse({ ok: true });
-  } else if (msg.type === "fetch-for-viewer") {
-    // BioGist or other extension asks us to fetch a URL (we bypass CORS)
-    var name = msg.url.split("/").pop().split("?")[0] || "remote-file.txt";
-    var isGz = /\.(gz|bgz)$/i.test(name);
-
-    fetch(msg.url).then(function(resp) {
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      return isGz ? resp.arrayBuffer() : resp.text();
-    }).then(function(data) {
-      var pendingFile;
-      if (isGz) {
-        // Encode binary as base64 for session storage
-        var bytes = new Uint8Array(data);
-        var chunks = [];
-        var chunkSize = 8192;
-        for (var i = 0; i < bytes.length; i += chunkSize) {
-          var slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-          chunks.push(String.fromCharCode.apply(null, slice));
-        }
-        pendingFile = { name: name, content: btoa(chunks.join("")), binary: true };
-      } else {
-        pendingFile = { name: name, content: data, binary: false };
-      }
-      chrome.storage.session.set({ pendingFile: pendingFile }, function() {
-        chrome.tabs.create({
-          url: chrome.runtime.getURL("viewer.html") + "?source=extension"
-        });
-      });
-      sendResponse({ ok: true });
-    }).catch(function(err) {
-      sendResponse({ ok: false, error: String(err) });
-    });
-    return true; // keep sendResponse alive for async
   }
-  return true;
+});
+
+// ── BioGist hand-off ──────────────────────────────────────────────
+// BioGist finds links to data files on a page and sends one here to open in
+// the viewer. Only BioGist may ask (by its store ids; the Edge store gives it
+// a different id from the Chrome Web Store), and only for an http(s) URL. The
+// viewer then loads the URL as it does any URL the user gives it.
+// Chrome also refuses messages from any extension not listed under
+// externally_connectable in the manifest; the check below is the same list,
+// kept here so a manifest edit alone cannot widen it.
+var BIOGIST_IDS = [
+  "degdkeiicghnkmgocjkpafjijacgeomd", // Chrome Web Store
+  "lfehcnajbejpckdcinlgjdjdnhfjbdph"  // Edge Add-ons
+];
+
+chrome.runtime.onMessageExternal.addListener(function (msg, sender, sendResponse) {
+  if (!sender || BIOGIST_IDS.indexOf(sender.id) === -1) return;
+  if (!msg || msg.type !== "open-url" || !/^https?:\/\//i.test(String(msg.url || ""))) {
+    sendResponse({ ok: false, error: "BioPeek opens http(s) links only" });
+    return;
+  }
+  openUrlInViewer(msg.url);
+  sendResponse({ ok: true });
 });

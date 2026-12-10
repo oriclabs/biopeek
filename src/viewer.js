@@ -818,6 +818,10 @@
   }
 
   function parseFile(name, text) {
+    // A file saved on Windows ends its lines with CRLF. The parsers split on
+    // "\n", which left "\r" on the last field of a line, so a CSV's last
+    // column was named "pvalue\r" and data.pvalue did not exist.
+    if (text.indexOf("\r") >= 0) text = text.replace(/\r\n?/g, "\n");
     var fmt = detectFormat(name, text);
     var t0 = performance.now();
     var result;
@@ -3858,7 +3862,7 @@
     out.innerHTML = '<span style="color:var(--vw-green)">BioLang Console</span>\n' +
       '<span style="color:var(--vw-text-dim)">File loaded as variable: data (Table with ' + f.parsed.rows.length + ' rows)</span>\n' +
       '<span style="color:var(--vw-text-dim)">Columns: ' + f.parsed.columns.join(", ") + '</span>\n' +
-      '<span style="color:var(--vw-text-dim)">Try: data |> head(5), mean(column(data, "' + (f.parsed.columns.find(function(c) { return f.parsed.colTypes[f.parsed.columns.indexOf(c)] === "num"; }) || f.parsed.columns[0]) + '")), etc.</span>\n\n';
+      '<span style="color:var(--vw-text-dim)">Try: data |> head(5), mean(col(data, "' + (f.parsed.columns.find(function(c) { return f.parsed.colTypes[f.parsed.columns.indexOf(c)] === "num"; }) || f.parsed.columns[0]) + '")), etc.</span>\n\n';
     con.appendChild(out);
 
     var inputRow = document.createElement("div");
@@ -5899,7 +5903,7 @@
       });
       ctx.fillStyle = isDark ? "#1e293b" : "#e2e8f0";
       ctx.font = "9px system-ui";
-      ctx.fillText("BioPeek — lang.bio", 800 - 120, canvasH - 8);
+      ctx.fillText("BioPeek — biolang.dev", 800 - 140, canvasH - 8);
     } else if (f.parsed.rows) {
       // Table view screenshot — match actual column widths from DOM
       var maxCharPerCol = 80; // allow up to 80 chars per column
@@ -6091,7 +6095,7 @@
       // Watermark
       ctx.fillStyle = isDark ? "#1e293b" : "#e2e8f0";
       ctx.font = "9px system-ui";
-      ctx.fillText("BioPeek — lang.bio", canvasW - 120, canvasH - 8);
+      ctx.fillText("BioPeek — biolang.dev", canvasW - 140, canvasH - 8);
     }
 
     canvas.toBlob(function(blob) {
@@ -6388,7 +6392,7 @@
       "background:linear-gradient(90deg,rgba(124,58,237,0.1),rgba(34,211,238,0.08));" +
       "border-bottom:1px solid rgba(124,58,237,0.25);font-family:var(--vw-sans);font-size:12px;color:var(--vw-accent);flex-shrink:0;";
     updateBanner.innerHTML = '<span>&#9889; Updated to v' + CURRENT_VERSION + ': NCBI fetch, IUPAC motifs, streaming mode, heatmap toggle, 7 bug fixes. ' +
-      '<a href="https://lang.bio/docs/tools/viewer-help.html" target="_blank" style="color:var(--vw-cyan);text-decoration:underline">Details</a></span>';
+      '<a href="https://biolang.dev/docs/tools/viewer-help" target="_blank" rel="noopener noreferrer" style="color:var(--vw-cyan);text-decoration:underline">Details</a></span>';
     var dismissBtn = document.createElement("button");
     dismissBtn.textContent = "\u00D7";
     dismissBtn.style.cssText = "background:none;border:none;color:var(--vw-text-muted);cursor:pointer;font-size:16px;padding:0 4px;margin-left:12px;";
@@ -7076,7 +7080,11 @@
       return;
     }
 
-    var url = params.get("url");
+    // BioGist opens the web viewer with the link after the # (#url=...),
+    // which the browser keeps to itself instead of sending it to the server.
+    var hashUrl = new URLSearchParams(window.location.hash.slice(1)).get("url");
+    if (hashUrl && !/^https?:\/\//i.test(hashUrl)) hashUrl = null;
+    var url = params.get("url") || hashUrl;
     if (!url) return;
     var name = url.split("/").pop().split("?")[0] || "remote-file.txt";
     footerRows.textContent = "Loading " + name + "...";
@@ -7100,12 +7108,10 @@
     });
   })();
 
-  // ── Receive files from BioGist extension via postMessage ──
-  window.addEventListener("message", function(e) {
-    if (e.data && e.data.type === "biogist-file" && e.data.content) {
-      addFile(e.data.name || "biogist-file.txt", e.data.content.length, e.data.content, false);
-    }
-  });
+  // BioGist hands files over by sending their URL to the BioPeek extension
+  // (see the BioGist hand-off in background.js), not by posting file content
+  // to this page: a message listener here would accept files from any page
+  // that framed or opened the viewer.
 
   // ── Recent Files (Feature 4) ─────────────────────────────────
   function formatTimeAgo(ts) {
