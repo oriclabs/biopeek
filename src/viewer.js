@@ -2245,9 +2245,9 @@
           // Strand direction indicator for BED/GFF
           var cellVal = String(val);
           if (cellVal === "+") {
-            td.innerHTML = '<span style="color:#4ade80" title="Forward strand">&#8594; +</span>';
+            td.innerHTML = '<span style="color:var(--vw-green)" title="Forward strand">&#8594; +</span>';
           } else if (cellVal === "-") {
-            td.innerHTML = '<span style="color:#f87171" title="Reverse strand">&#8592; -</span>';
+            td.innerHTML = '<span style="color:var(--vw-red)" title="Reverse strand">&#8592; -</span>';
           } else {
             td.textContent = cellVal;
           }
@@ -7178,7 +7178,7 @@
     bar.innerHTML = '<span>Add GC% column?</span>';
     var yesBtn = document.createElement("button");
     yesBtn.textContent = "Yes";
-    yesBtn.style.cssText = "background:var(--vw-green);color:#000;border:none;border-radius:6px;padding:4px 14px;cursor:pointer;font-size:12px;font-weight:600;";
+    yesBtn.style.cssText = "background:var(--vw-green);color:var(--vw-bg);border:none;border-radius:6px;padding:4px 14px;cursor:pointer;font-size:12px;font-weight:600;";
     yesBtn.addEventListener("click", function() {
       var seqCol = f.parsed.colTypes.indexOf("seq");
       if (seqCol >= 0) { pushUndo(); addComputedColumn(f, "gc", seqCol); }
