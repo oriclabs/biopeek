@@ -2277,6 +2277,7 @@
           var g = Math.round(ratio < 0.5 ? ratio * 2 * 200 : (1 - ratio) * 2 * 200);
           var b = Math.round(ratio < 0.5 ? (1 - ratio * 2) * 255 : 0);
           td.style.background = "rgba(" + r + "," + g + "," + b + ",0.25)";
+          td.style.color = "var(--vw-text)"; // coloured text is unreadable on the heat colour
         }
         // Right-click context menu for copy (Feature 4)
         (function(rowData, colIndex) {
@@ -5617,11 +5618,11 @@
 
     // Nucleotide colors for screenshot
     var ntColors = {
-      A: isDark ? "#34d399" : "#059669", // green
-      T: isDark ? "#f87171" : "#dc2626", // red
+      A: isDark ? "#34d399" : "#047857", // green
+      T: isDark ? "#f87171" : "#b91c1c", // red
       C: isDark ? "#60a5fa" : "#2563eb", // blue
-      G: isDark ? "#fbbf24" : "#d97706", // amber
-      U: isDark ? "#f87171" : "#dc2626", // red (like T)
+      G: isDark ? "#fbbf24" : "#b45309", // amber
+      U: isDark ? "#f87171" : "#b91c1c", // red (like T)
       N: isDark ? "#94a3b8" : "#64748b"  // gray
     };
 
@@ -5773,23 +5774,23 @@
             }
             // Determine text color
             if (type === "num") {
-              ctx.fillStyle = isDark ? "#22d3ee" : "#0891b2";
+              ctx.fillStyle = isDark ? "#22d3ee" : "#0e7490";
             } else {
               ctx.fillStyle = isDark ? "#e2e8f0" : "#1e293b";
             }
             // Special column coloring
             if (colName === "FILTER") {
-              ctx.fillStyle = val === "PASS" ? (isDark ? "#34d399" : "#059669") : (isDark ? "#f87171" : "#dc2626");
+              ctx.fillStyle = val === "PASS" ? (isDark ? "#34d399" : "#047857") : (isDark ? "#f87171" : "#b91c1c");
             } else if (colName === "QUAL") {
               var q = parseFloat(val);
-              ctx.fillStyle = q >= 100 ? (isDark ? "#34d399" : "#059669") :
-                              q >= 30 ? (isDark ? "#fbbf24" : "#d97706") :
-                              (isDark ? "#f87171" : "#dc2626");
+              ctx.fillStyle = q >= 100 ? (isDark ? "#34d399" : "#047857") :
+                              q >= 30 ? (isDark ? "#fbbf24" : "#b45309") :
+                              (isDark ? "#f87171" : "#b91c1c");
             } else if (colName === "STRAND" || colName === "strand") {
               ctx.fillStyle = isDark ? "#a78bfa" : "#7c3aed";
             } else if (colName === "FLAG" || colName === "flag") {
               var flg = parseInt(val);
-              if (flg & 4) ctx.fillStyle = isDark ? "#f87171" : "#dc2626"; // unmapped
+              if (flg & 4) ctx.fillStyle = isDark ? "#f87171" : "#b91c1c"; // unmapped
             }
 
             // Quality string: render as heatmap bar (matching table view)

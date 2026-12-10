@@ -19,8 +19,8 @@
       --vw-amber: #fbbf24;
       --vw-red: #f87171;
       --vw-text: #e2e8f0;
-      --vw-text-dim: #64748b;
-      --vw-text-muted: #475569;
+      --vw-text-dim: #94a3b8;
+      --vw-text-muted: #8494a9;
       --vw-row-hover: rgba(124, 58, 237, 0.06);
       --vw-row-alt: rgba(15, 23, 42, 0.4);
       --vw-mono: ui-monospace, 'Cascadia Code', 'Fira Code', monospace;
@@ -33,14 +33,14 @@
       --vw-border-active: #7c3aed;
       --vw-tab-bg: #f1f5f9;
       --vw-tab-active: #ffffff;
-      --vw-accent: #7c3aed;
-      --vw-cyan: #0891b2;
-      --vw-green: #059669;
-      --vw-amber: #d97706;
-      --vw-red: #dc2626;
+      --vw-accent: #6d28d9;
+      --vw-cyan: #0e7490;
+      --vw-green: #047857;
+      --vw-amber: #b45309;
+      --vw-red: #b91c1c;
       --vw-text: #1e293b;
-      --vw-text-dim: #64748b;
-      --vw-text-muted: #94a3b8;
+      --vw-text-dim: #475569;
+      --vw-text-muted: #526073;
       --vw-row-hover: rgba(124, 58, 237, 0.04);
       --vw-row-alt: rgba(241, 245, 249, 0.5);
     }
@@ -144,19 +144,20 @@
       .vw-view-item .vw-vi-icon { width:auto; }
       #vw-view-menu > div { display:none; } /* hide separator */
     }
-    .nt-A { color: #34d399; } .nt-T { color: #f87171; } .nt-C { color: #60a5fa; } .nt-G { color: #fbbf24; } .nt-N { color: #94a3b8; }
-    html:not(.dark) .nt-A { color: #059669; } html:not(.dark) .nt-T { color: #dc2626; } html:not(.dark) .nt-C { color: #2563eb; } html:not(.dark) .nt-G { color: #d97706; } html:not(.dark) .nt-N { color: #64748b; }
-    .aa-hyd { color: #fbbf24; } .aa-pol { color: #34d399; } .aa-pos { color: #60a5fa; } .aa-neg { color: #f87171; } .aa-aro { color: #c084fc; } .aa-spc { color: #22d3ee; } .aa-unk { color: #94a3b8; } .aa-stop { color: #f43f5e; font-weight: 700; }
-    .q-hi { color: #34d399; } .q-md { color: #fbbf24; } .q-lo { color: #f87171; } .q-bad { color: #ef4444; font-weight: 700; }
+    .nt-A { color: var(--vw-green); } .nt-T { color: var(--vw-red); } .nt-C { color: #60a5fa; } .nt-G { color: var(--vw-amber); } .nt-N { color: #94a3b8; }
+    html:not(.dark) .nt-A { color: #047857; } html:not(.dark) .nt-T { color: #b91c1c; } html:not(.dark) .nt-C { color: #2563eb; } html:not(.dark) .nt-G { color: #b45309; } html:not(.dark) .nt-N { color: #475569; }
+    html:not(.dark) .nt-C { color: #1d4ed8; } html:not(.dark) .aa-pos { color: #1d4ed8; } html:not(.dark) .aa-aro { color: #7e22ce; } html:not(.dark) .aa-spc { color: #0e7490; } html:not(.dark) .aa-unk { color: #475569; } html:not(.dark) .aa-stop, html:not(.dark) .q-bad { color: #be123c; }
+    .aa-hyd { color: var(--vw-amber); } .aa-pol { color: var(--vw-green); } .aa-pos { color: #60a5fa; } .aa-neg { color: var(--vw-red); } .aa-aro { color: #c084fc; } .aa-spc { color: #22d3ee; } .aa-unk { color: #94a3b8; } .aa-stop { color: #f43f5e; font-weight: 700; }
+    .q-hi { color: var(--vw-green); } .q-md { color: var(--vw-amber); } .q-lo { color: var(--vw-red); } .q-bad { color: #ef4444; font-weight: 700; }
 
     .vw-table tr.row-unmapped { background: rgba(248, 113, 113, 0.08); }
     .vw-table tr.row-lowmapq { background: rgba(251, 191, 36, 0.06); }
     .vw-table tr.row-anomaly { background: rgba(251, 191, 36, 0.06); border-left: 3px solid var(--vw-amber); }
     .vw-table tr.row-anomaly:hover { background: rgba(251, 191, 36, 0.12); }
-    .vw-table td .flag-unmapped { color: #f87171; font-weight: 600; }
-    .vw-table td .filter-pass { color: #34d399; font-weight: 600; }
-    .vw-table td .filter-fail { color: #f87171; }
-    .cigar-M { color: var(--vw-text-dim); } .cigar-I { color: #34d399; font-weight: 600; } .cigar-D { color: #f87171; font-weight: 600; } .cigar-S { color: #fbbf24; }
+    .vw-table td .flag-unmapped { color: var(--vw-red); font-weight: 600; }
+    .vw-table td .filter-pass { color: var(--vw-green); font-weight: 600; }
+    .vw-table td .filter-fail { color: var(--vw-red); }
+    .cigar-M { color: var(--vw-text-dim); } .cigar-I { color: var(--vw-green); font-weight: 600; } .cigar-D { color: var(--vw-red); font-weight: 600; } .cigar-S { color: var(--vw-amber); }
 
     .vw-detail-panel { position: fixed; bottom: 0; left: 0; right: 0; max-height: 45vh; background: var(--vw-panel); border-top: 2px solid var(--vw-accent); z-index: 100; display: flex; flex-direction: column; box-shadow: 0 -4px 20px rgba(0,0,0,0.3); font-family: var(--vw-mono); font-size: 12px; }
     .vw-detail-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; background: var(--vw-tab-bg); border-bottom: 1px solid var(--vw-border); flex-shrink: 0; }
