@@ -36,6 +36,13 @@ async function loadFixture(page, fileName) {
 }
 
 /**
+ * Open the toolbar's Display menu, where display options live.
+ */
+async function openDisplayMenu(page) {
+  if (!(await page.locator('#vw-view-menu').isVisible())) await page.locator('#vw-view-menu-btn').click();
+}
+
+/**
  * Get the format badge text from the toolbar.
  */
 async function getFormatBadge(page) {
@@ -94,6 +101,7 @@ async function switchView(page, viewName) {
 }
 
 module.exports = {
+  openDisplayMenu,
   VIEWER_URL,
   FIXTURES_DIR,
   openViewer,

@@ -4,8 +4,7 @@ const {
   openViewer,
   loadFixture,
   switchView,
-  getVisibleRowCount,
-} = require('./helpers');
+  getVisibleRowCount, openDisplayMenu } = require('./helpers');
 
 test.describe('Feature tests', () => {
 
@@ -38,6 +37,7 @@ test.describe('Feature tests', () => {
     await loadFixture(page, 'sample.vcf');
 
     // Click bookmark toggle button
+    await openDisplayMenu(page);
     const bookmarkBtn = page.locator('#vw-bookmark-toggle');
     await bookmarkBtn.click();
     await page.waitForTimeout(300);
