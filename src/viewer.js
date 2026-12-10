@@ -2588,7 +2588,7 @@
     for (var t = 0; t <= steps; t++) {
       var yv = Math.round(maxC * t / steps);
       var yy = pad.top + ch - (maxC ? yv / maxC : 0) * ch;
-      var tick = svgEl("text", { x: pad.left - 6, y: yy + 3, fill: "#64748b", "font-size": 9, "text-anchor": "end", "font-family": "var(--vw-mono)" });
+      var tick = svgEl("text", { x: pad.left - 6, y: yy + 3, style: "fill: var(--vw-text-dim)", "font-size": 9, "text-anchor": "end", "font-family": "var(--vw-mono)" });
       tick.textContent = yv >= 10000 ? Math.round(yv / 1000) + "k" : yv >= 1000 ? (yv / 1000).toFixed(1) + "k" : yv;
       svg.appendChild(tick);
       if (t > 0) {
@@ -2599,14 +2599,14 @@
     // X-axis labels
     var xSteps = [0, Math.floor(bins / 2), bins - 1];
     xSteps.forEach(function(xi) {
-      var xl = svgEl("text", { x: pad.left + xi * bw + bw / 2, y: h - 6, fill: "#64748b", "font-size": 9, "text-anchor": "middle", "font-family": "var(--vw-mono)" });
+      var xl = svgEl("text", { x: pad.left + xi * bw + bw / 2, y: h - 6, style: "fill: var(--vw-text-dim)", "font-size": 9, "text-anchor": "middle", "font-family": "var(--vw-mono)" });
       xl.textContent = (min + xi * binW).toFixed(1);
       svg.appendChild(xl);
     });
 
     // Label
     if (label) {
-      var lb = svgEl("text", { x: w / 2, y: h - 18, fill: "#94a3b8", "font-size": 10, "text-anchor": "middle", "font-family": "var(--vw-sans)" });
+      var lb = svgEl("text", { x: w / 2, y: h - 18, style: "fill: var(--vw-text-dim)", "font-size": 10, "text-anchor": "middle", "font-family": "var(--vw-sans)" });
       lb.textContent = label;
       svg.appendChild(lb);
     }
@@ -2635,7 +2635,7 @@
       var color = d.color || "#7c3aed";
 
       // Label
-      var lbl = svgEl("text", { x: pad.left - 6, y: y + barH / 2 + 4, fill: "#94a3b8", "font-size": 10, "text-anchor": "end", "font-family": "var(--vw-mono)" });
+      var lbl = svgEl("text", { x: pad.left - 6, y: y + barH / 2 + 4, style: "fill: var(--vw-text-dim)", "font-size": 10, "text-anchor": "end", "font-family": "var(--vw-mono)" });
       lbl.textContent = d.label.length > 10 ? d.label.substring(0, 9) + "\u2026" : d.label;
       svg.appendChild(lbl);
 
@@ -2643,7 +2643,7 @@
       svg.appendChild(svgEl("rect", { x: pad.left, y: y, width: Math.max(bw, 2), height: barH, fill: color, rx: 3, opacity: 0.85 }));
 
       // Value
-      var vt = svgEl("text", { x: pad.left + bw + 6, y: y + barH / 2 + 4, fill: "#e2e8f0", "font-size": 10, "font-family": "var(--vw-mono)" });
+      var vt = svgEl("text", { x: pad.left + bw + 6, y: y + barH / 2 + 4, style: "fill: var(--vw-text)", "font-size": 10, "font-family": "var(--vw-mono)" });
       vt.textContent = d.value.toLocaleString();
       svg.appendChild(vt);
     });
@@ -2705,7 +2705,7 @@
     [10, 20, 30].forEach(function(qv) {
       var ly = pad.top + ch - (qv / maxQ) * ch;
       svg.appendChild(svgEl("line", { x1: pad.left, x2: w - pad.right, y1: ly, y2: ly, stroke: "#334155", "stroke-dasharray": "3,4" }));
-      var lt = svgEl("text", { x: pad.left - 4, y: ly + 3, fill: "#64748b", "font-size": 8, "text-anchor": "end", "font-family": "var(--vw-mono)" });
+      var lt = svgEl("text", { x: pad.left - 4, y: ly + 3, style: "fill: var(--vw-text-dim)", "font-size": 8, "text-anchor": "end", "font-family": "var(--vw-mono)" });
       lt.textContent = "Q" + qv;
       svg.appendChild(lt);
     });
@@ -2727,7 +2727,7 @@
     // X-axis labels
     var xTicks = [1, Math.floor(posCount / 4), Math.floor(posCount / 2), Math.floor(posCount * 3 / 4), posCount];
     xTicks.forEach(function(pos) {
-      var xt = svgEl("text", { x: pad.left + ((pos - 1) / posCount) * cw, y: h - 6, fill: "#64748b", "font-size": 9, "text-anchor": "middle", "font-family": "var(--vw-mono)" });
+      var xt = svgEl("text", { x: pad.left + ((pos - 1) / posCount) * cw, y: h - 6, style: "fill: var(--vw-text-dim)", "font-size": 9, "text-anchor": "middle", "font-family": "var(--vw-mono)" });
       xt.textContent = pos;
       svg.appendChild(xt);
     });
@@ -2737,7 +2737,7 @@
     svg.appendChild(svgEl("line", { x1: pad.left, x2: w - pad.right, y1: pad.top + ch, y2: pad.top + ch, stroke: "#334155" }));
 
     // Label
-    var lb = svgEl("text", { x: w / 2, y: h - 16, fill: "#94a3b8", "font-size": 10, "text-anchor": "middle", "font-family": "var(--vw-sans)" });
+    var lb = svgEl("text", { x: w / 2, y: h - 16, style: "fill: var(--vw-text-dim)", "font-size": 10, "text-anchor": "middle", "font-family": "var(--vw-sans)" });
     lb.textContent = "Position in read";
     svg.appendChild(lb);
 
@@ -2913,7 +2913,7 @@
       var mid = startAngle + angle / 2;
       var lx = cx + (r + 16) * Math.cos(mid), ly = cy + (r + 16) * Math.sin(mid);
       if (d.value / total > 0.05) {
-        var lt = svgEl("text", { x: lx, y: ly + 4, fill: "#e2e8f0", "font-size": 10, "text-anchor": "middle", "font-family": "var(--vw-mono)" });
+        var lt = svgEl("text", { x: lx, y: ly + 4, style: "fill: var(--vw-text)", "font-size": 10, "text-anchor": "middle", "font-family": "var(--vw-mono)" });
         lt.textContent = d.label;
         svg.appendChild(lt);
       }
@@ -2922,10 +2922,10 @@
     });
 
     // Center text
-    var ct = svgEl("text", { x: cx, y: cy - 4, fill: "#e2e8f0", "font-size": 18, "font-weight": "bold", "text-anchor": "middle", "font-family": "var(--vw-mono)" });
+    var ct = svgEl("text", { x: cx, y: cy - 4, style: "fill: var(--vw-text)", "font-size": 18, "font-weight": "bold", "text-anchor": "middle", "font-family": "var(--vw-mono)" });
     ct.textContent = total.toLocaleString();
     svg.appendChild(ct);
-    var ct2 = svgEl("text", { x: cx, y: cy + 14, fill: "#64748b", "font-size": 10, "text-anchor": "middle", "font-family": "var(--vw-sans)" });
+    var ct2 = svgEl("text", { x: cx, y: cy + 14, style: "fill: var(--vw-text-dim)", "font-size": 10, "text-anchor": "middle", "font-family": "var(--vw-sans)" });
     ct2.textContent = "variants";
     svg.appendChild(ct2);
 
@@ -3019,12 +3019,13 @@
     canvas.height = totalH * scale;
     var ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
-    ctx.fillStyle = "#0d1117";
+    ctx.fillStyle = chartBackground();
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     var y = gap;
     var pending = items.length;
     items.forEach(function(item, idx) {
       var svgClone = item.svg.cloneNode(true);
+      inlineChartColors(item.svg, svgClone);
       svgClone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
       var blob = new Blob([new XMLSerializer().serializeToString(svgClone)], { type: "image/svg+xml" });
       var url = URL.createObjectURL(blob);
@@ -3220,7 +3221,7 @@
           btnRow.style.cssText = "display:flex;align-items:center;gap:12px;margin-top:8px;";
           var computeBtn = document.createElement("button");
           computeBtn.textContent = "Compute Full-File Stats";
-          computeBtn.style.cssText = "background:var(--vw-accent);color:#fff;border:none;border-radius:6px;padding:8px 18px;font-size:13px;font-weight:600;cursor:pointer;font-family:var(--vw-sans);";
+          computeBtn.style.cssText = "background:var(--vw-accent);color:var(--vw-bg);border:none;border-radius:6px;padding:8px 18px;font-size:13px;font-weight:600;cursor:pointer;font-family:var(--vw-sans);";
           computeBtn.title = "Stream the entire file to compute accurate statistics without loading it all into memory";
           var estLabel = document.createElement("span");
           estLabel.style.cssText = "font-size:12px;color:var(--vw-text-muted);";
@@ -3615,6 +3616,20 @@
     container.appendChild(card);
   }
 
+  // Chart labels are coloured by the theme (fill: var(--vw-text...)); a saved
+  // image has no stylesheet, so copy each label's colour as it is drawn now,
+  // and paint the theme's background behind the chart.
+  function inlineChartColors(original, clone) {
+    var src = original.querySelectorAll("text, tspan"), dst = clone.querySelectorAll("text, tspan");
+    for (var i = 0; i < src.length && i < dst.length; i++) {
+      dst[i].setAttribute("fill", getComputedStyle(src[i]).fill);
+      dst[i].removeAttribute("style");
+    }
+  }
+  function chartBackground() {
+    return getComputedStyle(document.documentElement).getPropertyValue("--vw-panel").trim() || "#ffffff";
+  }
+
   function saveSingleChartPng(svg, filename) {
     var w = parseInt(svg.getAttribute("width")) || svg.getBoundingClientRect().width || 500;
     var h = parseInt(svg.getAttribute("height")) || svg.getBoundingClientRect().height || 200;
@@ -3624,9 +3639,10 @@
     canvas.height = h * scale;
     var ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
-    ctx.fillStyle = "#0d1117";
+    ctx.fillStyle = chartBackground();
     ctx.fillRect(0, 0, w, h);
     var clone = svg.cloneNode(true);
+    inlineChartColors(svg, clone);
     clone.setAttribute("xmlns", SVG_NS);
     var blob = new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" });
     var url = URL.createObjectURL(blob);
@@ -5675,7 +5691,7 @@
     ctx.font = "bold 16px system-ui";
     ctx.fillText("BioPeek — " + f.name, 20, 28);
     ctx.font = "12px monospace";
-    ctx.fillStyle = isDark ? "#64748b" : "#94a3b8";
+    ctx.fillStyle = isDark ? "#8494a9" : "#475569";
     var info = f.parsed.format.toUpperCase() + " | " + (f.parsed.rows ? f.parsed.rows.length.toLocaleString() : 0) + " rows | " + formatBytes(f.size);
     if (f.truncated) info += " (partial — first 50 MB)";
     ctx.fillText(info, 20, 48);
@@ -5698,9 +5714,9 @@
       A: isDark ? "#34d399" : "#047857", // green
       T: isDark ? "#f87171" : "#b91c1c", // red
       C: isDark ? "#60a5fa" : "#2563eb", // blue
-      G: isDark ? "#fbbf24" : "#b45309", // amber
+      G: isDark ? "#fbbf24" : "#92400e", // amber
       U: isDark ? "#f87171" : "#b91c1c", // red (like T)
-      N: isDark ? "#94a3b8" : "#64748b"  // gray
+      N: isDark ? "#94a3b8" : "#475569"  // gray
     };
 
     // Determine visible rows (current page)
@@ -5823,7 +5839,7 @@
             if (seqColorEnabled) {
               for (var si = 0; si < Math.min(val.length, maxCharPerCol); si++) {
                 var base = val.charAt(si).toUpperCase();
-                ctx.fillStyle = ntColors[base] || (isDark ? "#94a3b8" : "#64748b");
+                ctx.fillStyle = ntColors[base] || (isDark ? "#94a3b8" : "#475569");
                 ctx.fillText(val.charAt(si), cx, y + 13);
                 cx += charW;
               }
@@ -5833,7 +5849,7 @@
               cx += Math.min(val.length, maxCharPerCol) * charW;
             }
             if (val.length > maxCharPerCol) {
-              ctx.fillStyle = isDark ? "#475569" : "#94a3b8";
+              ctx.fillStyle = isDark ? "#8494a9" : "#475569";
               ctx.fillText("...", cx, y + 13);
             }
           } else {
@@ -5863,7 +5879,7 @@
             } else if (colName === "QUAL") {
               var q = parseFloat(val);
               ctx.fillStyle = q >= 100 ? (isDark ? "#34d399" : "#047857") :
-                              q >= 30 ? (isDark ? "#fbbf24" : "#b45309") :
+                              q >= 30 ? (isDark ? "#fbbf24" : "#92400e") :
                               (isDark ? "#f87171" : "#b91c1c");
             } else if (colName === "STRAND" || colName === "strand") {
               ctx.fillStyle = isDark ? "#a78bfa" : "#7c3aed";
@@ -5878,7 +5894,7 @@
               var barW = 3, barH = 12, barGap = 1;
               var barY = y + (rowH - barH) / 2;
               // Show length label first
-              ctx.fillStyle = isDark ? "#64748b" : "#94a3b8";
+              ctx.fillStyle = isDark ? "#8494a9" : "#475569";
               ctx.font = "9px monospace";
               ctx.fillText(val.length + "bp", cx, y + 13);
               cx += tmpCtx.measureText(val.length + "bp").width + 6;
@@ -5895,7 +5911,7 @@
               var displayVal = val.substring(0, maxCharPerCol);
               ctx.fillText(displayVal, x + padX, y + 13);
               if (val.length > maxCharPerCol) {
-                ctx.fillStyle = isDark ? "#475569" : "#94a3b8";
+                ctx.fillStyle = isDark ? "#8494a9" : "#475569";
                 ctx.fillText("...", x + padX + tmpCtx.measureText(displayVal).width + 2, y + 13);
               }
             }
@@ -5915,7 +5931,7 @@
       var totalFiltered = rows.length;
       if (totalFiltered > displayRows.length) {
         y += 6;
-        ctx.fillStyle = isDark ? "#475569" : "#94a3b8";
+        ctx.fillStyle = isDark ? "#8494a9" : "#475569";
         ctx.font = "10px system-ui";
         var moreLabel = totalFiltered > pageSize
           ? "Page " + (currentPage + 1) + " — showing " + displayRows.length + " of " + totalFiltered.toLocaleString() + " rows"
@@ -6533,7 +6549,7 @@
         '<input id="vw-ncbi-modal-input" type="text" placeholder="NM_007294, NC_000017, NP_009225, P38398" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--vw-border);background:var(--vw-bg);color:var(--vw-text);font-size:13px;font-family:var(--vw-mono);outline:none;box-sizing:border-box;margin-bottom:12px" />' +
         '<div style="display:flex;gap:8px;justify-content:flex-end">' +
           '<button id="vw-ncbi-modal-cancel" style="padding:6px 14px;border-radius:6px;border:1px solid var(--vw-border);background:transparent;color:var(--vw-text-dim);cursor:pointer;font-size:12px">Cancel</button>' +
-          '<button id="vw-ncbi-modal-fetch" style="padding:6px 14px;border-radius:6px;border:none;background:var(--vw-accent);color:#fff;cursor:pointer;font-size:12px;font-weight:600">Fetch</button>' +
+          '<button id="vw-ncbi-modal-fetch" style="padding:6px 14px;border-radius:6px;border:none;background:var(--vw-accent);color:var(--vw-bg);cursor:pointer;font-size:12px;font-weight:600">Fetch</button>' +
         '</div>';
 
       overlay.appendChild(modal);

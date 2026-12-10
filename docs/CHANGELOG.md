@@ -1,5 +1,14 @@
 # BioPeek — Changelog
 
+## Unreleased
+
+### Changed
+- **Amber in the light theme is darker** (#92400e, was #b45309), for warnings, the large-file banners and the letter G. It was 4.07:1 against the light grey used for hovers and highlights, under WCAG AA's 4.5:1; it is now at least 5.75:1 on every light background.
+- **Chart labels follow the theme.** Axis labels, values and the donut's centre were fixed colours chosen for a dark background, so in the light theme they were 1.23:1 to 2.56:1. They now use the theme's text colours, and change with it. A saved chart PNG takes the current theme's background and label colours, instead of always being dark.
+- **Screenshots**: the summary line, sequence lengths, "…" and the page line were faint grey (2.45:1 in light, under 3:1 in dark); they now use the theme's dim text colour, as does the letter N in light.
+- **Compute Full-File Stats and NCBI Fetch buttons**: white on the dark theme's light purple was 2.72:1; the text is now the page's background colour (7:1 or more in both themes).
+- Contrast tests now cover the Stats, Raw and BioLang views, a large file's banner and Stats card, the Display, Export and Help menus, About and the NCBI dialog, and chart text, in both themes.
+
 ## v1.4.1
 
 ### Fixed
