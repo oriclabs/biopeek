@@ -21,6 +21,32 @@
   var gcWindowPoints = core.gcWindowPoints;
   var parseAccessions = core.parseAccessions;
 
+  // Saved settings. A browser can refuse storage outright (private windows,
+  // blocked site data) and what is stored can be damaged; neither may stop
+  // the viewer from starting, so a setting that cannot be read is its default
+  // and one that cannot be written is kept for this visit only.
+  function guarded(area) {
+    return {
+      get: function(key) {
+        try { return window[area].getItem(key); } catch (e) { return null; }
+      },
+      set: function(key, value) {
+        try { window[area].setItem(key, value); } catch (e) { /* this visit only */ }
+      },
+      remove: function(key) {
+        try { window[area].removeItem(key); } catch (e) { /* nothing to remove */ }
+      },
+      json: function(key, fallback) {
+        try {
+          var value = JSON.parse(window[area].getItem(key) || "null");
+          return value && typeof value === "object" ? value : fallback;
+        } catch (e) { return fallback; }
+      }
+    };
+  }
+  var store = guarded("localStorage");     // kept between visits
+  var tabStore = guarded("sessionStorage"); // kept until the tab closes
+
   // ── State ──────────────────────────────────────────────────────
   var files = [];         // [{name, format, size, text, parsed, stats}]
   var activeTab = -1;
@@ -30,17 +56,17 @@
   var sortCols = []; // [{col, asc}] for multi-column sort (Feature 7)
   var searchTerm = "";
   var colFilters = {}; // {colIndex: Set of allowed values}
-  var rowDetailEnabled = localStorage.getItem("vw-row-detail") === "1"; // default off
+  var rowDetailEnabled = store.get("vw-row-detail") === "1"; // default off
   var bookmarkedRows = {}; // {tabIdx: Set of rowIdx}
   var bookmarkMode = false;
   var pinColumnsMode = false;
   var pinnedCols = new Set(); // Feature 4: per-column pinning
   var motifTerm = ""; // regex pattern for sequence motif search
 
-  var seqColorEnabled = localStorage.getItem("vw-seq-color") !== "0"; // default on
+  var seqColorEnabled = store.get("vw-seq-color") !== "0"; // default on
   var tabSortState = {}; // {tabIdx: {col, asc}}
   var modifiedCells = new Set(); // Feature 18: "rowIdx:colIdx" strings
-  var savedViews = JSON.parse(localStorage.getItem("vw-saved-views") || "{}"); // Feature 9
+  var savedViews = store.json("vw-saved-views", {}); // Feature 9
   var wasm = null;
   var wasmLoading = false;
   var wasmQueue = [];
@@ -49,7 +75,7 @@
   var currentPage = 0;  // current page index
   var hiddenCols = {};  // {tabIdx: Set of colIndex}
   var heatmapCols = {}; // {colIndex: {min, max, enabled}}
-  var heatmapGlobal = localStorage.getItem("vw-heatmap") !== "0"; // default on
+  var heatmapGlobal = store.get("vw-heatmap") !== "0"; // default on
   var groupByCol = -1;  // column index for row grouping (-1 = off)
   var highlightRule = null; // {col, op, value} for conditional row highlighting
   var undoStack = []; // state snapshots for undo
@@ -956,7 +982,7 @@
       stats: histStats,
       content: size <= HistoryDB.SESSION_LIMIT ? text : null
     }).catch(function() {});
-    localStorage.setItem("vw-last-session", entryId);
+    store.set("vw-last-session", entryId);
 
     // Show validation warnings if any
     if (parsed.warnings && parsed.warnings.length > 0) {
@@ -1170,7 +1196,7 @@
       workspace.classList.remove("active");
       dropZone.style.display = "";
       activeTab = -1;
-      localStorage.removeItem("vw-last-session");
+      store.remove("vw-last-session");
       renderRecentFiles();
     } else {
       if (activeTab >= files.length) activeTab = files.length - 1;
@@ -2264,6 +2290,7 @@
           var r = Math.round(ratio < 0.5 ? ratio * 2 * 255 : 255);
           var g = Math.round(ratio < 0.5 ? ratio * 2 * 200 : (1 - ratio) * 2 * 200);
           var b = Math.round(ratio < 0.5 ? (1 - ratio * 2) * 255 : 0);
+          td.classList.add("heat-cell");
           td.style.background = "rgba(" + r + "," + g + "," + b + ",0.25)";
           td.style.color = "var(--vw-text)"; // coloured text is unreadable on the heat colour
         }
@@ -5505,7 +5532,7 @@
   }
 
   // ── Feature: Split View (5) ──────────────────────────────────
-  var splitMode = localStorage.getItem("vw-summary-panel") === "1";
+  var splitMode = store.get("vw-summary-panel") === "1";
 
   // ── Feature: BLAST Search (6) ────────────────────────────────
   function openBLAST(seq) {
@@ -5799,6 +5826,7 @@
           } else {
             // Heatmap background for numeric columns
             var ssNumVal = typeof rawVal === "number" ? rawVal : parseFloat(rawVal);
+            var ssHeated = false;
             if (heatmapGlobal && heatmapCols[ci] && heatmapCols[ci].enabled && !isNaN(ssNumVal)) {
               var hm = heatmapCols[ci];
               var range = hm.max - hm.min || 1;
@@ -5808,9 +5836,10 @@
               var hb = Math.round(ratio < 0.5 ? (1 - ratio * 2) * 255 : 0);
               ctx.fillStyle = "rgba(" + hr + "," + hg + "," + hb + ",0.25)";
               ctx.fillRect(x, y, colWidths[ci], rowH);
+              ssHeated = true;
             }
-            // Determine text color
-            if (type === "num") {
+            // Determine text color; on a heat-map colour, plain text.
+            if (type === "num" && !ssHeated) {
               ctx.fillStyle = isDark ? "#22d3ee" : "#0e7490";
             } else {
               ctx.fillStyle = isDark ? "#e2e8f0" : "#1e293b";
@@ -6094,7 +6123,7 @@
   function setSummaryPanel(on) {
     splitMode = on;
     summaryToggle.setAttribute("aria-pressed", on ? "true" : "false");
-    localStorage.setItem("vw-summary-panel", on ? "1" : "0");
+    store.set("vw-summary-panel", on ? "1" : "0");
     if (activeTab >= 0) renderView();
   }
   summaryToggle.setAttribute("aria-pressed", splitMode ? "true" : "false");
@@ -6159,7 +6188,7 @@
   window.addEventListener("beforeinstallprompt", function(e) {
     e.preventDefault();
     deferredPrompt = e;
-    if (!localStorage.getItem("vw-install-dismissed")) {
+    if (!store.get("vw-install-dismissed")) {
       document.getElementById("vw-install-banner").style.display = "flex";
     }
   });
@@ -6170,24 +6199,24 @@
       deferredPrompt.userChoice.then(function() { deferredPrompt = null; });
     }
     document.getElementById("vw-install-banner").style.display = "none";
-    localStorage.setItem("vw-install-dismissed", "1");
+    store.set("vw-install-dismissed", "1");
   });
 
   document.getElementById("vw-install-dismiss").addEventListener("click", function() {
     document.getElementById("vw-install-banner").style.display = "none";
-    localStorage.setItem("vw-install-dismissed", "1");
+    store.set("vw-install-dismissed", "1");
   });
 
   window.addEventListener("appinstalled", function() {
     document.getElementById("vw-install-banner").style.display = "none";
-    localStorage.setItem("vw-install-dismissed", "1");
+    store.set("vw-install-dismissed", "1");
     deferredPrompt = null;
   });
 
   // ── Version update banner ─────────────────────────────────────
   var CURRENT_VERSION = "1.4.0";
-  var lastSeenVersion = localStorage.getItem("vw-last-version");
-  var isReturningUser = localStorage.getItem("vw-install-dismissed") || localStorage.getItem("theme") || localStorage.getItem("vw-row-detail");
+  var lastSeenVersion = store.get("vw-last-version");
+  var isReturningUser = store.get("vw-install-dismissed") || store.get("theme") || store.get("vw-row-detail");
   if (lastSeenVersion !== CURRENT_VERSION && isReturningUser) {
     var updateBanner = document.createElement("div");
     updateBanner.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:8px 16px;" +
@@ -6200,26 +6229,26 @@
     dismissBtn.style.cssText = "background:none;border:none;color:var(--vw-text-muted);cursor:pointer;font-size:16px;padding:0 4px;margin-left:12px;";
     dismissBtn.addEventListener("click", function() {
       updateBanner.remove();
-      localStorage.setItem("vw-last-version", CURRENT_VERSION);
+      store.set("vw-last-version", CURRENT_VERSION);
     });
     updateBanner.appendChild(dismissBtn);
     // Insert at top of workspace
     var ws = document.getElementById("vw-workspace");
     if (ws) ws.insertBefore(updateBanner, ws.firstChild);
   }
-  localStorage.setItem("vw-last-version", CURRENT_VERSION);
+  store.set("vw-last-version", CURRENT_VERSION);
 
   // ── Experimental banner dismiss ────────────────────────────────
   (function() {
     var expBanner = document.getElementById("vw-experimental-banner");
     var expDismiss = document.getElementById("vw-experimental-dismiss");
     if (expBanner && expDismiss) {
-      if (sessionStorage.getItem("vw-exp-dismissed")) {
+      if (tabStore.get("vw-exp-dismissed")) {
         expBanner.style.display = "none";
       }
       expDismiss.addEventListener("click", function() {
         expBanner.style.display = "none";
-        sessionStorage.setItem("vw-exp-dismissed", "1");
+        tabStore.set("vw-exp-dismissed", "1");
       });
     }
   })();
@@ -6544,7 +6573,7 @@
   if (colorToggleBtn) {
     colorToggleBtn.addEventListener("click", function() {
       seqColorEnabled = !seqColorEnabled;
-      localStorage.setItem("vw-seq-color", seqColorEnabled ? "1" : "0");
+      store.set("vw-seq-color", seqColorEnabled ? "1" : "0");
       updateViewChecks();
       renderView();
     });
@@ -6597,7 +6626,7 @@
   if (heatmapToggleBtn) {
     heatmapToggleBtn.addEventListener("click", function() {
       heatmapGlobal = !heatmapGlobal;
-      localStorage.setItem("vw-heatmap", heatmapGlobal ? "1" : "0");
+      store.set("vw-heatmap", heatmapGlobal ? "1" : "0");
       // Always clear — renderTableView auto-computes when heatmapGlobal is on
       heatmapCols = {};
       updateViewChecks();
@@ -6686,7 +6715,7 @@
   var detailToggleBtn = document.getElementById("vw-detail-toggle");
   if (detailToggleBtn) detailToggleBtn.addEventListener("click", function() {
     rowDetailEnabled = !rowDetailEnabled;
-    localStorage.setItem("vw-row-detail", rowDetailEnabled ? "1" : "0");
+    store.set("vw-row-detail", rowDetailEnabled ? "1" : "0");
     updateViewChecks();
     if (!rowDetailEnabled) closeDetailPanel();
   });
@@ -6780,7 +6809,7 @@
     }
     try {
       // Store file data for BioBrowser to pick up
-      sessionStorage.setItem("biobrowser_file", JSON.stringify({
+      tabStore.set("biobrowser_file", JSON.stringify({
         name: f.name,
         text: f.text,
         format: f.parsed.format
@@ -6797,8 +6826,15 @@
   });
 
   // Register service worker
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(function() {});
+  // Web only: the extension's pages have no worker to register.
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    // One worker for the whole app (sw.js beside this page).
+    var swTest = /[?&]offline-test(?:&|$)/.test(location.search) ? "?offline-test" : "";
+    navigator.serviceWorker.register("sw.js" + swTest).catch(function() {});
+    navigator.serviceWorker.ready.then(function(registration) {
+      // Keep the interpreter for offline use: this page loads it only when asked.
+      if (registration.active) registration.active.postMessage({ type: "cache-tools" });
+    }).catch(function() {});
   }
 
   // Handle files opened via PWA file_handlers
@@ -6952,14 +6988,14 @@
       HistoryDB.clearAll().then(function() {
         var panel = document.getElementById("vw-recent-panel");
         if (panel) panel.style.display = "none";
-        localStorage.removeItem("vw-last-session");
+        store.remove("vw-last-session");
       });
     });
   }
 
   // ── Session Restore (Feature 5) ──────────────────────────────
   function checkSessionRestore() {
-    var lastId = localStorage.getItem("vw-last-session");
+    var lastId = store.get("vw-last-session");
     if (!lastId) return;
     // Don't show restore if files are already open (e.g. from URL or launchQueue)
     if (files.length > 0) return;
@@ -6989,7 +7025,7 @@
       }
       dismiss.onclick = function() {
         banner.style.display = "none";
-        localStorage.removeItem("vw-last-session");
+        store.remove("vw-last-session");
       };
       banner.style.display = "flex";
     }).catch(function() {});
@@ -7000,7 +7036,7 @@
   // Restore theme from localStorage on init
   (function() {
     // "theme" first: the biolang.dev header and theme-init.js use it.
-    var storedTheme = localStorage.getItem("theme") || localStorage.getItem("vw-theme");
+    var storedTheme = store.get("theme") || store.get("vw-theme");
     if (storedTheme === "light") {
       document.documentElement.classList.remove("dark");
     } else if (storedTheme === "dark") {
@@ -7020,7 +7056,7 @@
       highlightRule: highlightRule ? JSON.parse(JSON.stringify(highlightRule)) : null
     };
     savedViews[name] = view;
-    localStorage.setItem("vw-saved-views", JSON.stringify(savedViews));
+    store.set("vw-saved-views", JSON.stringify(savedViews));
   }
 
   function restoreView(name) {
@@ -7042,7 +7078,7 @@
 
   function deleteSavedView(name) {
     delete savedViews[name];
-    localStorage.setItem("vw-saved-views", JSON.stringify(savedViews));
+    store.set("vw-saved-views", JSON.stringify(savedViews));
   }
 
   function showViewsDropdown(anchorEl) {
@@ -7540,8 +7576,8 @@
     document.querySelectorAll(".vw-theme-btn").forEach(function(btn) {
       btn.addEventListener("click", function() {
         var theme = document.documentElement.classList.toggle("dark") ? "dark" : "light";
-        localStorage.setItem("vw-theme", theme);
-        localStorage.setItem("theme", theme);
+        store.set("vw-theme", theme);
+        store.set("theme", theme);
         syncThemeButtons();
       });
     });

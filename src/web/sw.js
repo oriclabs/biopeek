@@ -1,0 +1,72 @@
+// BioPeek on the web: works offline once opened.
+//
+// Network first for everything, so a new release is picked up on the next
+// visit, with the saved copy as the fallback offline. The build replaces
+// __BIOPEEK_VERSION__, so each release starts a fresh cache and drops the old.
+const CACHE_NAME = "biopeek-web-__BIOPEEK_VERSION__";
+
+const SHELL = [
+  "./",
+  "index.html",
+  "move-from-biolang-dev.js",
+  "viewer-core.js",
+  "viewer.js",
+  "manifest.webmanifest",
+  "assets/styles.css",
+  "assets/favicon.svg"
+];
+
+// The interpreter (about 5 MB) is fetched only when an expression needs it.
+// The viewer asks for it with a "cache-tools" message, so it is kept for
+// offline use without making every first visit download it.
+const TOOLS = ["wasm/bl_wasm.js", "wasm/bl_wasm_bg.wasm"];
+
+self.addEventListener("install", (e) => {
+  e.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((cache) => Promise.allSettled(SHELL.map((url) => cache.add(url))))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener("activate", (e) => {
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("message", (e) => {
+  if (!e.data || e.data.type !== "cache-tools") return;
+  e.waitUntil(
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(TOOLS.map((url) => cache.match(url).then((hit) => hit || cache.add(url))))
+    )
+  );
+});
+
+self.addEventListener("fetch", (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== "GET" || url.origin !== self.location.origin) return;
+  // The interpreter's script and module must come from the same build, so
+  // both are checked with the server rather than taken from the HTTP cache.
+  const paired = url.pathname.includes("/wasm/");
+  e.respondWith(
+    (paired ? fetch(e.request, { cache: "no-cache" }) : fetch(e.request))
+      .then((res) => {
+        if (res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(e.request, copy));
+        }
+        return res;
+      })
+      .catch(() =>
+        caches.match(e.request, { ignoreSearch: e.request.mode === "navigate" })
+          .then((hit) => hit || (e.request.mode === "navigate" ? caches.match("index.html") : undefined))
+          .then((hit) => hit || new Response("BioPeek is offline and this file was not saved.", {
+            status: 503, headers: { "Content-Type": "text/plain" }
+          }))
+      )
+  );
+});

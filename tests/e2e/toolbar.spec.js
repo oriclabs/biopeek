@@ -273,3 +273,35 @@ test('the summary choice is remembered for the next file', async ({ page }) => {
   await expect(page.locator('.vw-split-right')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Summary' })).toHaveAttribute('aria-pressed', 'true');
 });
+
+// ── The web version, which stands alone at peek.biolang.dev ──
+const WEB_URL = 'file:///' + require('node:path').resolve(__dirname, '..', '..', 'dist', 'web', 'index.html').replace(/\\/g, '/');
+
+test('the web version has its own theme switch on the start screen and the toolbar, kept in step', async ({ page }) => {
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(WEB_URL);
+  await expect(page.locator('#vw-drop-zone')).toBeVisible();
+  // Really shown, not just laid out: the shared stylesheet hides a page until
+  // it is marked loaded, and Playwright counts opacity 0 as visible.
+  expect(await page.evaluate(() => getComputedStyle(document.getElementById('vw-app')).opacity)).toBe('1');
+  const start = page.locator('#vw-theme-toggle-start');
+  await expect(start).toBeInViewport();
+  const before = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+  await start.click();
+  expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(!before);
+  const label = `Switch to ${before ? 'dark' : 'light'} theme`;
+  await expect(start).toHaveAttribute('aria-label', label);
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', label);
+
+  await page.locator('#vw-file-input').setInputFiles(require('node:path').resolve(__dirname, '..', 'fixtures', 'sample.vcf'));
+  await page.waitForSelector('#vw-workspace.active');
+  const ends = await page.evaluate(() => {
+    const help = document.getElementById('vw-help-btn');
+    return [help.nextElementSibling && help.nextElementSibling.id, help.parentElement.lastElementChild.id];
+  });
+  expect(ends).toEqual(['vw-theme-toggle', 'vw-theme-toggle']);
+  await expect(page.locator('#vw-theme-toggle')).toBeVisible();
+  expect(errors).toEqual([]);
+});

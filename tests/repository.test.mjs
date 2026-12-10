@@ -71,7 +71,7 @@ test("manifests name Oric Labs as author, carry no email address and link to bio
     const m = JSON.parse(text);
     assert.equal(m.author, "Oric Labs", browser);
     assert.ok(!/@[a-z0-9-]+\.(com|org|net|io)\b/i.test(text.replace(/"id": "[^"]+@oriclabs\.com"/, "")), `${browser} manifest has an email address`);
-    assert.equal(m.homepage_url, "https://biolang.dev/viewer", browser);
+    assert.equal(m.homepage_url, "https://peek.biolang.dev/", browser);
   }
 });
 
@@ -146,11 +146,12 @@ test("extension pages take their version label from the manifest", async () => {
   }
 });
 
-test("the web viewer leaves the theme switch to the biolang.dev header", async () => {
-  // Two switches on one page drift apart: the header's icon would show the wrong theme.
+test("the web viewer stands alone at peek.biolang.dev, with its own theme switch", async () => {
+  // It used to sit inside a biolang.dev page whose header had the switch.
   const html = await readFile(new URL("../dist/web/index.html", import.meta.url), "utf8");
-  assert.match(html, /data-component="header"/);
-  assert.doesNotMatch(html, /vw-theme-btn"/);
+  assert.doesNotMatch(html, /data-component=|src="main\.js"/);
+  assert.equal(html.match(/class="vw-tbtn vw-icon-btn vw-theme-btn"/g).length, 2); // start screen and toolbar
+  await assert.rejects(exists("../dist/web/main.js"));
 });
 
 test("the web viewer's version matches the package", async () => {
@@ -170,4 +171,27 @@ test("no page loads anything from another site", async () => {
       assert.equal(found, null, `${dir}${name}: ${found && found[0]}`);
     }
   }
+});
+
+test("the web build works offline: the worker caches files that exist, under this release's name", async () => {
+  const sw = await readFile(new URL("../dist/web/sw.js", import.meta.url), "utf8");
+  const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  assert.match(sw, new RegExp(`const CACHE_NAME = "biopeek-web-${version.replace(/\./g, "\\.")}";`));
+  const lists = [...sw.matchAll(/const (SHELL|TOOLS) = \[([^\]]+)\]/g)];
+  assert.equal(lists.length, 2);
+  for (const [, , body] of lists) {
+    for (const [, file] of body.matchAll(/"([^"]+)"/g)) {
+      await exists(`../dist/web/${file === "./" ? "index.html" : file}`);
+    }
+  }
+});
+
+test("the web page brings data over from biolang.dev before the viewer starts", async () => {
+  const html = await readFile(new URL("../dist/web/index.html", import.meta.url), "utf8");
+  const mover = html.indexOf('src="move-from-biolang-dev.js"');
+  assert.ok(mover > 0);
+  assert.ok(html.indexOf('load("viewer.js")') > mover);
+  assert.ok(!/<script src="viewer\.js">/.test(html), "viewer.js must wait for the move");
+  // The extension has nothing to move.
+  await assert.rejects(exists("../dist/extension/chrome/move-from-biolang-dev.js"));
 });
