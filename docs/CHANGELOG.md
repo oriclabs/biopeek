@@ -21,6 +21,9 @@
 - Contrast tests now cover the Stats, Raw and BioLang views, a large file's banner and Stats card, the Display, Export and Help menus, About and the NCBI dialog, and chart text, in both themes.
 
 ### Added
+- **bedGraph** (.bedgraph, .bdg, or a `track type=bedGraph` line): chrom, start, end and value columns; intervals, bases covered, length-weighted mean, min and max; a signal track along each chromosome (negative values in red) and the value distribution.
+- **narrowPeak and broadPeak** (ENCODE peak calls; also known by their columns under another name): named columns, peak count, median width, mean signal and how many peaks pass q < 0.05; peak, width, signal and q-value charts.
+- **Position track** in the Stats view for BED, GFF and VCF too: where records fall along each chromosome, shaded by how many there are.
 - **Text size in the web app**: A− / A+ / Reset in the Display menu, as in the extension, remembered between visits.
 - **Colour-blind safe bases** (Display menu): A, C, G and T in Okabe-Ito colours, told apart by hue and lightness rather than red against green. At least 5.1:1 contrast in both themes.
 - **Column stats for files that load whole.** The per-column table (count, unique, min, max, mean, median, standard deviation) was only offered for large files, under Full-File Stats. A file that loads whole now shows it in the Stats view straight away, worked out exactly from every row.

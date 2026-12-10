@@ -10,7 +10,7 @@ const BIO_EXTENSIONS = [
   ".fasta", ".fa", ".fna", ".faa",
   ".fastq", ".fq",
   ".vcf",
-  ".bed",
+  ".bed", ".bedgraph", ".bedGraph", ".bdg", ".narrowPeak", ".narrowpeak", ".broadPeak", ".broadpeak",
   ".gff", ".gff3", ".gtf",
   ".sam",
   ".csv", ".tsv"

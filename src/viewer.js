@@ -250,7 +250,7 @@
     fa: 1, fna: 1, faa: 1, fasta: 1, fq: 1, fastq: 1,
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
-    maf: 1, wig: 1, bedgraph: 1, psl: 1, chain: 1, axt: 1,
+    maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
     pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
   };
 
@@ -426,7 +426,47 @@
     return { columns: cols, colTypes: types, rows: rows, stats: stats };
   }
 
-  function parseBed(text) {
+  // BED's relatives share its first three columns: bedGraph adds a value
+  // per interval, and ENCODE narrowPeak/broadPeak add peak-call columns.
+  // They stay format "bed" (export, Diff and the BED tools apply) with
+  // parsed.subtype naming which one. Known from the file name, a track
+  // line's type=, or for peaks the shape of the first data line.
+  var BED_SUBTYPES = {
+    bedgraph: { label: "bedGraph", columns: ["chrom", "start", "end", "value"], nums: [1, 2, 3] },
+    narrowpeak: { label: "narrowPeak", columns: ["chrom", "start", "end", "name", "score", "strand", "signalValue", "pValue", "qValue", "peak"], nums: [1, 2, 4, 6, 7, 8, 9] },
+    broadpeak: { label: "broadPeak", columns: ["chrom", "start", "end", "name", "score", "strand", "signalValue", "pValue", "qValue"], nums: [1, 2, 4, 6, 7, 8] }
+  };
+
+  function bedSubtype(text, name) {
+    var n = String(name || "").toLowerCase().replace(/\.gz$/, "");
+    if (/\.(bedgraph|bdg)$/.test(n)) return "bedgraph";
+    if (/\.narrowpeak$/.test(n)) return "narrowpeak";
+    if (/\.broadpeak$/.test(n)) return "broadpeak";
+    var head = text.substring(0, 4000);
+    var tm = head.match(/^track[^\n]*\btype=(\w+)/im);
+    if (tm && BED_SUBTYPES[tm[1].toLowerCase()]) return tm[1].toLowerCase();
+    var first = head.split("\n").filter(function(l) {
+      return l && l.charAt(0) !== "#" && l.substring(0, 5) !== "track" && l.substring(0, 7) !== "browser";
+    })[0];
+    if (!first) return null;
+    var p = first.split("\t");
+    var num = function(v) { return v !== undefined && v !== "" && !isNaN(Number(v)); };
+    var peakish = /^[+\-.]$/.test(p[5] || "") && num(p[4]) && num(p[6]) && num(p[7]) && num(p[8]);
+    if (p.length === 10 && peakish && num(p[9])) return "narrowpeak";
+    if (p.length === 9 && peakish) return "broadpeak";
+    return null;
+  }
+
+  function median(values) {
+    if (!values.length) return 0;
+    var v = values.slice().sort(function(a, b) { return a - b; });
+    var m = Math.floor(v.length / 2);
+    return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+  }
+
+  function parseBed(text, name) {
+    var sub = bedSubtype(text, name);
+    var spec = sub ? BED_SUBTYPES[sub] : null;
     var rows = [];
     var lines = text.split("\n");
     var maxCols = 0;
@@ -436,9 +476,11 @@
       var parts = line.split("\t");
       if (parts.length < 3) continue;
       parts[1] = parseInt(parts[1]); parts[2] = parseInt(parts[2]);
+      if (spec) spec.nums.forEach(function(ci) { if (ci > 2 && parts[ci] !== undefined) parts[ci] = parseFloat(parts[ci]); });
       if (maxCols < parts.length) maxCols = parts.length;
       rows.push(parts);
     }
+    if (spec) return parseBedSubtype(sub, spec, rows);
     var colNames = ["chrom", "start", "end", "name", "score", "strand", "thickStart", "thickEnd", "itemRgb", "blockCount", "blockSizes", "blockStarts"];
     var cols = colNames.slice(0, maxCols);
     var types = cols.map(function(c) { return (c === "start" || c === "end" || c === "score") ? "num" : "str"; });
@@ -561,6 +603,42 @@
     };
   }
 
+  function parseBedSubtype(sub, spec, rows) {
+    var cols = spec.columns.slice();
+    var types = cols.map(function(c, i) { return spec.nums.indexOf(i) !== -1 ? "num" : "str"; });
+    var chroms = new Set(rows.map(function(r) { return r[0]; })).size;
+    var stats;
+    if (sub === "bedgraph") {
+      var len = 0, weighted = 0, min = Infinity, max = -Infinity;
+      rows.forEach(function(r) {
+        var l = r[2] - r[1], v = r[3];
+        if (isNaN(v)) return;
+        len += l; weighted += v * l;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      });
+      stats = {
+        "Intervals": rows.length, "Total bp covered": bedCoveredBases(rows),
+        "Mean value": len ? Number((weighted / len).toPrecision(4)) : 0,
+        "Min value": rows.length ? min : 0, "Max value": rows.length ? max : 0,
+        "Chromosomes": chroms
+      };
+    } else {
+      var widths = rows.map(function(r) { return r[2] - r[1]; });
+      var signal = rows.map(function(r) { return r[6]; }).filter(function(v) { return !isNaN(v); });
+      // qValue is -log10(q); -1 means not given. q < 0.05 is -log10 > 1.301.
+      var withQ = rows.filter(function(r) { return !isNaN(r[8]) && r[8] >= 0; });
+      stats = {
+        "Peaks": rows.length, "Median width": Math.round(median(widths)),
+        "Total bp covered": bedCoveredBases(rows),
+        "Mean signal": signal.length ? Number((signal.reduce(function(a, v) { return a + v; }, 0) / signal.length).toPrecision(4)) : 0,
+        "Chromosomes": chroms
+      };
+      if (withQ.length) stats["q < 0.05"] = withQ.filter(function(r) { return r[8] > 1.30103; }).length;
+    }
+    return { columns: cols, colTypes: types, rows: rows, subtype: sub, stats: stats };
+  }
+
   function parseFile(name, text) {
     // A file saved on Windows ends its lines with CRLF. The parsers split on
     // "\n", which left "\r" on the last field of a line, so a CSV's last
@@ -573,7 +651,7 @@
       case "fasta": result = parseFasta(text, name); break;
       case "fastq": result = parseFastq(text); break;
       case "vcf":   result = parseVcf(text); break;
-      case "bed":   result = parseBed(text); break;
+      case "bed":   result = parseBed(text, name); break;
       case "gff":   result = parseGff(text); break;
       case "csv":   result = parseCsv(text, ","); break;
       case "tsv":   result = parseCsv(text, "\t"); break;
@@ -1215,7 +1293,7 @@
     var f = files[activeTab];
     if (!f) return;
     var info = FORMAT_MAP[f.parsed.format] || FORMAT_MAP.txt;
-    formatChip.textContent = f.parsed.format.toUpperCase();
+    formatChip.textContent = f.parsed.subtype && BED_SUBTYPES[f.parsed.subtype] ? BED_SUBTYPES[f.parsed.subtype].label : f.parsed.format.toUpperCase();
     if (f.parsed._streaming && f.parsed._totalRecords) {
       countChip.textContent = f.parsed.rows.length.toLocaleString() + " of " + f.parsed._totalRecords.toLocaleString() + " records";
     } else {
@@ -2869,6 +2947,108 @@
   }
 
   // Chromosome distribution bar chart (VCF/BED/GFF/SAM)
+  // Chromosome order: chr1-22, then chrX, chrY and the rest by name.
+  function chromOrder(a, b) {
+    var na = a.replace(/^chr/i, ""), nb = b.replace(/^chr/i, "");
+    var ia = parseInt(na), ib = parseInt(nb);
+    if (!isNaN(ia) && !isNaN(ib)) return ia - ib;
+    if (!isNaN(ia)) return -1;
+    if (!isNaN(ib)) return 1;
+    return na.localeCompare(nb);
+  }
+
+  function formatBp(n) {
+    if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + " Mb";
+    if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + " kb";
+    return Math.round(n) + " bp";
+  }
+
+  // Where records fall along each chromosome: a row per chromosome (up to
+  // 24, in order), cut into 100 bins shaded by how many records start in
+  // each, or with o.value by the length-weighted mean value there. The
+  // files don't give chromosome lengths, so each row ends at its last
+  // record, on a scale shared by all rows.
+  function svgPositionTrack(rows, o) {
+    var BINS = 100;
+    var per = {};
+    rows.forEach(function(r) {
+      var c = String(r[o.chrom] || "");
+      if (!c || c === "*") return;
+      var st = Number(r[o.start]), en = Number(r[o.end]);
+      if (!isFinite(st)) return;
+      if (!isFinite(en) || en < st) en = st;
+      var v = o.value !== undefined ? Number(r[o.value]) : 1;
+      if (isNaN(v)) return;
+      (per[c] = per[c] || []).push([st, en, v]);
+    });
+    var chroms = Object.keys(per).sort(chromOrder).slice(0, 24);
+    if (!chroms.length) return document.createTextNode("(no positions)");
+    var globalMax = 0, maxEnd = {};
+    chroms.forEach(function(c) {
+      var m = 0;
+      per[c].forEach(function(x) { if (x[1] > m) m = x[1]; });
+      maxEnd[c] = Math.max(m, 1);
+      if (maxEnd[c] > globalMax) globalMax = maxEnd[c];
+    });
+    var binSize = Math.max(1, Math.ceil(globalMax / BINS));
+    var grid = {}, top = 0;
+    chroms.forEach(function(c) {
+      var sum = new Array(BINS).fill(0), wt = new Array(BINS).fill(0);
+      per[c].forEach(function(x) {
+        if (o.value === undefined) {
+          var b = Math.min(BINS - 1, Math.floor(x[0] / binSize));
+          sum[b] += 1; wt[b] = 1;
+          return;
+        }
+        var b0 = Math.min(BINS - 1, Math.floor(x[0] / binSize));
+        var b1 = Math.min(BINS - 1, Math.floor(Math.max(x[0], x[1] - 1) / binSize));
+        for (var b = b0; b <= b1; b++) {
+          var lo = Math.max(x[0], b * binSize), hi = Math.min(Math.max(x[1], x[0] + 1), (b + 1) * binSize);
+          var l = Math.max(1, hi - lo);
+          sum[b] += x[2] * l; wt[b] += l;
+        }
+      });
+      var cells = sum.map(function(sv, b) {
+        if (!wt[b]) return null;
+        return o.value === undefined ? sv : sv / wt[b];
+      });
+      cells.forEach(function(v) { if (v !== null && Math.abs(v) > top) top = Math.abs(v); });
+      grid[c] = cells;
+    });
+
+    var labelW = 64, plotW = 900, rowH = 12, gap = 5, axisH = 22;
+    var w = labelW + plotW + 8, h = chroms.length * (rowH + gap) + axisH;
+    var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, class: "vw-position-track" });
+    svg.style.maxWidth = "100%";
+    chroms.forEach(function(c, i) {
+      var y = i * (rowH + gap);
+      var label = svgEl("text", { x: labelW - 6, y: y + rowH - 2, "text-anchor": "end", "font-size": 11, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text-dim)" });
+      label.textContent = c;
+      svg.appendChild(label);
+      var len = plotW * maxEnd[c] / globalMax;
+      svg.appendChild(svgEl("rect", { x: labelW, y: y, width: Math.max(1, len), height: rowH, fill: "#94a3b8", opacity: 0.18, rx: 2 }));
+      grid[c].forEach(function(v, b) {
+        if (v === null) return;
+        var x = labelW + plotW * (b * binSize) / globalMax;
+        var bw = Math.max(1, plotW * binSize / globalMax);
+        var shade = top ? 0.2 + 0.8 * Math.abs(v) / top : 1;
+        var cell = svgEl("rect", { x: x, y: y, width: bw, height: rowH, fill: v < 0 ? "#dc2626" : "#7c3aed", opacity: shade.toFixed(2) });
+        var what = o.value === undefined ? v.toLocaleString() + " " + (o.noun || "records") : "mean " + formatStatNum(v);
+        cell.innerHTML = "<title>" + escapeHtml(c) + ":" + formatBp(b * binSize) + "\u2013" + formatBp((b + 1) * binSize) + " \u2014 " + escapeHtml(what) + "</title>";
+        svg.appendChild(cell);
+      });
+    });
+    var ay = chroms.length * (rowH + gap) + 4;
+    [0, 0.25, 0.5, 0.75, 1].forEach(function(t) {
+      var x = labelW + plotW * t;
+      svg.appendChild(svgEl("line", { x1: x, x2: x, y1: ay, y2: ay + 4, stroke: "#94a3b8" }));
+      var tl = svgEl("text", { x: x, y: ay + 15, "text-anchor": t === 0 ? "start" : t === 1 ? "end" : "middle", "font-size": 11, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text-dim)" });
+      tl.textContent = formatBp(globalMax * t);
+      svg.appendChild(tl);
+    });
+    return svg;
+  }
+
   function svgChromDistribution(rows, chromCol) {
     var chromCounts = {};
     rows.forEach(function(r) {
@@ -2877,12 +3057,7 @@
     });
     // Sort: chr1-22, chrX, chrY, then others
     var entries = Object.entries(chromCounts).sort(function(a, b) {
-      var na = a[0].replace(/^chr/i, ""), nb = b[0].replace(/^chr/i, "");
-      var ia = parseInt(na), ib = parseInt(nb);
-      if (!isNaN(ia) && !isNaN(ib)) return ia - ib;
-      if (!isNaN(ia)) return -1;
-      if (!isNaN(ib)) return 1;
-      return na.localeCompare(nb);
+      return chromOrder(a[0], b[0]);
     }).slice(0, 24); // top 24 chromosomes
 
     var colors = ["#7c3aed", "#a78bfa", "#6d28d9", "#8b5cf6", "#c4b5fd"];
@@ -3175,19 +3350,37 @@
     if (f.parsed.format === "vcf") {
       addChartCard(container, "Variant Types", svgVariantDonut(f.parsed.stats), 2);
       addChartCard(container, "Variants by Chromosome", svgChromDistribution(f.parsed.rows, 0), 3);
+      addChartCard(container, "Variants along Chromosomes", svgPositionTrack(f.parsed.rows, { chrom: 0, start: 1, end: 1, noun: "variants" }), "full");
     }
 
-    // BED: Region size distribution + Chromosome distribution
+    // BED and its relatives: sizes, chromosomes and positions; bedGraph
+    // values and peak scores
     if (f.parsed.format === "bed") {
-      var bedSizes = f.parsed.rows.map(function(r) { return r[2] - r[1]; });
-      addChartCard(container, "Region Size Distribution", svgHistogram(bedSizes, { color: "#fbbf24", label: "Region size (bp)" }), 3);
-      addChartCard(container, "Regions by Chromosome", svgChromDistribution(f.parsed.rows, 0), 3);
+      var bedRows = f.parsed.rows, bedSub = f.parsed.subtype;
+      var bedSizes = bedRows.map(function(r) { return r[2] - r[1]; });
+      if (bedSub === "bedgraph") {
+        addChartCard(container, "Signal along Chromosomes", svgPositionTrack(bedRows, { chrom: 0, start: 1, end: 2, value: 3, noun: "intervals" }), "full");
+        addChartCard(container, "Value Distribution", svgHistogram(bedRows.map(function(r) { return r[3]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "Value" }), 3);
+        addChartCard(container, "Intervals by Chromosome", svgChromDistribution(bedRows, 0), 3);
+      } else if (bedSub === "narrowpeak" || bedSub === "broadpeak") {
+        addChartCard(container, "Peaks along Chromosomes", svgPositionTrack(bedRows, { chrom: 0, start: 1, end: 2, noun: "peaks" }), "full");
+        addChartCard(container, "Peak Width Distribution", svgHistogram(bedSizes, { color: "#fbbf24", label: "Peak width (bp)" }), 3);
+        addChartCard(container, "Signal Value Distribution", svgHistogram(bedRows.map(function(r) { return r[6]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "signalValue" }), 3);
+        var qs = bedRows.map(function(r) { return r[8]; }).filter(function(v) { return !isNaN(v) && v >= 0; });
+        if (qs.length) addChartCard(container, "q-value Distribution (-log10)", svgHistogram(qs, { color: "#22d3ee", label: "-log10 q" }), 3);
+        addChartCard(container, "Peaks by Chromosome", svgChromDistribution(bedRows, 0), 3);
+      } else {
+        addChartCard(container, "Region Size Distribution", svgHistogram(bedSizes, { color: "#fbbf24", label: "Region size (bp)" }), 3);
+        addChartCard(container, "Regions by Chromosome", svgChromDistribution(bedRows, 0), 3);
+        addChartCard(container, "Regions along Chromosomes", svgPositionTrack(bedRows, { chrom: 0, start: 1, end: 2, noun: "regions" }), "full");
+      }
     }
 
     // GFF: Feature types + Chromosome distribution
     if (f.parsed.format === "gff") {
       addChartCard(container, "Feature Types", svgFeatureTypes(f.parsed.rows), 3);
       addChartCard(container, "Features by Chromosome", svgChromDistribution(f.parsed.rows, 0), 3);
+      addChartCard(container, "Features along Chromosomes", svgPositionTrack(f.parsed.rows, { chrom: 0, start: 3, end: 4, noun: "features" }), "full");
     }
 
     // SAM: MAPQ distribution + Chromosome distribution + Read length distribution
@@ -3679,7 +3872,8 @@
   function addChartCard(container, title, svgNode, span) {
     var card = document.createElement("div");
     card.className = "vw-stat-card";
-    card.style.gridColumn = "span " + (span || 2);
+    // span "full": the whole row, whatever the number of grid columns
+    card.style.gridColumn = span === "full" ? "1 / -1" : "span " + (span || 2);
     card.innerHTML = '<div class="vw-stat-label">' + escapeHtml(title) + '</div>';
     card.appendChild(svgNode);
     // Individual chart save button

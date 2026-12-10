@@ -160,7 +160,7 @@
     var map = {
       fasta: "fasta", fa: "fasta", fna: "fasta", faa: "fasta",
       fastq: "fastq", fq: "fastq",
-      vcf: "vcf", bed: "bed",
+      vcf: "vcf", bed: "bed", bedgraph: "bed", bdg: "bed", narrowpeak: "bed", broadpeak: "bed",
       gff: "gff", gff3: "gff", gtf: "gff",
       sam: "sam", csv: "csv", tsv: "tsv"
     };

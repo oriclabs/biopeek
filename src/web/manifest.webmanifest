@@ -24,7 +24,7 @@
         "chemical/x-fasta": [".fasta", ".fa", ".fna", ".faa"],
         "chemical/x-fastq": [".fastq", ".fq"],
         "text/x-vcf": [".vcf"],
-        "text/x-bed": [".bed"],
+        "text/x-bed": [".bed", ".bedgraph", ".bdg", ".narrowPeak", ".broadPeak"],
         "text/x-gff": [".gff", ".gff3", ".gtf"],
         "text/x-sam": [".sam"],
         "text/csv": [".csv"],

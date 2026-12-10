@@ -44,7 +44,7 @@
     if (ext === "fa" || ext === "fna" || ext === "faa" || ext === "fasta") return "fasta";
     if (ext === "fq" || ext === "fastq") return "fastq";
     if (ext === "vcf") return "vcf";
-    if (ext === "bed") return "bed";
+    if (ext === "bed" || ext === "bedgraph" || ext === "bdg" || ext === "narrowpeak" || ext === "broadpeak") return "bed";
     if (ext === "gff" || ext === "gff3" || ext === "gtf") return "gff";
     if (ext === "csv") return "csv";
     if (ext === "tsv") return "tsv";
@@ -57,6 +57,8 @@
     if (ext === "fa" || ext === "fna" || ext === "faa") ext = "fasta";
     if (ext === "fq") ext = "fastq";
     if (ext === "gff3" || ext === "gtf") ext = "gff";
+    // bedGraph and ENCODE peak files are BED with more columns.
+    if (ext === "bedgraph" || ext === "bdg" || ext === "narrowpeak" || ext === "broadpeak") ext = "bed";
 
     // Content sniff first (overrides wrong extensions)
     var head = text.substring(0, 2000);
