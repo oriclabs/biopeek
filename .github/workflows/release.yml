@@ -1,0 +1,145 @@
+name: Release
+
+# Releases the browser extensions when main carries a new version.
+#
+# On a push to main whose package.json version has no GitHub release yet,
+# this tests and builds, publishes release v<version> with the Chrome, Edge
+# and Firefox zips (notes from the changelog), and submits the zips to each
+# store whose credentials are set. Pushes that keep the version do nothing
+# here; the web version is published by pages.yml on every push.
+#
+# Run it by hand (Actions > Release > Run workflow) to submit the current
+# version to the stores again, for example after a store step failed.
+#
+# Store credentials (Settings > Secrets and variables > Actions); a store
+# whose credentials are missing is skipped with a notice:
+#   Chrome  variables CHROME_EXTENSION_ID, CHROME_PUBLISHER_ID
+#           secrets   CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN
+#   Firefox secrets   AMO_JWT_ISSUER, AMO_JWT_SECRET
+#   Edge    variable  EDGE_PRODUCT_ID
+#           secrets   EDGE_CLIENT_ID, EDGE_API_KEY
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  PRODUCT: biopeek
+  HAVE_CHROME: ${{ vars.CHROME_EXTENSION_ID != '' && vars.CHROME_PUBLISHER_ID != '' && secrets.CHROME_REFRESH_TOKEN != '' }}
+  HAVE_FIREFOX: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
+  HAVE_EDGE: ${{ vars.EDGE_PRODUCT_ID != '' && secrets.EDGE_API_KEY != '' }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Is this version new?
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" > /dev/null 2>&1; then
+            echo "released=true" >> "$GITHUB_OUTPUT"
+            echo "v$v is already released."
+          else
+            echo "released=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.version.outputs.released == 'false' || github.event_name == 'workflow_dispatch'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Test and build
+        if: steps.version.outputs.released == 'false' || github.event_name == 'workflow_dispatch'
+        run: |
+          npm ci
+          npm test
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+          npm run build
+
+      - name: Package the extensions
+        id: package
+        if: steps.version.outputs.released == 'false' || github.event_name == 'workflow_dispatch'
+        run: |
+          v=${{ steps.version.outputs.version }}
+          mkdir -p release
+          for browser in chrome edge firefox; do
+            (cd "dist/extension/$browser" && zip -qr "$GITHUB_WORKSPACE/release/$PRODUCT-$v-$browser.zip" .)
+          done
+          git archive --format=zip -o "release/$PRODUCT-$v-source.zip" HEAD
+          node scripts/release-notes.mjs "$v" > release/notes.md
+          ls -l release
+
+      - name: Publish the GitHub release
+        if: steps.version.outputs.released == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${{ steps.version.outputs.version }}
+          gh release create "v$v" release/$PRODUCT-$v-chrome.zip release/$PRODUCT-$v-edge.zip release/$PRODUCT-$v-firefox.zip \
+            --target "$GITHUB_SHA" --title "$PRODUCT $v" --notes-file release/notes.md
+
+      - name: Submit to the Chrome Web Store
+        id: chrome
+        if: steps.package.outcome == 'success' && env.HAVE_CHROME == 'true'
+        continue-on-error: true
+        env:
+          EXTENSION_ID: ${{ vars.CHROME_EXTENSION_ID }}
+          PUBLISHER_ID: ${{ vars.CHROME_PUBLISHER_ID }}
+          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+        run: npx --yes chrome-webstore-upload-cli@4 --source "release/$PRODUCT-${{ steps.version.outputs.version }}-chrome.zip"
+
+      - name: Submit to Firefox Add-ons
+        id: firefox
+        if: steps.package.outcome == 'success' && env.HAVE_FIREFOX == 'true'
+        continue-on-error: true
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        # Returns once uploaded; Mozilla's review continues on its own.
+        run: |
+          npx --yes web-ext@10 sign --channel listed --approval-timeout 0 \
+            --source-dir dist/extension/firefox --artifacts-dir release/amo \
+            --upload-source-code "release/$PRODUCT-${{ steps.version.outputs.version }}-source.zip"
+
+      - name: Submit to Microsoft Edge Add-ons
+        id: edge
+        if: steps.package.outcome == 'success' && env.HAVE_EDGE == 'true'
+        continue-on-error: true
+        env:
+          EDGE_PRODUCT_ID: ${{ vars.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          EDGE_NOTES: Release ${{ steps.version.outputs.version }}; changes at https://github.com/${{ github.repository }}/releases/tag/v${{ steps.version.outputs.version }}
+        run: node scripts/publish-edge.mjs "release/$PRODUCT-${{ steps.version.outputs.version }}-edge.zip"
+
+      - name: Report the stores
+        if: steps.package.outcome == 'success'
+        run: |
+          report() {
+            if [ "$2" != "true" ]; then echo "::notice::$1: skipped, no credentials set"
+            elif [ "$3" = "success" ]; then echo "$1: submitted"
+            else echo "::error::$1: submission failed (see its step)"; failed=1; fi
+          }
+          failed=0
+          report "Chrome Web Store" "$HAVE_CHROME" "${{ steps.chrome.outcome }}"
+          report "Firefox Add-ons" "$HAVE_FIREFOX" "${{ steps.firefox.outcome }}"
+          report "Edge Add-ons" "$HAVE_EDGE" "${{ steps.edge.outcome }}"
+          exit $failed
