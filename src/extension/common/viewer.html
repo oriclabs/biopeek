@@ -281,8 +281,6 @@
     .vw-recent-item:hover .vw-recent-remove { opacity: 1; }
     .vw-recent-remove:hover { color: var(--vw-red); }
 
-    .vw-install-banner { display: none; align-items: center; gap: 12px; padding: 8px 16px; background: linear-gradient(90deg, rgba(124, 58, 237, 0.12), rgba(34, 211, 238, 0.08)); border-bottom: 1px solid var(--vw-border); font-family: var(--vw-sans); font-size: 13px; color: var(--vw-text); }
-    .vw-install-banner button { font-family: var(--vw-sans); font-size: 12px; font-weight: 600; padding: 4px 14px; border-radius: 6px; border: none; cursor: pointer; }
     .vw-install-btn { background: #7c3aed; color: #fff; }
     .vw-install-dismiss { background: transparent; color: var(--vw-text-dim); }
 
@@ -354,17 +352,7 @@
     <div class="ext-header-end"><button type="button" class="vw-tbtn vw-icon-btn vw-help-btn" id="vw-help-btn" aria-label="Help" title="Help" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="12" cy="16.9" r="0.6" fill="currentColor"/></svg></button><button type="button" class="vw-tbtn vw-icon-btn vw-theme-btn" id="vw-theme-toggle" aria-label="Switch theme" title="Switch theme"><svg class="vw-ico-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg><svg class="vw-ico-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z" fill="currentColor"/></svg></button></div>
   </div>
 
-  <!-- Session restore banner -->
-  <div class="vw-install-banner" id="vw-restore-banner" style="display:none">
-    <span id="vw-restore-text">Restore previous session?</span>
-    <button class="vw-install-btn" id="vw-restore-btn">Restore</button>
-    <button class="vw-install-dismiss" id="vw-restore-dismiss">Dismiss</button>
-  </div>
 
-  <!-- Hidden banners needed by viewer.js (no-op in extension) -->
-  <div id="vw-install-banner" style="display:none"></div>
-  <div id="vw-install-btn" style="display:none"></div>
-  <div id="vw-install-dismiss" style="display:none"></div>
 
   <div class="vw-app" id="vw-app">
     <div class="vw-drop-zone" id="vw-drop-zone">
@@ -441,6 +429,7 @@
             <button class="vw-tbtn" id="vw-view-menu-btn" title="Display options">Display &#9662;</button>
             <div id="vw-view-menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:var(--vw-panel);border:1px solid var(--vw-border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.4);z-index:200;min-width:180px;padding:4px 0;font-family:var(--vw-sans);font-size:12px">
               <button class="vw-view-item" id="vw-color-toggle" title="Toggle sequence coloring"><span class="vw-vi-icon">&#127912;</span> Color <span class="vw-vi-check" id="vw-vi-color">&#10003;</span></button>
+              <button class="vw-view-item" id="vw-cb-bases-toggle" title="Bases in colours that colour-blind readers can tell apart"><span class="vw-vi-icon">&#9681;</span> Colour-blind safe bases <span class="vw-vi-check" id="vw-vi-cb-bases">&#10003;</span></button>
               <button class="vw-view-item" id="vw-heatmap-toggle" title="Toggle column heatmap"><span class="vw-vi-icon">&#127777;</span> Heatmap <span class="vw-vi-check" id="vw-vi-heatmap">&#10003;</span></button>
               <button class="vw-view-item vw-detail-toggle" id="vw-detail-toggle" title="Toggle row detail panel"><span class="vw-vi-icon">&#8597;</span> Detail Panel <span class="vw-vi-check" id="vw-vi-detail"></span></button>
               <button class="vw-view-item vw-bookmark-btn" id="vw-bookmark-toggle" title="Toggle bookmark column"><span class="vw-vi-icon">&#9734;</span> Bookmarks <span class="vw-vi-check" id="vw-vi-bookmark"></span></button>

@@ -9,6 +9,7 @@ const SHELL = [
   "./",
   "index.html",
   "move-from-biolang-dev.js",
+  "zoom-controls.js",
   "viewer-core.js",
   "viewer.js",
   "manifest.webmanifest",

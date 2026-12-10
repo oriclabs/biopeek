@@ -80,16 +80,69 @@ test('Help offers Install BioPeek after the install bar is dismissed', async ({ 
   await help.click();
   await expect(page.getByRole('menuitem', { name: 'Install BioPeek' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  // The browser offers to install; the user dismisses the bar.
+  // The browser offers to install; the user closes the notice.
   await page.evaluate(() => {
     const e = new Event('beforeinstallprompt', { cancelable: true });
     e.prompt = () => { window.__prompted = true; };
     e.userChoice = Promise.resolve({ outcome: 'accepted' });
     window.dispatchEvent(e);
   });
-  await page.locator('#vw-install-dismiss').click();
-  await expect(page.locator('#vw-install-banner')).toBeHidden();
+  const notice = page.locator('#vw-install-notice');
+  await expect(notice).toContainText('Install BioPeek');
+  await notice.getByRole('button', { name: 'Close' }).click();
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('vw-install-dismissed'))).toBe('1');
   await help.click();
   await page.getByRole('menuitem', { name: 'Install BioPeek' }).click();
   expect(await page.evaluate(() => window.__prompted)).toBe(true);
+});
+
+test('an update shows a corner notice, not a bar that pushes the page down', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('theme', 'dark');
+      localStorage.setItem('vw-last-version', '1.0.0');
+      sessionStorage.setItem('seeded', '1');
+    }
+  });
+  await page.goto(WEB_URL);
+  const notice = page.locator('#vw-update-notice');
+  await expect(notice).toContainText(/BioPeek was updated to v\d+\.\d+\.\d+\./);
+  await expect(notice.getByRole('link', { name: 'What\u2019s new' })).toHaveAttribute('href', /#recent-changes$/);
+  expect(await notice.evaluate((el) => getComputedStyle(el).position)).toBe('fixed');
+  await notice.getByRole('button', { name: 'Close' }).click();
+  await expect(notice).toHaveCount(0);
+  // Seen: not shown again on the next visit.
+  await page.reload();
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /);
+  await expect(page.locator('#vw-update-notice')).toHaveCount(0);
+});
+
+test('notices show one at a time', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('theme', 'dark');
+    localStorage.setItem('vw-last-version', '1.0.0');
+  });
+  await page.goto(WEB_URL);
+  await expect(page.locator('#vw-update-notice')).toBeVisible();
+  await page.evaluate(() => {
+    const e = new Event('beforeinstallprompt', { cancelable: true });
+    e.prompt = () => {};
+    e.userChoice = Promise.resolve({ outcome: 'dismissed' });
+    window.dispatchEvent(e);
+  });
+  await expect(page.locator('.vw-notice')).toHaveCount(1);
+  await page.locator('#vw-update-notice').getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('#vw-install-notice')).toBeVisible();
+});
+
+test('the web app has text size controls that are remembered', async ({ page }) => {
+  await opensAFile(page);
+  await page.locator('#vw-view-menu-btn').click();
+  await page.locator('#zoom-in').click();
+  await expect(page.locator('#zoom-label')).toHaveText('110%');
+  expect(await page.evaluate(() => document.body.style.zoom)).toBe('1.1');
+  await page.reload();
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /);
+  expect(await page.evaluate(() => document.body.style.zoom)).toBe('1.1');
 });

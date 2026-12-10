@@ -1241,7 +1241,13 @@
   }
 
   // ── View rendering ─────────────────────────────────────────────
+  var diffMode = false;
   function renderView() {
+    if (diffMode) {
+      diffMode = false;
+      var db = document.getElementById("vw-diff-btn");
+      if (db) { db.classList.remove("vw-view-active"); db.setAttribute("aria-pressed", "false"); }
+    }
     contentEl.innerHTML = "";
     selectedRows.clear();
     var f = files[activeTab];
@@ -6094,7 +6100,7 @@
 
   // ── Feature: Row Diff Between Tabs (11) ──────────────────────
   function showDiffView() {
-    if (files.length < 2) { alert("Open at least 2 files to compare."); return; }
+    if (files.length < 2) { alert("Open at least 2 files to compare."); return false; }
 
     // Find two files of the same format
     var f1 = files[activeTab];
@@ -6102,7 +6108,7 @@
     for (var i = 0; i < files.length; i++) {
       if (i !== activeTab && files[i].parsed.format === f1.parsed.format) { f2 = files[i]; break; }
     }
-    if (!f2) { alert("No other file with the same format (" + f1.parsed.format + ") is open."); return; }
+    if (!f2) { alert("No other file with the same format (" + f1.parsed.format + ") is open."); return false; }
 
     // Build row keys for comparison
     function rowKey(r, fmt) {
@@ -6223,9 +6229,16 @@
     setSummaryPanel(!splitMode);
   });
 
-  // Diff button
-  document.getElementById("vw-diff-btn").addEventListener("click", function() {
-    showDiffView();
+  // Diff button: on shows the comparison, off goes back to the view it
+  // replaced. Any other redraw (a tab, a view, a filter) also ends it.
+  var diffBtnEl = document.getElementById("vw-diff-btn");
+  diffBtnEl.setAttribute("aria-pressed", "false");
+  diffBtnEl.addEventListener("click", function() {
+    if (diffMode) { renderView(); return; }
+    if (showDiffView() === false) return;
+    diffMode = true;
+    diffBtnEl.classList.add("vw-view-active");
+    diffBtnEl.setAttribute("aria-pressed", "true");
   });
 
   // Merge button
@@ -6269,36 +6282,129 @@
     }
   });
 
+  // ── Notices ──────────────────────────────────────────────────
+  // Short messages (an update, installing, restoring a session) in a box at
+  // the bottom right, one at a time, instead of bars that push the page down.
+  // opts: id, text, link {label, href}, actions [{label, primary, run}],
+  // onClose (on the close button), autoClose (ms; paused while pointed at
+  // or focused).
+  var noticeQueue = [];
+  var noticeOpen = null;
+  (function() {
+    var st = document.createElement("style");
+    st.textContent =
+      ".vw-notice{position:fixed;right:16px;bottom:16px;z-index:9000;max-width:min(380px,calc(100vw - 32px));display:flex;align-items:flex-start;gap:10px;" +
+      "padding:10px 12px;background:var(--vw-panel);color:var(--vw-text);border:1px solid var(--vw-border);border-left:3px solid var(--vw-accent);" +
+      "border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25);font-family:var(--vw-sans);font-size:13px;line-height:1.45}" +
+      ".vw-notice-body{flex:1}.vw-notice-body a{color:var(--vw-accent);text-decoration:underline;text-underline-offset:2px;margin-left:4px}" +
+      ".vw-notice-actions{display:flex;gap:8px;margin-top:8px}" +
+      ".vw-notice-actions button{font:600 12px var(--vw-sans);padding:4px 12px;border-radius:6px;cursor:pointer;border:1px solid var(--vw-border);background:none;color:var(--vw-text)}" +
+      ".vw-notice-actions button.primary{background:var(--vw-accent);border-color:var(--vw-accent);color:var(--vw-bg)}" +
+      ".vw-notice-close{background:none;border:none;color:var(--vw-text-dim);cursor:pointer;font-size:18px;line-height:1;padding:0 2px}" +
+      ".vw-notice :focus-visible{outline:2px solid var(--vw-accent);outline-offset:2px}" +
+      "@media print{.vw-notice{display:none}}";
+    document.head.appendChild(st);
+  })();
+
+  function showNotice(opts) {
+    if (noticeOpen) { noticeQueue.push(opts); return null; }
+    var box = document.createElement("div");
+    box.className = "vw-notice";
+    box.setAttribute("role", "status");
+    if (opts.id) box.id = opts.id;
+    var body = document.createElement("div");
+    body.className = "vw-notice-body";
+    var span = document.createElement("span");
+    span.textContent = opts.text;
+    body.appendChild(span);
+    if (opts.link) {
+      var a = document.createElement("a");
+      a.href = opts.link.href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = opts.link.label;
+      body.appendChild(a);
+    }
+    var timer = null;
+    function close() {
+      if (timer) clearTimeout(timer);
+      box.remove();
+      noticeOpen = null;
+      if (noticeQueue.length) showNotice(noticeQueue.shift());
+    }
+    box._close = close;
+    if (opts.actions && opts.actions.length) {
+      var row = document.createElement("div");
+      row.className = "vw-notice-actions";
+      opts.actions.forEach(function(act) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = act.label;
+        if (act.primary) b.className = "primary";
+        b.addEventListener("click", function() { close(); act.run(); });
+        row.appendChild(b);
+      });
+      body.appendChild(row);
+    }
+    var x = document.createElement("button");
+    x.type = "button";
+    x.className = "vw-notice-close";
+    x.setAttribute("aria-label", "Close");
+    x.textContent = "×";
+    x.addEventListener("click", function() { close(); if (opts.onClose) opts.onClose(); });
+    box.appendChild(body);
+    box.appendChild(x);
+    document.body.appendChild(box);
+    noticeOpen = box;
+    if (opts.autoClose) {
+      var start = function() { timer = setTimeout(close, opts.autoClose); };
+      var stop = function() { if (timer) { clearTimeout(timer); timer = null; } };
+      box.addEventListener("mouseenter", stop);
+      box.addEventListener("mouseleave", start);
+      box.addEventListener("focusin", stop);
+      box.addEventListener("focusout", start);
+      start();
+    }
+    return box;
+  }
+
+  // Close a notice, or drop it from the queue if it is not showing yet.
+  function closeNotice(id) {
+    var n = document.getElementById(id);
+    if (n && n._close) n._close();
+    noticeQueue = noticeQueue.filter(function(o) { return o.id !== id; });
+  }
+
   // ── PWA Install (with persistent dismissal) ───────────────────
   var deferredPrompt = null;
+  var installOffered = false;
   window.addEventListener("beforeinstallprompt", function(e) {
     e.preventDefault();
     deferredPrompt = e;
-    if (!store.get("vw-install-dismissed")) {
-      document.getElementById("vw-install-banner").style.display = "flex";
+    if (!store.get("vw-install-dismissed") && !installOffered) {
+      installOffered = true;
+      showNotice({
+        id: "vw-install-notice",
+        text: "Install BioPeek to open files without an internet connection.",
+        actions: [{ label: "Install", primary: true, run: installApp }],
+        onClose: function() { store.set("vw-install-dismissed", "1"); }
+      });
     }
   });
 
   // Also run from Help > Install BioPeek, which stays available after the
-  // bar is dismissed, for as long as the browser offers to install.
+  // notice is closed, for as long as the browser offers to install.
   function installApp() {
     if (deferredPrompt) {
       deferredPrompt.prompt();
       deferredPrompt.userChoice.then(function() { deferredPrompt = null; });
     }
-    document.getElementById("vw-install-banner").style.display = "none";
+    closeNotice("vw-install-notice");
     store.set("vw-install-dismissed", "1");
   }
 
-  document.getElementById("vw-install-btn").addEventListener("click", installApp);
-
-  document.getElementById("vw-install-dismiss").addEventListener("click", function() {
-    document.getElementById("vw-install-banner").style.display = "none";
-    store.set("vw-install-dismissed", "1");
-  });
-
   window.addEventListener("appinstalled", function() {
-    document.getElementById("vw-install-banner").style.display = "none";
+    closeNotice("vw-install-notice");
     store.set("vw-install-dismissed", "1");
     deferredPrompt = null;
   });
@@ -6308,23 +6414,12 @@
   var lastSeenVersion = store.get("vw-last-version");
   var isReturningUser = store.get("vw-install-dismissed") || store.get("theme") || store.get("vw-row-detail");
   if (lastSeenVersion !== CURRENT_VERSION && isReturningUser) {
-    var updateBanner = document.createElement("div");
-    updateBanner.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:8px 16px;" +
-      "background:linear-gradient(90deg,rgba(124,58,237,0.1),rgba(34,211,238,0.08));" +
-      "border-bottom:1px solid rgba(124,58,237,0.25);font-family:var(--vw-sans);font-size:12px;color:var(--vw-accent);flex-shrink:0;";
-    updateBanner.innerHTML = '<span>&#9889; Updated to v' + CURRENT_VERSION + ': example files, a tidier toolbar, Prev/Next in record details, and corrected VCF, BED and FASTA statistics. ' +
-      '<a href="https://biolang.dev/docs/tools/viewer-help" target="_blank" rel="noopener noreferrer" style="color:var(--vw-cyan);text-decoration:underline">Details</a></span>';
-    var dismissBtn = document.createElement("button");
-    dismissBtn.textContent = "\u00D7";
-    dismissBtn.style.cssText = "background:none;border:none;color:var(--vw-text-muted);cursor:pointer;font-size:16px;padding:0 4px;margin-left:12px;";
-    dismissBtn.addEventListener("click", function() {
-      updateBanner.remove();
-      store.set("vw-last-version", CURRENT_VERSION);
+    showNotice({
+      id: "vw-update-notice",
+      text: "BioPeek was updated to v" + CURRENT_VERSION + ".",
+      link: { label: "What\u2019s new", href: guideUrl("#recent-changes") },
+      autoClose: 15000
     });
-    updateBanner.appendChild(dismissBtn);
-    // Insert at top of workspace
-    var ws = document.getElementById("vw-workspace");
-    if (ws) ws.insertBefore(updateBanner, ws.firstChild);
   }
   store.set("vw-last-version", CURRENT_VERSION);
 
@@ -6643,6 +6738,29 @@
     }
   });
 
+  // Colour-blind safe bases: a class on <html> swaps the base colours for
+  // Okabe-Ito hues, which differ in hue and lightness (red-green safe).
+  var cbBases = store.get("vw-cb-bases") === "1";
+  (function() {
+    var st = document.createElement("style");
+    st.textContent =
+      "html.vw-cb-bases.dark .nt-A{color:#56b4e9}html.vw-cb-bases.dark .nt-C{color:#f0e442}" +
+      "html.vw-cb-bases.dark .nt-G{color:#e08bc0}html.vw-cb-bases.dark .nt-T{color:#ff8c4a}" +
+      "html.vw-cb-bases:not(.dark) .nt-A{color:#005f96}html.vw-cb-bases:not(.dark) .nt-C{color:#6b5500}" +
+      "html.vw-cb-bases:not(.dark) .nt-G{color:#9a3d74}html.vw-cb-bases:not(.dark) .nt-T{color:#a63a00}";
+    document.head.appendChild(st);
+  })();
+  document.documentElement.classList.toggle("vw-cb-bases", cbBases);
+  var cbBasesBtn = document.getElementById("vw-cb-bases-toggle");
+  if (cbBasesBtn) {
+    cbBasesBtn.addEventListener("click", function() {
+      cbBases = !cbBases;
+      store.set("vw-cb-bases", cbBases ? "1" : "0");
+      document.documentElement.classList.toggle("vw-cb-bases", cbBases);
+      updateViewChecks();
+    });
+  }
+
   // Sequence color toggle
   var colorToggleBtn = document.getElementById("vw-color-toggle");
   if (colorToggleBtn) {
@@ -6676,6 +6794,7 @@
     };
     var checkMap = {
       "vw-vi-color": seqColorEnabled,
+      "vw-vi-cb-bases": cbBases,
       "vw-vi-heatmap": heatmapGlobal,
       "vw-vi-detail": rowDetailEnabled,
       "vw-vi-bookmark": bookmarkMode,
@@ -7077,32 +7196,22 @@
 
     HistoryDB.getById(lastId).then(function(entry) {
       if (!entry) return;
-      var banner = document.getElementById("vw-restore-banner");
-      var text = document.getElementById("vw-restore-text");
-      var btn = document.getElementById("vw-restore-btn");
-      var dismiss = document.getElementById("vw-restore-dismiss");
-      if (!banner) return;
-
+      var forget = function() { store.remove("vw-last-session"); };
       if (entry.content) {
-        text.textContent = "Restore previous session: " + entry.name + " (" + formatBytes(entry.size) + ")?";
-        btn.textContent = "Restore";
-        btn.onclick = function() {
-          addFile(entry.name, entry.size, entry.content, false);
-          banner.style.display = "none";
-        };
+        showNotice({
+          id: "vw-restore-notice",
+          text: "Open your last file again? " + entry.name + " (" + formatBytes(entry.size) + ")",
+          actions: [{ label: "Restore", primary: true, run: function() { addFile(entry.name, entry.size, entry.content, false); } }],
+          onClose: forget
+        });
       } else {
-        text.textContent = "Re-open " + entry.name + "? (" + formatBytes(entry.size) + " — must re-select file)";
-        btn.textContent = "Browse...";
-        btn.onclick = function() {
-          document.getElementById("vw-file-input").click();
-          banner.style.display = "none";
-        };
+        showNotice({
+          id: "vw-restore-notice",
+          text: "Open " + entry.name + " (" + formatBytes(entry.size) + ") again? Choose the file to re-open it.",
+          actions: [{ label: "Choose file", primary: true, run: function() { document.getElementById("vw-file-input").click(); } }],
+          onClose: forget
+        });
       }
-      dismiss.onclick = function() {
-        banner.style.display = "none";
-        store.remove("vw-last-session");
-      };
-      banner.style.display = "flex";
     }).catch(function() {});
   }
 
@@ -7665,7 +7774,6 @@
   })();
 
   // ── Help menu and About ──
-  var HELP_WEB_URL = "https://biolang.dev/docs/tools/viewer-help";
   var helpMenu = null, helpMenuButton = null;
 
   function productVersion() {
@@ -7675,9 +7783,10 @@
     return CURRENT_VERSION;
   }
 
-  // The extension ships help.html beside the viewer; the web viewer uses the biolang.dev page.
+  // The guide, help.html, sits beside the viewer in the extension and in
+  // the web app alike, so its version history matches the running version.
   function guideUrl(hash) {
-    return document.querySelector(".ext-header") ? "help.html" + (hash || "") : HELP_WEB_URL;
+    return "help.html" + (hash || "");
   }
 
   function onPointerOutsideHelpMenu(e) {
@@ -8635,16 +8744,16 @@
     var _origSelSum4 = updateSelectionSummary;
     updateSelectionSummary = function(f) {
       _origSelSum4(f);
-      var existingDiff = document.getElementById("vw-diff-btn");
+      var existingDiff = document.getElementById("vw-row-diff-btn");
       if (existingDiff) existingDiff.remove();
       if (selectedRows.size !== 2) return;
 
       var selEl = document.getElementById("vw-footer-selection");
       if (!selEl) return;
       var btn = document.createElement("button");
-      btn.id = "vw-diff-btn";
+      btn.id = "vw-row-diff-btn";
       btn.textContent = "Diff Rows";
-      btn.style.cssText = "background:var(--vw-accent);color:white;border:none;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:11px;margin-left:8px;";
+      btn.style.cssText = "background:var(--vw-accent);color:var(--vw-bg);border:none;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:11px;margin-left:8px;";
       btn.addEventListener("click", function() { showRowDiff(f); });
       selEl.appendChild(btn);
     };

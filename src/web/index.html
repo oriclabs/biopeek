@@ -321,8 +321,6 @@
     /* Experimental banner */
 
     /* PWA install banner */
-    .vw-install-banner { display: none; align-items: center; gap: 12px; padding: 8px 16px; background: linear-gradient(90deg, rgba(124, 58, 237, 0.12), rgba(34, 211, 238, 0.08)); border-bottom: 1px solid var(--vw-border); font-family: var(--vw-sans); font-size: 13px; color: var(--vw-text); }
-    .vw-install-banner button { font-family: var(--vw-sans); font-size: 12px; font-weight: 600; padding: 4px 14px; border-radius: 6px; border: none; cursor: pointer; }
     .vw-install-btn { background: #7c3aed; color: #fff; }
     .vw-install-dismiss { background: transparent; color: var(--vw-text-dim); }
 
@@ -410,7 +408,7 @@
     /* Print stylesheet */
     @media print {
       body { background: white !important; color: black !important; overflow: visible !important; height: auto !important; }
-      .vw-toolbar, .vw-footer, .vw-tabs, .vw-drop-zone, .vw-install-banner,
+      .vw-toolbar, .vw-footer, .vw-tabs, .vw-drop-zone,
         #vw-col-filter, #vw-export-menu, #vw-ctx-menu, #vw-colsearch,
       button { display: none !important; }
       .vw-workspace { margin: 0 !important; padding: 0 !important; overflow: visible !important; }
@@ -429,19 +427,7 @@
 <body class="bg-slate-950 text-slate-300 components-loaded" style="margin:0;overflow:hidden;height:100vh;display:flex;flex-direction:column">
   <noscript><style>body>*{opacity:1!important}</style></noscript>
 
-  <!-- PWA install banner -->
-  <div class="vw-install-banner" id="vw-install-banner">
-    <span>Install BioPeek for offline use — view files without internet</span>
-    <button class="vw-install-btn" id="vw-install-btn">Install</button>
-    <button class="vw-install-dismiss" id="vw-install-dismiss">Dismiss</button>
-  </div>
 
-  <!-- Session restore banner -->
-  <div class="vw-install-banner" id="vw-restore-banner" style="display:none">
-    <span id="vw-restore-text">Restore previous session?</span>
-    <button class="vw-install-btn" id="vw-restore-btn">Restore</button>
-    <button class="vw-install-dismiss" id="vw-restore-dismiss">Dismiss</button>
-  </div>
 
   <!-- Drop zone (shown when no files open) -->
   <div class="vw-app" id="vw-app">
@@ -528,6 +514,7 @@
             <button class="vw-tbtn" id="vw-view-menu-btn" title="Display options">Display &#9662;</button>
             <div id="vw-view-menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:var(--vw-panel);border:1px solid var(--vw-border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.4);z-index:200;min-width:180px;padding:4px 0;font-family:var(--vw-sans);font-size:12px">
               <button class="vw-view-item" id="vw-color-toggle" title="Toggle sequence coloring"><span class="vw-vi-icon">&#127912;</span> Color <span class="vw-vi-check" id="vw-vi-color">&#10003;</span></button>
+              <button class="vw-view-item" id="vw-cb-bases-toggle" title="Bases in colours that colour-blind readers can tell apart"><span class="vw-vi-icon">&#9681;</span> Colour-blind safe bases <span class="vw-vi-check" id="vw-vi-cb-bases">&#10003;</span></button>
               <button class="vw-view-item" id="vw-heatmap-toggle" title="Toggle column heatmap"><span class="vw-vi-icon">&#127777;</span> Heatmap <span class="vw-vi-check" id="vw-vi-heatmap">&#10003;</span></button>
               <button class="vw-view-item vw-detail-toggle" id="vw-detail-toggle" title="Toggle row detail panel"><span class="vw-vi-icon">&#8597;</span> Detail Panel <span class="vw-vi-check" id="vw-vi-detail"></span></button>
               <button class="vw-view-item vw-bookmark-btn" id="vw-bookmark-toggle" title="Toggle bookmark column"><span class="vw-vi-icon">&#9734;</span> Bookmarks <span class="vw-vi-check" id="vw-vi-bookmark"></span></button>
@@ -535,6 +522,14 @@
               <div style="border-top:1px solid var(--vw-border);margin:4px 0"></div>
               <button class="vw-view-item" id="vw-transpose-btn" title="Transpose view"><span class="vw-vi-icon">&#8633;</span> Transpose</button>
               <button class="vw-view-item" id="vw-highlight-btn" title="Conditional highlighting"><span class="vw-vi-icon">&#9733;</span> Highlight</button>
+              <div style="border-top:1px solid var(--vw-border);margin:4px 0"></div>
+              <div style="display:flex;align-items:center;gap:4px;padding:4px 12px">
+                <span style="font-size:11px;color:var(--vw-text-muted)">Zoom:</span>
+                <button class="vw-view-item" id="zoom-out" style="padding:2px 8px;flex:none;min-width:0" title="Zoom out">A-</button>
+                <span id="zoom-label" style="font-size:10px;color:var(--vw-text-muted);min-width:30px;text-align:center;font-family:var(--vw-mono)">100%</span>
+                <button class="vw-view-item" id="zoom-in" style="padding:2px 8px;flex:none;min-width:0" title="Zoom in">A+</button>
+                <button class="vw-view-item" id="zoom-reset" style="padding:2px 8px;flex:none;min-width:0" title="Reset zoom">Reset</button>
+              </div>
             </div>
           </div>
           <!-- Primary actions (always visible) -->
@@ -573,6 +568,7 @@
     <div class="vw-col-sidebar-body" id="vw-col-sidebar-body"></div>
   </div>
 
+  <script src="zoom-controls.js"></script>
   <script src="move-from-biolang-dev.js"></script>
   <script>
     // On the first visit here, bring saved settings and recent files over from

@@ -17,6 +17,10 @@ const web = path.join(dist, "web");
 await copyTree(path.join(src, "web"), web);
 await copyFile(path.join(src, "viewer.js"), path.join(web, "viewer.js"));
 await copyFile(path.join(src, "viewer-core.js"), path.join(web, "viewer-core.js"));
+await copyFile(path.join(src, "extension", "common", "zoom-controls.js"), path.join(web, "zoom-controls.js"));
+// The guide, with its screenshots: the web app links to its own copy.
+await copyFile(path.join(src, "extension", "common", "help.html"), path.join(web, "help.html"));
+await copyTree(path.join(src, "extension", "common", "screenshots"), path.join(web, "screenshots"));
 await copyTree(path.join(src, "extension", "common", "wasm"), path.join(web, "wasm"));
 
 // The offline worker's cache is named after the release, so an update

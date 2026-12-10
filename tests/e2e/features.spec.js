@@ -233,4 +233,40 @@ test.describe('Feature tests', () => {
       .toHaveAttribute('href', 'https://github.com/oriclabs/biopeek/issues');
   });
 
+  test('colour-blind safe bases switch the base colours and are remembered', async ({ page }) => {
+    await loadFixture(page, 'sample.fasta');
+    const base = page.locator('.nt-A').first();
+    const before = await base.evaluate((el) => getComputedStyle(el).color);
+    await openDisplayMenu(page);
+    await page.locator('#vw-cb-bases-toggle').click();
+    await expect(page.locator('#vw-vi-cb-bases')).toHaveClass(/\bon\b/);
+    const after = await base.evaluate((el) => getComputedStyle(el).color);
+    expect(after).not.toBe(before);
+    await page.reload();
+    await expect(page.locator('html')).toHaveClass(/vw-cb-bases/);
+  });
+
+  test('Diff turns on and off, and selecting rows keeps it', async ({ page }) => {
+    await loadFixture(page, 'sample.csv');
+    await page.locator('#vw-file-input').setInputFiles(require('path').join(__dirname, '..', 'fixtures', 'sample.csv'));
+    await expect(page.locator('.vw-tab')).toHaveCount(2);
+    const diff = page.locator('#vw-diff-btn');
+    await expect(diff).toBeVisible();
+    await expect(diff).toHaveAttribute('aria-pressed', 'false');
+    await diff.click();
+    await expect(page.locator('.vw-diff-panel')).toBeVisible();
+    await expect(diff).toHaveAttribute('aria-pressed', 'true');
+    await diff.click();
+    await expect(page.locator('.vw-diff-panel')).toHaveCount(0);
+    await expect(diff).toHaveAttribute('aria-pressed', 'false');
+    // Selecting two rows adds "Diff Rows" in the footer; the toolbar's Diff stays.
+    const rows = page.locator('#vw-content tbody tr');
+    await rows.nth(0).click({ modifiers: ['Control'] });
+    await rows.nth(1).click({ modifiers: ['Control'] });
+    await expect(page.locator('#vw-row-diff-btn')).toBeVisible();
+    await rows.nth(1).click({ modifiers: ['Control'] });
+    await expect(page.locator('#vw-row-diff-btn')).toHaveCount(0);
+    await expect(diff).toBeVisible();
+  });
+
 });
