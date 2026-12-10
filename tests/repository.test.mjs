@@ -8,6 +8,7 @@ test("build emits every supported target", async () => {
   await Promise.all([
     exists("../dist/web/index.html"),
     exists("../dist/web/viewer.js"),
+    exists("../dist/web/viewer-core.js"),
     exists("../dist/extension/chrome/manifest.json"),
     exists("../dist/extension/firefox/manifest.json"),
     exists("../dist/extension/edge/manifest.json")
@@ -22,7 +23,7 @@ test("browser packages use the same product version", async () => {
 });
 
 test("browser packages contain every runtime entry point", async () => {
-  const files = ["background.js", "viewer.html", "viewer.js", "popup.html", "popup.js", "icons/icon16.png", "icons/icon48.png", "icons/icon128.png", "wasm/bl_wasm_bg.wasm"];
+  const files = ["background.js", "viewer.html", "viewer.js", "viewer-core.js", "popup.html", "popup.js", "icons/icon16.png", "icons/icon48.png", "icons/icon128.png", "wasm/bl_wasm_bg.wasm"];
   await Promise.all(["chrome", "firefox", "edge"].flatMap(browser =>
     files.map(file => exists(`../dist/extension/${browser}/${file}`))
   ));

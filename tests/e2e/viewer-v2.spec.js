@@ -206,6 +206,62 @@ test.describe('BioGist hand-off', () => {
     await expect(page.locator('#vw-format-chip')).toHaveText(/VCF/);
   });
 
+  test('a link the server blocks is not sent to the proxy unless chosen', async ({ page }) => {
+    const fs = require('fs');
+    const vcf = fs.readFileSync(require('path').join(FIXTURES_DIR, 'sample.vcf'), 'utf8');
+    const link = 'https://private.example.org/calls.vcf?token=secret123';
+    const proxied = [];
+    // The page's own request fails, as one the server's CORS rules block does.
+    await page.route('https://private.example.org/**', route => route.abort('failed'));
+    await page.route('https://api.allorigins.win/**', route => {
+      proxied.push(route.request().url());
+      return route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: vcf });
+    });
+    await page.goto(VIEWER_URL + '#url=' + encodeURIComponent(link));
+
+    const notice = page.getByRole('alert').filter({ hasText: 'does not let web pages read the file' });
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText('which can hold a sign-in token');
+    await page.waitForTimeout(500);
+    expect(proxied).toEqual([]);
+    await expect(page.locator('.vw-tab')).toHaveCount(0);
+
+    await notice.getByRole('button', { name: 'Load through AllOrigins' }).click();
+    await page.waitForSelector('#vw-workspace.active', { timeout: 15000 });
+    await expect(page.locator('#vw-format-chip')).toHaveText(/VCF/);
+    expect(proxied).toEqual(['https://api.allorigins.win/raw?url=' + encodeURIComponent(link)]);
+  });
+
+  test('dismissing the proxy offer sends nothing', async ({ page }) => {
+    const proxied = [];
+    await page.route('https://private.example.org/**', route => route.abort('failed'));
+    await page.route('https://api.allorigins.win/**', route => { proxied.push(route.request().url()); return route.abort(); });
+    await page.goto(VIEWER_URL + '#url=' + encodeURIComponent('https://private.example.org/plain.bed'));
+    const notice = page.getByRole('alert').filter({ hasText: 'does not let web pages read the file' });
+    await expect(notice).not.toContainText('sign-in token');
+    await notice.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(notice).toHaveCount(0);
+    await page.waitForTimeout(500);
+    expect(proxied).toEqual([]);
+  });
+
+  test('a link that answers 404 is reported, with no proxy offered', async ({ page }) => {
+    const proxied = [];
+    await page.route('https://data.example.org/**', route => route.fulfill({
+      status: 404, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: 'not found'
+    }));
+    await page.route('https://api.allorigins.win/**', route => { proxied.push(route.request().url()); return route.abort(); });
+    // The link box is on the web page (biopeek.dev), not in the extension.
+    await page.goto('file:///' + require('path').resolve(__dirname, '..', '..', 'dist', 'web', 'index.html').replace(/\\/g, '/'));
+    await page.locator('#vw-url-input').fill('https://data.example.org/missing.bed');
+    await page.locator('#vw-url-load').click();
+    const notice = page.getByRole('alert').filter({ hasText: 'Failed to load URL' });
+    await expect(notice).toContainText('HTTP 404');
+    await expect(notice.getByRole('button', { name: 'Load through AllOrigins' })).toHaveCount(0);
+    await expect(page.locator('#vw-url-load')).toBeEnabled();
+    expect(proxied).toEqual([]);
+  });
+
   test('a non-http URL after # is not fetched', async ({ page }) => {
     await page.goto(VIEWER_URL + '#url=' + encodeURIComponent('javascript:alert(1)'));
     await page.waitForSelector('#vw-drop-zone', { state: 'visible' });

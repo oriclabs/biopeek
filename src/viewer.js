@@ -1,6 +1,24 @@
 (function() {
   "use strict";
 
+  // BioPeek's pure logic lives in viewer-core.js, loaded before this file, so
+  // the unit tests run the same code as the viewer.
+  var core = window.BioPeekCore;
+  var FORMAT_MAP = core.FORMAT_MAP;
+  var expandIUPAC = core.expandIUPAC;
+  var validateParsed = core.validateParsed;
+  var safeMin = core.safeMin;
+  var safeMax = core.safeMax;
+  var detectFormatFromName = core.detectFormatFromName;
+  var detectFormat = core.detectFormat;
+  var detectSeqType = core.detectSeqType;
+  var parseFasta = core.parseFasta;
+  var fastaStats = core.fastaStats;
+  var proteinStats = core.proteinStats;
+  var countKmers = core.countKmers;
+  var gcWindowPoints = core.gcWindowPoints;
+  var parseAccessions = core.parseAccessions;
+
   // ── State ──────────────────────────────────────────────────────
   var files = [];         // [{name, format, size, text, parsed, stats}]
   var activeTab = -1;
@@ -17,20 +35,6 @@
   var pinnedCols = new Set(); // Feature 4: per-column pinning
   var motifTerm = ""; // regex pattern for sequence motif search
 
-  // IUPAC ambiguity code expansion for motif search
-  var IUPAC_MAP = {
-    R: "[AG]", Y: "[CT]", S: "[GC]", W: "[AT]", K: "[GT]", M: "[AC]",
-    B: "[CGT]", D: "[AGT]", H: "[ACT]", V: "[ACG]", N: "[ACGT]"
-  };
-  function expandIUPAC(pattern) {
-    // Only expand if pattern looks like a DNA motif (letters only, no regex metacharacters)
-    if (/^[ATCGURYSWKMBDHVNatcguryswkmbdhvn]+$/.test(pattern)) {
-      return pattern.split("").map(function(c) {
-        return IUPAC_MAP[c.toUpperCase()] || c;
-      }).join("");
-    }
-    return pattern; // Already a regex, don't modify
-  }
   var seqColorEnabled = localStorage.getItem("vw-seq-color") !== "0"; // default on
   var tabSortState = {}; // {tabIdx: {col, asc}}
   var modifiedCells = new Set(); // Feature 18: "rowIdx:colIdx" strings
@@ -188,17 +192,6 @@
   var openBtn = document.getElementById("vw-open-btn");
 
   // ── Format detection ───────────────────────────────────────────
-  var FORMAT_MAP = {
-    fasta: { icon: "🧬", color: "#34d399" },
-    fastq: { icon: "📊", color: "#60a5fa" },
-    vcf:   { icon: "🔬", color: "#f87171" },
-    bed:   { icon: "📍", color: "#fbbf24" },
-    gff:   { icon: "📐", color: "#a78bfa" },
-    csv:   { icon: "📋", color: "#22d3ee" },
-    tsv:   { icon: "📋", color: "#22d3ee" },
-    sam:   { icon: "🗂️", color: "#fb923c" },
-    txt:   { icon: "📄", color: "#94a3b8" }
-  };
 
   // Stage 0: Extension-based rejection for non-data text files
   var REJECT_EXTS = {
@@ -233,9 +226,6 @@
     pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
   };
 
-  // Safe min/max for large arrays (Math.min.apply crashes at >30K elements)
-  function safeMin(arr) { var m = Infinity; for (var i = 0; i < arr.length; i++) { if (arr[i] < m) m = arr[i]; } return m === Infinity ? 0 : m; }
-  function safeMax(arr) { var m = -Infinity; for (var i = 0; i < arr.length; i++) { if (arr[i] > m) m = arr[i]; } return m === -Infinity ? 0 : m; }
 
   function checkExtension(name) {
     var ext = (name.match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
@@ -344,269 +334,10 @@
     return { ok: true };
   }
 
-  // Stage 2: Content-based format detection (text files)
-  function detectFormatFromName(name) {
-    var ext = (name.match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
-    if (ext === "gz") ext = (name.replace(/\.gz$/i, "").match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
-    if (ext === "fa" || ext === "fna" || ext === "faa" || ext === "fasta") return "fasta";
-    if (ext === "fq" || ext === "fastq") return "fastq";
-    if (ext === "vcf") return "vcf";
-    if (ext === "bed") return "bed";
-    if (ext === "gff" || ext === "gff3" || ext === "gtf") return "gff";
-    if (ext === "csv") return "csv";
-    if (ext === "tsv") return "tsv";
-    if (ext === "sam") return "sam";
-    return null;
-  }
 
-  function detectFormat(name, text) {
-    var ext = (name.match(/\.([^.]+)$/) || [,"txt"])[1].toLowerCase();
-    if (ext === "fa" || ext === "fna" || ext === "faa") ext = "fasta";
-    if (ext === "fq") ext = "fastq";
-    if (ext === "gff3" || ext === "gtf") ext = "gff";
-
-    // Content sniff first (overrides wrong extensions)
-    var head = text.substring(0, 2000);
-    var firstLine = head.split("\n")[0] || "";
-
-    // Strong signatures (unique first chars / headers)
-    if (head.indexOf("##fileformat=VCF") !== -1) return "vcf";
-    if (head.indexOf("##gff-version") !== -1) return "gff";
-
-    // FASTA: starts with >
-    if (firstLine.charAt(0) === ">" && /^>[^\t]+/.test(firstLine)) return "fasta";
-
-    // FASTQ: starts with @ and has + separator line
-    if (firstLine.charAt(0) === "@" && head.indexOf("\n+\n") !== -1) return "fastq";
-
-    // SAM: starts with @HD/@SQ/@RG/@PG header, or first data line has 11+ tab fields
-    if (/^@(HD|SQ|RG|PG|CO)\t/m.test(head)) return "sam";
-    if (firstLine.charAt(0) !== "@" && firstLine.split("\t").length >= 11) {
-      // Verify SAM-like structure: col2=int(flag), col4=int(pos), col5=int(mapq)
-      var samParts = firstLine.split("\t");
-      if (!isNaN(parseInt(samParts[1])) && !isNaN(parseInt(samParts[3])) && !isNaN(parseInt(samParts[4]))) return "sam";
-    }
-
-    // GFF: 9 tab-separated columns, col4 and col5 are integers
-    var gffLines = head.split("\n").filter(function(l) { return l && l.charAt(0) !== "#"; });
-    if (gffLines.length > 0) {
-      var gp = gffLines[0].split("\t");
-      if (gp.length === 9 && !isNaN(parseInt(gp[3])) && !isNaN(parseInt(gp[4]))) return "gff";
-    }
-
-    // BED: 3+ tab columns, col2 and col3 are integers
-    if (/^\S+\t\d+\t\d+/m.test(head)) {
-      var bedLines = head.split("\n").filter(function(l) { return l && l.charAt(0) !== "#" && !l.startsWith("track") && !l.startsWith("browser"); });
-      if (bedLines.length > 0) {
-        var bp = bedLines[0].split("\t");
-        if (bp.length >= 3 && !isNaN(parseInt(bp[1])) && !isNaN(parseInt(bp[2]))) return "bed";
-      }
-    }
-
-    // If extension matches a known format, trust it (weaker signals)
-    if (FORMAT_MAP[ext]) return ext;
-
-    // CSV/TSV sniffing
-    if (firstLine.indexOf(",") !== -1 && firstLine.split(",").length > 2) return "csv";
-    if (firstLine.indexOf("\t") !== -1 && firstLine.split("\t").length > 2) return "tsv";
-
-    return "txt";
-  }
-
-  // Stage 3: Post-parse validation — check if parsed result looks reasonable
-  function validateParsed(result, name) {
-    var warnings = [];
-
-    if (result.rows.length === 0) {
-      warnings.push("No records parsed. The file may be empty or in an unexpected format.");
-    }
-
-    if (result.format === "fasta") {
-      // FASTA should have sequences
-      if (result.rows.length > 0 && !result.rows[0][3]) {
-        warnings.push("FASTA records found but sequences are empty.");
-      }
-    }
-
-    if (result.format === "fastq") {
-      // FASTQ should have quality strings matching sequence length
-      if (result.rows.length > 0) {
-        var seq = String(result.rows[0][3] || "");
-        var qual = String(result.rows[0][4] || "");
-        if (seq.length > 0 && qual.length > 0 && seq.length !== qual.length) {
-          warnings.push("Sequence and quality lengths don't match (seq=" + seq.length + ", qual=" + qual.length + "). File may be malformed.");
-        }
-      }
-    }
-
-    if (result.format === "vcf") {
-      // VCF should have the standard columns
-      if (result.columns.length < 8) {
-        warnings.push("VCF has fewer than 8 columns. Expected: CHROM, POS, ID, REF, ALT, QUAL, FILTER, INFO.");
-      }
-    }
-
-    if (result.format === "sam") {
-      // SAM should have 11 standard columns
-      if (result.rows.length > 0 && result.rows[0].length < 11) {
-        warnings.push("SAM records have fewer than 11 fields. File may be truncated or malformed.");
-      }
-    }
-
-    if (result.format === "bed") {
-      // BED: start should be < end
-      if (result.rows.length > 0) {
-        var badBed = result.rows.filter(function(r) { return r[1] > r[2]; });
-        if (badBed.length > 0) {
-          warnings.push(badBed.length + " regions have start > end. BED coordinates may be incorrect.");
-        }
-      }
-    }
-
-    // Check for very low parse rate (might be wrong format)
-    if (result.format !== "txt" && result.rows.length > 0) {
-      var approxLines = (result._rawLineCount || 0);
-      if (approxLines > 10 && result.rows.length < approxLines * 0.1) {
-        var hint = "Only " + result.rows.length + " records parsed from ~" + approxLines.toLocaleString() + " lines.";
-        if (result.format === "fasta") {
-          hint += " Each FASTA record spans multiple lines (header + sequence). This is normal for multi-line FASTA.";
-        } else if (result.format === "fastq") {
-          hint += " Each FASTQ record uses 4 lines. " + result.rows.length + " records = " + (result.rows.length * 4) + " lines expected.";
-        } else {
-          hint += " The file may be in a different format than detected (" + result.format + "). Try renaming with the correct extension.";
-        }
-        warnings.push(hint);
-      }
-    }
-
-    result.warnings = warnings;
-    return result;
-  }
 
   // ── Parsers ────────────────────────────────────────────────────
 
-  // Detect whether sequences are protein or nucleotide.
-  // Sample up to 5 sequences; if >20% of residues are amino-acid-only
-  // (not in ATCGNUatcgnu), classify as protein.
-  function detectSeqType(records, nameHint) {
-    if (nameHint && /\.faa$/i.test(nameHint)) return "protein";
-    if (nameHint && /\.(fna|fnt)$/i.test(nameHint)) return "dna";
-    var sample = records.slice(0, 5);
-    var aaOnly = 0, total = 0;
-    for (var i = 0; i < sample.length; i++) {
-      var s = sample[i].sequence.toUpperCase();
-      for (var j = 0; j < Math.min(s.length, 200); j++) {
-        var c = s.charAt(j);
-        if (/[A-Z]/.test(c)) {
-          total++;
-          if ("DEFHIKLMPQRSVWY".indexOf(c) >= 0) aaOnly++;
-        }
-      }
-    }
-    return (total > 0 && aaOnly / total > 0.15) ? "protein" : "dna";
-  }
-
-  function parseFasta(text, nameHint) {
-    var records = [];
-    var lines = text.split("\n");
-    var header = "", seq = [];
-    function fastaGC(s) {
-      var gc = 0, total = 0;
-      for (var j = 0; j < s.length; j++) {
-        var ch = s.charCodeAt(j) | 32; // lowercase
-        if (ch === 97 || ch === 116 || ch === 99 || ch === 103) { total++; if (ch === 99 || ch === 103) gc++; }
-      }
-      return total > 0 ? Math.round(gc / total * 1000) / 10 : 0;
-    }
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trimEnd();
-      if (line.charAt(0) === ">") {
-        if (header || seq.length) {
-          var s = seq.join("");
-          records.push({ id: header.split(/\s/)[0], description: header, sequence: s, length: s.length, gc: fastaGC(s) });
-        }
-        header = line.substring(1);
-        seq = [];
-      } else if (line) {
-        seq.push(line);
-      }
-    }
-    if (header || seq.length) {
-      var s = seq.join("");
-      records.push({ id: header.split(/\s/)[0], description: header, sequence: s, length: s.length, gc: fastaGC(s) });
-    }
-
-    var seqType = detectSeqType(records, nameHint);
-    var isProtein = seqType === "protein";
-
-    if (isProtein) {
-      return {
-        columns: ["id", "description", "length", "sequence"],
-        colTypes: ["str", "str", "num", "pseq"],
-        rows: records.map(function(r) { return [r.id, r.description, r.length, r.sequence]; }),
-        stats: proteinStats(records),
-        seqType: "protein"
-      };
-    }
-    return {
-      columns: ["id", "description", "length", "gc_pct", "sequence"],
-      colTypes: ["str", "str", "num", "num", "seq"],
-      rows: records.map(function(r) { return [r.id, r.description, r.length, r.gc, r.sequence]; }),
-      stats: fastaStats(records),
-      seqType: "dna"
-    };
-  }
-
-  function fastaStats(records) {
-    if (!records.length) return {};
-    var lens = records.map(function(r) { return r.length; });
-    var total = lens.reduce(function(a, b) { return a + b; }, 0);
-    var sorted = lens.slice().sort(function(a, b) { return b - a; });
-    var half = total / 2; var cum = 0; var n50 = 0;
-    for (var i = 0; i < sorted.length; i++) { cum += sorted[i]; if (cum >= half) { n50 = sorted[i]; break; } }
-    var gcCount = 0; var totalBp = 0;
-    records.forEach(function(r) {
-      for (var j = 0; j < r.sequence.length; j++) {
-        var c = r.sequence.charAt(j).toUpperCase();
-        if (c === "G" || c === "C") gcCount++;
-        if (c !== "N") totalBp++;
-      }
-    });
-    return {
-      "Sequences": records.length, "Total bp": total,
-      "Avg length": Math.round(total / records.length),
-      "Min length": sorted[sorted.length - 1], "Max length": sorted[0],
-      "N50": n50, "GC %": totalBp ? (gcCount / totalBp * 100).toFixed(1) + "%" : "N/A"
-    };
-  }
-
-  function proteinStats(records) {
-    if (!records.length) return {};
-    var lens = records.map(function(r) { return r.length; });
-    var total = lens.reduce(function(a, b) { return a + b; }, 0);
-    var sorted = lens.slice().sort(function(a, b) { return b - a; });
-    // Amino acid composition of first 10 sequences (sampled)
-    var aaCounts = {};
-    var sampleTotal = 0;
-    records.slice(0, 10).forEach(function(r) {
-      for (var j = 0; j < r.sequence.length; j++) {
-        var c = r.sequence.charAt(j).toUpperCase();
-        if (/[A-Z]/.test(c)) {
-          aaCounts[c] = (aaCounts[c] || 0) + 1;
-          sampleTotal++;
-        }
-      }
-    });
-    // Most abundant amino acids
-    var topAA = Object.entries(aaCounts).sort(function(a, b) { return b[1] - a[1]; }).slice(0, 5)
-      .map(function(e) { return e[0] + " " + (e[1] / sampleTotal * 100).toFixed(1) + "%"; }).join(", ");
-    return {
-      "Sequences": records.length, "Total residues": total,
-      "Avg length": Math.round(total / records.length),
-      "Min length": sorted[sorted.length - 1], "Max length": sorted[0],
-      "Type": "Protein", "Top residues": topAA
-    };
-  }
 
   function parseFastq(text) {
     var records = [];
@@ -1118,7 +849,9 @@
     });
   }
 
-  function showFileError(name, reason, hint) {
+  // `action` ({ label, run }) adds a button for a choice the person makes, such
+  // as loading through a proxy; the message then stays until they choose.
+  function showFileError(name, reason, hint, action) {
     // Show inline error in the drop zone or as a notification
     var existing = document.getElementById("vw-file-error");
     if (existing) existing.remove();
@@ -1135,14 +868,52 @@
       '</div>' +
       '<div style="color:var(--vw-red);font-size:13px;font-weight:600;margin-bottom:6px">' + escapeHtml(reason) + '</div>' +
       '<div style="color:var(--vw-text-dim);font-size:12px;white-space:pre-line;line-height:1.5;font-family:var(--vw-mono)">' + escapeHtml(hint) + '</div>' +
-      '<button style="margin-top:10px;padding:4px 14px;border-radius:6px;border:1px solid var(--vw-border);' +
-        'background:var(--vw-panel);color:var(--vw-text-dim);cursor:pointer;font-size:12px;font-family:var(--vw-sans)" ' +
-        '">Dismiss</button>';
+      '<div style="display:flex;gap:8px;margin-top:10px">' +
+        (action ? '<button type="button" data-action style="padding:4px 14px;border-radius:6px;border:1px solid var(--vw-accent);' +
+          'background:var(--vw-panel);color:var(--vw-text);cursor:pointer;font-size:12px;font-family:var(--vw-sans)">' + escapeHtml(action.label) + '</button>' : '') +
+        '<button type="button" data-dismiss style="padding:4px 14px;border-radius:6px;border:1px solid var(--vw-border);' +
+          'background:var(--vw-panel);color:var(--vw-text-dim);cursor:pointer;font-size:12px;font-family:var(--vw-sans)">Dismiss</button>' +
+      '</div>';
+    errDiv.setAttribute("role", "alert");
     document.body.appendChild(errDiv);
-    errDiv.querySelector("button").addEventListener("click", function() { errDiv.remove(); });
+    errDiv.querySelector("[data-dismiss]").addEventListener("click", function() { errDiv.remove(); });
+    if (action) {
+      errDiv.querySelector("[data-action]").addEventListener("click", function() { errDiv.remove(); action.run(); });
+      return;
+    }
 
     // Auto-dismiss after 10s
     setTimeout(function() { if (errDiv.parentElement) errDiv.remove(); }, 10000);
+  }
+
+  // Loads a file from a link. When the server does not let web pages read it,
+  // BioPeek does not send the link anywhere else on its own: it explains, and
+  // offers AllOrigins, a public proxy, as a choice. The proxy receives the full
+  // link, which for a signed or private link includes its access token.
+  function loadRemoteFile(url, name, onText, onEnd) {
+    fetch(url).then(function(resp) {
+      if (!resp.ok) throw new Error("The server answered HTTP " + resp.status + ".");
+      return resp.text();
+    }, function() {
+      return null; // blocked (CORS) or unreachable: offer the choice below
+    }).then(function(text) {
+      if (text !== null) { onText(text); return; }
+      showFileError(name, "This server does not let web pages read the file",
+        "Download the file and drop it here; it stays on this computer.\n\n" +
+        "Or load it through AllOrigins, a public proxy. AllOrigins receives the full link" +
+        (core.linkCarriesQuery(url) ? ", including the part after \"?\", which can hold a sign-in token" : "") + ".",
+        { label: "Load through AllOrigins", run: function() {
+          footerRows.textContent = "Loading " + name + " through AllOrigins...";
+          fetch(core.proxyUrl(url)).then(function(resp) {
+            if (!resp.ok) throw new Error("AllOrigins answered HTTP " + resp.status + ".");
+            return resp.text();
+          }).then(onText).catch(function(err) {
+            showFileError(name, "Failed to load URL", String(err.message || err) + "\n\nDownload the file and drop it here instead.");
+          });
+        } });
+    }).catch(function(err) {
+      showFileError(name, "Failed to load URL", String(err.message || err) + "\n\nDownload the file and drop it here instead.");
+    }).finally(function() { if (onEnd) onEnd(); });
   }
 
   function addFile(name, size, text, truncated, fileRef) {
@@ -2970,18 +2741,8 @@
   // GC% sliding window line chart for a single sequence
   function svgGcSlidingWindow(seq, windowSize) {
     if (!seq || seq.length < windowSize * 2) return null;
-    var points = [];
     var w = 400, h = 120, pad = 30;
-    var step = Math.max(1, Math.floor(seq.length / 200)); // sample ~200 points
-    for (var i = 0; i <= seq.length - windowSize; i += step) {
-      var gc = 0, total = 0;
-      for (var j = i; j < i + windowSize; j++) {
-        var c = seq.charCodeAt(j) | 32;
-        if (c === 103 || c === 99) { gc++; total++; }
-        else if (c === 97 || c === 116 || c === 117) { total++; }
-      }
-      if (total > 0) points.push({ x: i, y: (gc / total) * 100 });
-    }
+    var points = gcWindowPoints(seq, windowSize);
     if (points.length < 2) return null;
 
     var maxX = points[points.length - 1].x;
@@ -3019,19 +2780,9 @@
   // K-mer frequency table
   function renderKmerTable(sequences, k, topN) {
     if (!sequences || sequences.length === 0) return null;
-    var counts = {};
-    var totalKmers = 0;
-    sequences.forEach(function(seq) {
-      if (!seq) return;
-      var s = seq.toUpperCase();
-      for (var i = 0; i <= s.length - k; i++) {
-        var kmer = s.substring(i, i + k);
-        if (/^[ACGT]+$/.test(kmer)) {
-          counts[kmer] = (counts[kmer] || 0) + 1;
-          totalKmers++;
-        }
-      }
-    });
+    var counted = countKmers(sequences, k);
+    var counts = counted.counts;
+    var totalKmers = counted.total;
     if (totalKmers === 0) return null;
 
     var sorted = Object.entries(counts).sort(function(a, b) { return b[1] - a[1]; }).slice(0, topN);
@@ -6478,23 +6229,10 @@
       urlInput.disabled = true;
       urlLoadBtn.disabled = true;
       urlLoadBtn.textContent = "Loading...";
-      // Try direct fetch first, fall back to CORS proxy
-      fetch(url).then(function(resp) {
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
-        return resp.text();
-      }).catch(function() {
-        // CORS blocked — try via proxy
-        footerRows.textContent = "Retrying via proxy...";
-        return fetch("https://api.allorigins.win/raw?url=" + encodeURIComponent(url)).then(function(resp) {
-          if (!resp.ok) throw new Error("Proxy HTTP " + resp.status);
-          return resp.text();
-        });
-      }).then(function(text) {
+      loadRemoteFile(url, name, function(text) {
         addFile(name, text.length, text, true);
         urlInput.value = "";
-      }).catch(function(err) {
-        showFileError(name, "Failed to load URL", String(err) + "\n\nThe server may block external access. Try downloading the file and dropping it here instead.");
-      }).finally(function() {
+      }, function() {
         urlInput.disabled = false;
         urlLoadBtn.disabled = false;
         urlLoadBtn.textContent = "Load";
@@ -6675,7 +6413,7 @@
     function handleNcbiInput() {
       var v = ncbiInput.value.trim();
       if (!v) return;
-      var accs = v.split(/[,\s\n]+/).map(function(s) { return s.trim(); }).filter(Boolean);
+      var accs = parseAccessions(v);
       if (accs.length > 1) fetchBatchNCBI(accs); else fetchFromNCBI(accs[0]);
     }
     ncbiFetchBtn.addEventListener("click", handleNcbiInput);
@@ -6717,7 +6455,7 @@
         if (!v) return;
         close();
         // Support multiple accessions (comma, space, or newline separated)
-        var accessions = v.split(/[,\s\n]+/).map(function(s) { return s.trim(); }).filter(Boolean);
+        var accessions = parseAccessions(v);
         if (accessions.length > 1) {
           fetchBatchNCBI(accessions);
         } else {
@@ -7091,20 +6829,8 @@
     dropZone.querySelector(".vw-drop-title").textContent = "Loading remote file...";
     dropZone.querySelector(".vw-drop-sub").textContent = url;
 
-    fetch(url).then(function(resp) {
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      return resp.text();
-    }).catch(function() {
-      // CORS blocked — try via proxy
-      dropZone.querySelector(".vw-drop-sub").textContent = "Retrying via proxy...";
-      return fetch("https://api.allorigins.win/raw?url=" + encodeURIComponent(url)).then(function(resp) {
-        if (!resp.ok) throw new Error("Proxy HTTP " + resp.status);
-        return resp.text();
-      });
-    }).then(function(text) {
+    loadRemoteFile(url, name, function(text) {
       addFile(name, text.length, text, false);
-    }).catch(function(err) {
-      showFileError(name, "Failed to load URL", String(err) + "\n\nThe server may block external access. Try downloading the file and dropping it here instead.");
     });
   })();
 

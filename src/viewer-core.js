@@ -1,0 +1,381 @@
+// BioPeek's pure logic: parsing, format detection and sequence statistics,
+// with no page, storage or network access. The viewer loads this file before
+// viewer.js (it sets window.BioPeekCore); the unit tests require() it, so they
+// check the code the viewer runs.
+(function(root) {
+  "use strict";
+
+  // IUPAC ambiguity code expansion for motif search
+  var IUPAC_MAP = {
+    R: "[AG]", Y: "[CT]", S: "[GC]", W: "[AT]", K: "[GT]", M: "[AC]",
+    B: "[CGT]", D: "[AGT]", H: "[ACT]", V: "[ACG]", N: "[ACGT]"
+  };
+  function expandIUPAC(pattern) {
+    // Only expand if pattern looks like a DNA motif (letters only, no regex metacharacters)
+    if (/^[ATCGURYSWKMBDHVNatcguryswkmbdhvn]+$/.test(pattern)) {
+      return pattern.split("").map(function(c) {
+        return IUPAC_MAP[c.toUpperCase()] || c;
+      }).join("");
+    }
+    return pattern; // Already a regex, don't modify
+  }
+
+  // Safe min/max for large arrays (Math.min.apply crashes at >30K elements)
+  function safeMin(arr) { var m = Infinity; for (var i = 0; i < arr.length; i++) { if (arr[i] < m) m = arr[i]; } return m === Infinity ? 0 : m; }
+  function safeMax(arr) { var m = -Infinity; for (var i = 0; i < arr.length; i++) { if (arr[i] > m) m = arr[i]; } return m === -Infinity ? 0 : m; }
+
+  // The formats BioPeek parses, with the icon and colour of each.
+  var FORMAT_MAP = {
+    fasta: { icon: "🧬", color: "#34d399" },
+    fastq: { icon: "📊", color: "#60a5fa" },
+    vcf:   { icon: "🔬", color: "#f87171" },
+    bed:   { icon: "📍", color: "#fbbf24" },
+    gff:   { icon: "📐", color: "#a78bfa" },
+    csv:   { icon: "📋", color: "#22d3ee" },
+    tsv:   { icon: "📋", color: "#22d3ee" },
+    sam:   { icon: "🗂️", color: "#fb923c" },
+    txt:   { icon: "📄", color: "#94a3b8" }
+  };
+
+  // Stage 2: Content-based format detection (text files)
+  function detectFormatFromName(name) {
+    var ext = (name.match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
+    if (ext === "gz") ext = (name.replace(/\.gz$/i, "").match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
+    if (ext === "fa" || ext === "fna" || ext === "faa" || ext === "fasta") return "fasta";
+    if (ext === "fq" || ext === "fastq") return "fastq";
+    if (ext === "vcf") return "vcf";
+    if (ext === "bed") return "bed";
+    if (ext === "gff" || ext === "gff3" || ext === "gtf") return "gff";
+    if (ext === "csv") return "csv";
+    if (ext === "tsv") return "tsv";
+    if (ext === "sam") return "sam";
+    return null;
+  }
+
+  function detectFormat(name, text) {
+    var ext = (name.match(/\.([^.]+)$/) || [,"txt"])[1].toLowerCase();
+    if (ext === "fa" || ext === "fna" || ext === "faa") ext = "fasta";
+    if (ext === "fq") ext = "fastq";
+    if (ext === "gff3" || ext === "gtf") ext = "gff";
+
+    // Content sniff first (overrides wrong extensions)
+    var head = text.substring(0, 2000);
+    var firstLine = head.split("\n")[0] || "";
+
+    // Strong signatures (unique first chars / headers)
+    if (head.indexOf("##fileformat=VCF") !== -1) return "vcf";
+    if (head.indexOf("##gff-version") !== -1) return "gff";
+
+    // FASTA: starts with >
+    if (firstLine.charAt(0) === ">" && /^>[^\t]+/.test(firstLine)) return "fasta";
+
+    // FASTQ: starts with @ and has + separator line
+    if (firstLine.charAt(0) === "@" && head.indexOf("\n+\n") !== -1) return "fastq";
+
+    // SAM: starts with @HD/@SQ/@RG/@PG header, or first data line has 11+ tab fields
+    if (/^@(HD|SQ|RG|PG|CO)\t/m.test(head)) return "sam";
+    if (firstLine.charAt(0) !== "@" && firstLine.split("\t").length >= 11) {
+      // Verify SAM-like structure: col2=int(flag), col4=int(pos), col5=int(mapq)
+      var samParts = firstLine.split("\t");
+      if (!isNaN(parseInt(samParts[1])) && !isNaN(parseInt(samParts[3])) && !isNaN(parseInt(samParts[4]))) return "sam";
+    }
+
+    // GFF: 9 tab-separated columns, col4 and col5 are integers
+    var gffLines = head.split("\n").filter(function(l) { return l && l.charAt(0) !== "#"; });
+    if (gffLines.length > 0) {
+      var gp = gffLines[0].split("\t");
+      if (gp.length === 9 && !isNaN(parseInt(gp[3])) && !isNaN(parseInt(gp[4]))) return "gff";
+    }
+
+    // BED: 3+ tab columns, col2 and col3 are integers
+    if (/^\S+\t\d+\t\d+/m.test(head)) {
+      var bedLines = head.split("\n").filter(function(l) { return l && l.charAt(0) !== "#" && !l.startsWith("track") && !l.startsWith("browser"); });
+      if (bedLines.length > 0) {
+        var bp = bedLines[0].split("\t");
+        if (bp.length >= 3 && !isNaN(parseInt(bp[1])) && !isNaN(parseInt(bp[2]))) return "bed";
+      }
+    }
+
+    // If extension matches a known format, trust it (weaker signals)
+    if (FORMAT_MAP[ext]) return ext;
+
+    // CSV/TSV sniffing
+    if (firstLine.indexOf(",") !== -1 && firstLine.split(",").length > 2) return "csv";
+    if (firstLine.indexOf("\t") !== -1 && firstLine.split("\t").length > 2) return "tsv";
+
+    return "txt";
+  }
+
+  // Stage 3: Post-parse validation — check if parsed result looks reasonable
+  function validateParsed(result, name) {
+    var warnings = [];
+
+    if (result.rows.length === 0) {
+      warnings.push("No records parsed. The file may be empty or in an unexpected format.");
+    }
+
+    if (result.format === "fasta") {
+      // FASTA should have sequences. The column's place differs between DNA
+      // (after gc_pct) and protein tables, so it is found by name.
+      var seqCol = result.columns.indexOf("sequence");
+      if (result.rows.length > 0 && seqCol !== -1 && !result.rows[0][seqCol]) {
+        warnings.push("FASTA records found but sequences are empty.");
+      }
+    }
+
+    if (result.format === "fastq") {
+      // FASTQ should have quality strings matching sequence length
+      if (result.rows.length > 0) {
+        var seq = String(result.rows[0][3] || "");
+        var qual = String(result.rows[0][4] || "");
+        if (seq.length > 0 && qual.length > 0 && seq.length !== qual.length) {
+          warnings.push("Sequence and quality lengths don't match (seq=" + seq.length + ", qual=" + qual.length + "). File may be malformed.");
+        }
+      }
+    }
+
+    if (result.format === "vcf") {
+      // VCF should have the standard columns
+      if (result.columns.length < 8) {
+        warnings.push("VCF has fewer than 8 columns. Expected: CHROM, POS, ID, REF, ALT, QUAL, FILTER, INFO.");
+      }
+    }
+
+    if (result.format === "sam") {
+      // SAM should have 11 standard columns
+      if (result.rows.length > 0 && result.rows[0].length < 11) {
+        warnings.push("SAM records have fewer than 11 fields. File may be truncated or malformed.");
+      }
+    }
+
+    if (result.format === "bed") {
+      // BED: start should be < end
+      if (result.rows.length > 0) {
+        var badBed = result.rows.filter(function(r) { return r[1] > r[2]; });
+        if (badBed.length > 0) {
+          warnings.push(badBed.length + " regions have start > end. BED coordinates may be incorrect.");
+        }
+      }
+    }
+
+    // Check for very low parse rate (might be wrong format)
+    if (result.format !== "txt" && result.rows.length > 0) {
+      var approxLines = (result._rawLineCount || 0);
+      if (approxLines > 10 && result.rows.length < approxLines * 0.1) {
+        var hint = "Only " + result.rows.length + " records parsed from ~" + approxLines.toLocaleString() + " lines.";
+        if (result.format === "fasta") {
+          hint += " Each FASTA record spans multiple lines (header + sequence). This is normal for multi-line FASTA.";
+        } else if (result.format === "fastq") {
+          hint += " Each FASTQ record uses 4 lines. " + result.rows.length + " records = " + (result.rows.length * 4) + " lines expected.";
+        } else {
+          hint += " The file may be in a different format than detected (" + result.format + "). Try renaming with the correct extension.";
+        }
+        warnings.push(hint);
+      }
+    }
+
+    result.warnings = warnings;
+    return result;
+  }
+
+  // Detect whether sequences are protein or nucleotide.
+  // Sample up to 5 sequences; if >20% of residues are amino-acid-only
+  // (not in ATCGNUatcgnu), classify as protein.
+  function detectSeqType(records, nameHint) {
+    if (nameHint && /\.faa$/i.test(nameHint)) return "protein";
+    if (nameHint && /\.(fna|fnt)$/i.test(nameHint)) return "dna";
+    var sample = records.slice(0, 5);
+    var aaOnly = 0, total = 0;
+    for (var i = 0; i < sample.length; i++) {
+      var s = sample[i].sequence.toUpperCase();
+      for (var j = 0; j < Math.min(s.length, 200); j++) {
+        var c = s.charAt(j);
+        if (/[A-Z]/.test(c)) {
+          total++;
+          if ("DEFHIKLMPQRSVWY".indexOf(c) >= 0) aaOnly++;
+        }
+      }
+    }
+    return (total > 0 && aaOnly / total > 0.15) ? "protein" : "dna";
+  }
+
+  function parseFasta(text, nameHint) {
+    var records = [];
+    var lines = text.split("\n");
+    var header = "", seq = [];
+    function fastaGC(s) {
+      var gc = 0, total = 0;
+      for (var j = 0; j < s.length; j++) {
+        var ch = s.charCodeAt(j) | 32; // lowercase
+        if (ch === 97 || ch === 116 || ch === 99 || ch === 103) { total++; if (ch === 99 || ch === 103) gc++; }
+      }
+      return total > 0 ? Math.round(gc / total * 1000) / 10 : 0;
+    }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trimEnd();
+      if (line.charAt(0) === ">") {
+        if (header || seq.length) {
+          var s = seq.join("");
+          records.push({ id: header.split(/\s/)[0], description: header, sequence: s, length: s.length, gc: fastaGC(s) });
+        }
+        header = line.substring(1);
+        seq = [];
+      } else if (line) {
+        seq.push(line);
+      }
+    }
+    if (header || seq.length) {
+      var s = seq.join("");
+      records.push({ id: header.split(/\s/)[0], description: header, sequence: s, length: s.length, gc: fastaGC(s) });
+    }
+
+    var seqType = detectSeqType(records, nameHint);
+    var isProtein = seqType === "protein";
+
+    if (isProtein) {
+      return {
+        columns: ["id", "description", "length", "sequence"],
+        colTypes: ["str", "str", "num", "pseq"],
+        rows: records.map(function(r) { return [r.id, r.description, r.length, r.sequence]; }),
+        stats: proteinStats(records),
+        seqType: "protein"
+      };
+    }
+    return {
+      columns: ["id", "description", "length", "gc_pct", "sequence"],
+      colTypes: ["str", "str", "num", "num", "seq"],
+      rows: records.map(function(r) { return [r.id, r.description, r.length, r.gc, r.sequence]; }),
+      stats: fastaStats(records),
+      seqType: "dna"
+    };
+  }
+
+  function fastaStats(records) {
+    if (!records.length) return {};
+    var lens = records.map(function(r) { return r.length; });
+    var total = lens.reduce(function(a, b) { return a + b; }, 0);
+    var sorted = lens.slice().sort(function(a, b) { return b - a; });
+    var half = total / 2; var cum = 0; var n50 = 0;
+    for (var i = 0; i < sorted.length; i++) { cum += sorted[i]; if (cum >= half) { n50 = sorted[i]; break; } }
+    var gcCount = 0; var totalBp = 0;
+    records.forEach(function(r) {
+      for (var j = 0; j < r.sequence.length; j++) {
+        var c = r.sequence.charAt(j).toUpperCase();
+        if (c === "G" || c === "C") gcCount++;
+        if (c !== "N") totalBp++;
+      }
+    });
+    return {
+      "Sequences": records.length, "Total bp": total,
+      "Avg length": Math.round(total / records.length),
+      "Min length": sorted[sorted.length - 1], "Max length": sorted[0],
+      "N50": n50, "GC %": totalBp ? (gcCount / totalBp * 100).toFixed(1) + "%" : "N/A"
+    };
+  }
+
+  function proteinStats(records) {
+    if (!records.length) return {};
+    var lens = records.map(function(r) { return r.length; });
+    var total = lens.reduce(function(a, b) { return a + b; }, 0);
+    var sorted = lens.slice().sort(function(a, b) { return b - a; });
+    // Amino acid composition of first 10 sequences (sampled)
+    var aaCounts = {};
+    var sampleTotal = 0;
+    records.slice(0, 10).forEach(function(r) {
+      for (var j = 0; j < r.sequence.length; j++) {
+        var c = r.sequence.charAt(j).toUpperCase();
+        if (/[A-Z]/.test(c)) {
+          aaCounts[c] = (aaCounts[c] || 0) + 1;
+          sampleTotal++;
+        }
+      }
+    });
+    // Most abundant amino acids
+    var topAA = Object.entries(aaCounts).sort(function(a, b) { return b[1] - a[1]; }).slice(0, 5)
+      .map(function(e) { return e[0] + " " + (e[1] / sampleTotal * 100).toFixed(1) + "%"; }).join(", ");
+    return {
+      "Sequences": records.length, "Total residues": total,
+      "Avg length": Math.round(total / records.length),
+      "Min length": sorted[sorted.length - 1], "Max length": sorted[0],
+      "Type": "Protein", "Top residues": topAA
+    };
+  }
+
+  // Counts every k-mer made only of A, C, G and T (so k-mers with N or other
+  // codes are skipped), across all sequences.
+  function countKmers(sequences, k) {
+    var counts = {};
+    var total = 0;
+    (sequences || []).forEach(function(seq) {
+      if (!seq) return;
+      var s = seq.toUpperCase();
+      for (var i = 0; i <= s.length - k; i++) {
+        var kmer = s.substring(i, i + k);
+        if (/^[ACGT]+$/.test(kmer)) {
+          counts[kmer] = (counts[kmer] || 0) + 1;
+          total++;
+        }
+      }
+    });
+    return { counts: counts, total: total };
+  }
+
+  // GC percentage in windows of `windowSize` bases, about 200 windows along the
+  // sequence. Windows with no A, C, G, T or U are left out. Sequences shorter
+  // than two windows give no points.
+  function gcWindowPoints(seq, windowSize) {
+    var points = [];
+    if (!seq || seq.length < windowSize * 2) return points;
+    var step = Math.max(1, Math.floor(seq.length / 200)); // sample ~200 points
+    for (var i = 0; i <= seq.length - windowSize; i += step) {
+      var gc = 0, total = 0;
+      for (var j = i; j < i + windowSize; j++) {
+        var c = seq.charCodeAt(j) | 32;
+        if (c === 103 || c === 99) { gc++; total++; }
+        else if (c === 97 || c === 116 || c === 117) { total++; }
+      }
+      if (total > 0) points.push({ x: i, y: (gc / total) * 100 });
+    }
+    return points;
+  }
+
+  // Accessions typed for an NCBI or UniProt fetch: separated by commas, spaces
+  // or new lines.
+  function parseAccessions(input) {
+    return String(input || "").split(/[,\s\n]+/).map(function(s) { return s.trim(); }).filter(Boolean);
+  }
+
+  // AllOrigins, the public proxy BioPeek offers (never uses on its own) for
+  // links whose server does not let web pages read them.
+  function proxyUrl(url) {
+    return "https://api.allorigins.win/raw?url=" + encodeURIComponent(url);
+  }
+
+  // Whether a link has a query string, which in signed or private links often
+  // holds an access token: BioPeek says so before the link goes to a proxy.
+  function linkCarriesQuery(url) {
+    try { return new URL(url).search.length > 1; } catch (e) { return String(url).indexOf("?") !== -1; }
+  }
+
+  var core = {
+    proxyUrl: proxyUrl,
+    linkCarriesQuery: linkCarriesQuery,
+    expandIUPAC: expandIUPAC,
+    validateParsed: validateParsed,
+    safeMin: safeMin,
+    safeMax: safeMax,
+    detectFormatFromName: detectFormatFromName,
+    detectFormat: detectFormat,
+    detectSeqType: detectSeqType,
+    parseFasta: parseFasta,
+    fastaStats: fastaStats,
+    proteinStats: proteinStats,
+    countKmers: countKmers,
+    gcWindowPoints: gcWindowPoints,
+    parseAccessions: parseAccessions,
+    IUPAC_MAP: IUPAC_MAP,
+    FORMAT_MAP: FORMAT_MAP
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = core;
+  else root.BioPeekCore = core;
+})(typeof globalThis !== "undefined" ? globalThis : this);

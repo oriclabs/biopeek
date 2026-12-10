@@ -16,6 +16,7 @@ await rm(dist, { recursive: true, force: true });
 const web = path.join(dist, "web");
 await copyTree(path.join(src, "web"), web);
 await copyFile(path.join(src, "viewer.js"), path.join(web, "viewer.js"));
+await copyFile(path.join(src, "viewer-core.js"), path.join(web, "viewer-core.js"));
 await copyTree(path.join(src, "extension", "common", "wasm"), path.join(web, "wasm"));
 
 for (const browser of ["chrome", "firefox", "edge"]) {
@@ -23,6 +24,7 @@ for (const browser of ["chrome", "firefox", "edge"]) {
   const out = path.join(dist, "extension", browser);
   await copyTree(path.join(src, "extension", "common"), out);
   await copyFile(path.join(src, "viewer.js"), path.join(out, "viewer.js"));
+  await copyFile(path.join(src, "viewer-core.js"), path.join(out, "viewer-core.js"));
   await copyTree(path.join(src, "extension", "platform", platform), out);
 }
 

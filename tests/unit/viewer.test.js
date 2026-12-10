@@ -1,646 +1,175 @@
-// BioPeek Viewer — Unit tests
-// Tests pure logic functions extracted from viewer.js
-// Run with: node --test viewer.test.js
+// BioPeek viewer: unit tests of the code the viewer runs. The parsing,
+// detection and statistics functions live in src/viewer-core.js, which the
+// viewer loads before viewer.js; these tests require that same file.
+// Run with: node --test tests/unit/viewer.test.js
 
-const { test } = require('node:test');
-const assert = require('node:assert');
+const { test } = require("node:test");
+const assert = require("node:assert");
+const core = require("../../src/viewer-core.js");
 
-// ══════════════════════════════════════════════════════════════════════
-// 1. IUPAC Motif Expansion
-// ══════════════════════════════════════════════════════════════════════
+// ── IUPAC motif expansion ───────────────────────────────────────────────
 
-const IUPAC_MAP = {
-  R: "[AG]", Y: "[CT]", S: "[GC]", W: "[AT]", K: "[GT]", M: "[AC]",
-  B: "[CGT]", D: "[AGT]", H: "[ACT]", V: "[ACG]", N: "[ACGT]"
-};
+test("IUPAC: TATAWR expands to TATA[AT][AG]", () => {
+  assert.strictEqual(core.expandIUPAC("TATAWR"), "TATA[AT][AG]");
+});
 
-function expandIUPAC(pattern) {
-  if (/^[ATCGURYSWKMBDHVNatcguryswkmbdhvn]+$/.test(pattern)) {
-    return pattern.split("").map(function(c) {
-      return IUPAC_MAP[c.toUpperCase()] || c;
-    }).join("");
+test("IUPAC: CANNTG expands every N", () => {
+  assert.strictEqual(core.expandIUPAC("CANNTG"), "CA[ACGT][ACGT]TG");
+});
+
+test("IUPAC: plain ACGT is unchanged", () => {
+  assert.strictEqual(core.expandIUPAC("ATCGATCG"), "ATCGATCG");
+});
+
+test("IUPAC: a regular expression is passed through", () => {
+  assert.strictEqual(core.expandIUPAC("GA[AT]+C"), "GA[AT]+C");
+});
+
+test("IUPAC: lowercase codes expand", () => {
+  assert.strictEqual(core.expandIUPAC("tataw"), "tata[AT]");
+});
+
+test("IUPAC: every ambiguity code has its bases", () => {
+  for (const [code, bases] of Object.entries(core.IUPAC_MAP)) {
+    assert.strictEqual(core.expandIUPAC(code), bases);
   }
-  return pattern;
-}
-
-test('IUPAC — TATAWR expands to TATA[AT][AG]', () => {
-  assert.strictEqual(expandIUPAC('TATAWR'), 'TATA[AT][AG]');
 });
 
-test('IUPAC — CANNTG expands correctly', () => {
-  assert.strictEqual(expandIUPAC('CANNTG'), 'CA[ACGT][ACGT]TG');
-});
+// ── Format detection ────────────────────────────────────────────────────
 
-test('IUPAC — pure ATCG unchanged', () => {
-  assert.strictEqual(expandIUPAC('ATCGATCG'), 'ATCGATCG');
-});
-
-test('IUPAC — single N expands', () => {
-  assert.strictEqual(expandIUPAC('N'), '[ACGT]');
-});
-
-test('IUPAC — regex pattern passed through', () => {
-  assert.strictEqual(expandIUPAC('ATG[CG]{3}'), 'ATG[CG]{3}');
-});
-
-test('IUPAC — empty string', () => {
-  assert.strictEqual(expandIUPAC(''), '');
-});
-
-test('IUPAC — lowercase input', () => {
-  const result = expandIUPAC('tatawr');
-  assert.ok(result.includes('[AT]'));
-  assert.ok(result.includes('[AG]'));
-});
-
-test('IUPAC — all ambiguity codes', () => {
-  const result = expandIUPAC('RYSWKMBDHVN');
-  assert.ok(result.includes('[AG]'));
-  assert.ok(result.includes('[CT]'));
-  assert.ok(result.includes('[GC]'));
-  assert.ok(result.includes('[AT]'));
-  assert.ok(result.includes('[GT]'));
-  assert.ok(result.includes('[AC]'));
-  assert.ok(result.includes('[CGT]'));
-  assert.ok(result.includes('[AGT]'));
-  assert.ok(result.includes('[ACT]'));
-  assert.ok(result.includes('[ACG]'));
-  assert.ok(result.includes('[ACGT]'));
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 2. Format Detection from Name
-// ══════════════════════════════════════════════════════════════════════
-
-function detectFormatFromName(name) {
-  var ext = (name.match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
-  if (ext === "gz") ext = (name.replace(/\.gz$/i, "").match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
-  if (ext === "fa" || ext === "fna" || ext === "faa" || ext === "fasta") return "fasta";
-  if (ext === "fq" || ext === "fastq") return "fastq";
-  if (ext === "vcf") return "vcf";
-  if (ext === "bed") return "bed";
-  if (ext === "gff" || ext === "gff3" || ext === "gtf") return "gff";
-  if (ext === "csv") return "csv";
-  if (ext === "tsv") return "tsv";
-  if (ext === "sam") return "sam";
-  return null;
-}
-
-test('format — .fasta', () => assert.strictEqual(detectFormatFromName('test.fasta'), 'fasta'));
-test('format — .fa', () => assert.strictEqual(detectFormatFromName('test.fa'), 'fasta'));
-test('format — .fna', () => assert.strictEqual(detectFormatFromName('test.fna'), 'fasta'));
-test('format — .faa (protein)', () => assert.strictEqual(detectFormatFromName('test.faa'), 'fasta'));
-test('format — .fastq', () => assert.strictEqual(detectFormatFromName('test.fastq'), 'fastq'));
-test('format — .fq', () => assert.strictEqual(detectFormatFromName('test.fq'), 'fastq'));
-test('format — .vcf', () => assert.strictEqual(detectFormatFromName('test.vcf'), 'vcf'));
-test('format — .bed', () => assert.strictEqual(detectFormatFromName('test.bed'), 'bed'));
-test('format — .gff', () => assert.strictEqual(detectFormatFromName('test.gff'), 'gff'));
-test('format — .gff3', () => assert.strictEqual(detectFormatFromName('test.gff3'), 'gff'));
-test('format — .gtf', () => assert.strictEqual(detectFormatFromName('test.gtf'), 'gff'));
-test('format — .csv', () => assert.strictEqual(detectFormatFromName('test.csv'), 'csv'));
-test('format — .tsv', () => assert.strictEqual(detectFormatFromName('test.tsv'), 'tsv'));
-test('format — .sam', () => assert.strictEqual(detectFormatFromName('test.sam'), 'sam'));
-test('format — .vcf.gz strips gz', () => assert.strictEqual(detectFormatFromName('test.vcf.gz'), 'vcf'));
-test('format — .fastq.gz strips gz', () => assert.strictEqual(detectFormatFromName('test.fastq.gz'), 'fastq'));
-test('format — .txt returns null', () => assert.strictEqual(detectFormatFromName('test.txt'), null));
-test('format — no extension returns null', () => assert.strictEqual(detectFormatFromName('noext'), null));
-
-// ══════════════════════════════════════════════════════════════════════
-// 3. K-mer Counting
-// ══════════════════════════════════════════════════════════════════════
-
-function countKmers(sequences, k) {
-  var counts = {};
-  var total = 0;
-  sequences.forEach(function(seq) {
-    if (!seq) return;
-    var s = seq.toUpperCase();
-    for (var i = 0; i <= s.length - k; i++) {
-      var kmer = s.substring(i, i + k);
-      if (/^[ACGT]+$/.test(kmer)) { counts[kmer] = (counts[kmer] || 0) + 1; total++; }
-    }
-  });
-  return { counts, total };
-}
-
-test('kmer — counts 4-mers correctly', () => {
-  const r = countKmers(['ATCGATCG'], 4);
-  assert.strictEqual(r.counts['ATCG'], 2);
-  assert.strictEqual(r.counts['TCGA'], 1);
-  assert.strictEqual(r.counts['CGAT'], 1);
-  assert.strictEqual(r.counts['GATC'], 1);
-});
-
-test('kmer — skips N-containing kmers', () => {
-  const r = countKmers(['ATCNATCG'], 4);
-  assert.strictEqual(r.counts['ATCN'], undefined);
-  assert.strictEqual(r.counts['ATCG'], 1);
-});
-
-test('kmer — handles empty input', () => {
-  const r = countKmers([], 4);
-  assert.strictEqual(r.total, 0);
-});
-
-test('kmer — handles short sequence', () => {
-  const r = countKmers(['AT'], 4);
-  assert.strictEqual(r.total, 0);
-});
-
-test('kmer — multiple sequences', () => {
-  const r = countKmers(['ATCG', 'ATCG'], 4);
-  assert.strictEqual(r.counts['ATCG'], 2);
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 4. GC Sliding Window
-// ══════════════════════════════════════════════════════════════════════
-
-function gcSlidingWindow(seq, windowSize) {
-  if (!seq || seq.length < windowSize) return [];
-  var points = [];
-  for (var i = 0; i <= seq.length - windowSize; i += Math.max(1, Math.floor(seq.length / 200))) {
-    var gc = 0, total = 0;
-    for (var j = i; j < i + windowSize; j++) {
-      var c = seq.charAt(j).toUpperCase();
-      if (c === 'G' || c === 'C') { gc++; total++; }
-      else if (c === 'A' || c === 'T') { total++; }
-    }
-    if (total > 0) points.push({ x: i, y: (gc / total) * 100 });
+test("format from name: extensions and .gz", () => {
+  const cases = {
+    "a.fasta": "fasta", "a.fa": "fasta", "a.fna": "fasta", "a.faa": "fasta",
+    "a.fastq": "fastq", "a.fq": "fastq", "a.vcf": "vcf", "a.bed": "bed",
+    "a.gff": "gff", "a.gff3": "gff", "a.gtf": "gff", "a.csv": "csv", "a.tsv": "tsv",
+    "a.sam": "sam", "a.vcf.gz": "vcf", "a.fastq.gz": "fastq", "a.txt": null, "noext": null
+  };
+  for (const [name, format] of Object.entries(cases)) {
+    assert.strictEqual(core.detectFormatFromName(name), format, name);
   }
-  return points;
-}
-
-test('gc window — returns points for long sequence', () => {
-  const seq = 'ATCGATCGATCG'.repeat(20);  // 240bp
-  const points = gcSlidingWindow(seq, 100);
-  assert.ok(points.length > 0);
-  assert.ok(points[0].y === 50);  // ATCG is 50% GC
 });
 
-test('gc window — too short returns empty', () => {
-  assert.deepStrictEqual(gcSlidingWindow('ATCG', 100), []);
+test("format from content overrides a wrong extension", () => {
+  assert.strictEqual(core.detectFormat("reads.txt", "@r1\nACGT\n+\nIIII\n"), "fastq");
+  assert.strictEqual(core.detectFormat("calls.txt", "##fileformat=VCFv4.2\n#CHROM\tPOS\n"), "vcf");
+  assert.strictEqual(core.detectFormat("seqs.txt", ">chr1 test\nACGT\n"), "fasta");
+  assert.strictEqual(core.detectFormat("notes.txt", "just some words\n"), "txt");
 });
 
-test('gc window — null input', () => {
-  assert.deepStrictEqual(gcSlidingWindow(null, 100), []);
-});
-
-test('gc window — 100% GC', () => {
-  const seq = 'GCGCGCGCGC'.repeat(30);
-  const points = gcSlidingWindow(seq, 100);
-  assert.ok(points.length > 0);
-  assert.strictEqual(points[0].y, 100);
-});
-
-test('gc window — 0% GC', () => {
-  const seq = 'ATATATATAT'.repeat(30);
-  const points = gcSlidingWindow(seq, 100);
-  assert.ok(points.length > 0);
-  assert.strictEqual(points[0].y, 0);
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 5. FASTA Parser Logic
-// ══════════════════════════════════════════════════════════════════════
-
-function parseFastaText(text) {
-  var records = [];
-  var lines = text.split("\n");
-  var header = "", seq = [];
-  for (var i = 0; i < lines.length; i++) {
-    var line = lines[i].trimEnd();
-    if (line.charAt(0) === ">") {
-      if (header || seq.length) {
-        var s = seq.join("");
-        records.push({ id: header.split(/\s/)[0], sequence: s, length: s.length });
-      }
-      header = line.substring(1);
-      seq = [];
-    } else if (line) {
-      seq.push(line);
-    }
+test("every detected format has an icon and colour", () => {
+  for (const format of ["fasta", "fastq", "vcf", "bed", "gff", "csv", "tsv", "sam", "txt"]) {
+    assert.ok(core.FORMAT_MAP[format] && core.FORMAT_MAP[format].color, format);
   }
-  if (header || seq.length) {
-    var s = seq.join("");
-    records.push({ id: header.split(/\s/)[0], sequence: s, length: s.length });
-  }
-  return records;
-}
-
-test('fasta — parses single record', () => {
-  const r = parseFastaText('>seq1 desc\nATCG\nGCTA');
-  assert.strictEqual(r.length, 1);
-  assert.strictEqual(r[0].id, 'seq1');
-  assert.strictEqual(r[0].sequence, 'ATCGGCTA');
-  assert.strictEqual(r[0].length, 8);
 });
 
-test('fasta — parses multiple records', () => {
-  const r = parseFastaText('>a\nATCG\n>b\nGCTA');
-  assert.strictEqual(r.length, 2);
-  assert.strictEqual(r[0].id, 'a');
-  assert.strictEqual(r[1].id, 'b');
+// ── FASTA parsing ───────────────────────────────────────────────────────
+
+test("FASTA: records, multi-line sequences and GC%", () => {
+  const parsed = core.parseFasta(">seq1 first\nACGG\nCC\n>seq2\nAATT\n");
+  assert.deepStrictEqual(parsed.columns, ["id", "description", "length", "gc_pct", "sequence"]);
+  assert.deepStrictEqual(parsed.rows, [
+    ["seq1", "seq1 first", 6, 83.3, "ACGGCC"],
+    ["seq2", "seq2", 4, 0, "AATT"]
+  ]);
+  assert.strictEqual(parsed.seqType, "dna");
 });
 
-test('fasta — empty input', () => {
-  assert.strictEqual(parseFastaText('').length, 0);
+test("FASTA: Windows line endings and a missing final newline", () => {
+  const parsed = core.parseFasta(">a\r\nACGT\r\n>b\r\nGG");
+  assert.deepStrictEqual(parsed.rows.map((r) => r[4]), ["ACGT", "GG"]);
 });
 
-test('fasta — multi-line sequence joined', () => {
-  const r = parseFastaText('>x\nAT\nCG\nGC\nTA');
-  assert.strictEqual(r[0].sequence, 'ATCGGCTA');
+test("FASTA: empty input gives no records", () => {
+  assert.strictEqual(core.parseFasta("").rows.length, 0);
 });
 
-test('fasta — handles trailing newline', () => {
-  const r = parseFastaText('>x\nATCG\n');
-  assert.strictEqual(r.length, 1);
-  assert.strictEqual(r[0].sequence, 'ATCG');
+test("FASTA: proteins are recognised and get protein columns", () => {
+  const parsed = core.parseFasta(">sp|P69905|HBA_HUMAN\nMVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF\n");
+  assert.strictEqual(parsed.seqType, "protein");
+  assert.deepStrictEqual(parsed.columns, ["id", "description", "length", "sequence"]);
 });
 
-// ══════════════════════════════════════════════════════════════════════
-// 6. Validation Messages
-// ══════════════════════════════════════════════════════════════════════
+// ── Checks after parsing ────────────────────────────────────────────────
 
-test('validation — FASTA low parse rate explains multi-line', () => {
-  const rows = new Array(356);
-  const rawLines = 49999;
-  const format = "fasta";
-  var hint = "Only " + rows.length + " records parsed from ~" + rawLines + " lines.";
-  if (format === "fasta") hint += " Each FASTA record spans multiple lines (header + sequence). This is normal for multi-line FASTA.";
-  assert.ok(hint.includes('normal for multi-line FASTA'));
+test("checks: a FASTA record with 0% GC is not reported as empty", () => {
+  const parsed = core.parseFasta(">polyA\nAAAAAAAA\n");
+  parsed.format = "fasta";
+  assert.deepStrictEqual(core.validateParsed(parsed, "polyA.fa").warnings, []);
 });
 
-test('validation — FASTQ explains 4-line records', () => {
-  const rows = new Array(1000);
-  const format = "fastq";
-  var hint = "Only " + rows.length + " records.";
-  if (format === "fastq") hint += " Each FASTQ record uses 4 lines. " + rows.length + " records = " + (rows.length * 4) + " lines expected.";
-  assert.ok(hint.includes('4000 lines expected'));
+test("checks: a FASTA record with no sequence is reported", () => {
+  const parsed = core.parseFasta(">empty\n>next\nACGT\n");
+  parsed.format = "fasta";
+  assert.match(core.validateParsed(parsed, "x.fa").warnings.join(" "), /sequences are empty/);
 });
 
-// ══════════════════════════════════════════════════════════════════════
-// 7. Streaming Mode Constants
-// ══════════════════════════════════════════════════════════════════════
-
-test('streaming — threshold is 10MB', () => {
-  const STREAM_THRESHOLD = 10 * 1024 * 1024;
-  assert.strictEqual(STREAM_THRESHOLD, 10485760);
+test("checks: few records from many lines explains multi-line FASTA", () => {
+  const result = { format: "fasta", columns: ["id", "sequence"], rows: new Array(356).fill(["a", "ACGT"]), _rawLineCount: 49999 };
+  assert.match(core.validateParsed(result, "x.fa").warnings.join(" "), /normal for multi-line FASTA/);
 });
 
-test('streaming — chunk size is 2MB', () => {
-  const STREAM_CHUNK = 2 * 1024 * 1024;
-  assert.strictEqual(STREAM_CHUNK, 2097152);
+test("checks: FASTQ explains its 4-line records", () => {
+  const result = { format: "fastq", columns: [], rows: new Array(1000).fill(["r", 4, 40, "ACGT", "IIII"]), _rawLineCount: 50000 };
+  assert.match(core.validateParsed(result, "x.fq").warnings.join(" "), /4000 lines expected/);
 });
 
-test('streaming — page size is 500', () => {
-  const STREAM_PAGE = 500;
-  assert.strictEqual(STREAM_PAGE, 500);
+test("checks: FASTQ sequence and quality of different lengths", () => {
+  const result = { format: "fastq", columns: [], rows: [["r", 4, 40, "ACGT", "III"]] };
+  assert.match(core.validateParsed(result, "x.fq").warnings.join(" "), /seq=4, qual=3/);
 });
 
-// ══════════════════════════════════════════════════════════════════════
-// 8. Color Toggle State
-// ══════════════════════════════════════════════════════════════════════
+// ── Sequence statistics ─────────────────────────────────────────────────
 
-test('color toggle — default is on', () => {
-  // localStorage.getItem returns null when not set, !== "0" is true
-  const enabled = null !== "0";
-  assert.strictEqual(enabled, true);
+test("k-mers: counts 4-mers and skips those with N", () => {
+  const { counts, total } = core.countKmers(["ACGTNACGT"], 4);
+  assert.deepStrictEqual(counts, { ACGT: 2 });
+  assert.strictEqual(total, 2);
 });
 
-test('color toggle — "0" means off', () => {
-  const enabled = "0" !== "0";
-  assert.strictEqual(enabled, false);
+test("k-mers: several sequences, lowercase, empty and missing entries", () => {
+  const { counts, total } = core.countKmers(["acgt", "", null, "ACGTA"], 4);
+  assert.deepStrictEqual(counts, { ACGT: 2, CGTA: 1 });
+  assert.strictEqual(total, 3);
+  assert.strictEqual(core.countKmers([], 4).total, 0);
 });
 
-test('color toggle — "1" means on', () => {
-  const enabled = "1" !== "0";
-  assert.strictEqual(enabled, true);
+test("GC windows: 100% and 0% GC", () => {
+  assert.ok(core.gcWindowPoints("GC".repeat(150), 100).every((p) => p.y === 100));
+  assert.ok(core.gcWindowPoints("AT".repeat(150), 100).every((p) => p.y === 0));
 });
 
-// ══════════════════════════════════════════════════════════════════════
-// 9. Fetch Timeout
-// ══════════════════════════════════════════════════════════════════════
-
-test('fetch timeout — AbortController exists', () => {
-  assert.ok(typeof AbortController !== 'undefined');
+test("GC windows: about 200 points along a long sequence", () => {
+  const points = core.gcWindowPoints("ACGT".repeat(2500), 100);
+  assert.ok(points.length > 150 && points.length <= 201, String(points.length));
+  assert.strictEqual(points[0].x, 0);
+  assert.strictEqual(points[0].y, 50);
 });
 
-// ══════════════════════════════════════════════════════════════════════
-// 10. Batch Accession Parsing
-// ══════════════════════════════════════════════════════════════════════
-
-function parseAccessions(input) {
-  return input.split(/[,\s\n]+/).map(s => s.trim()).filter(Boolean);
-}
-
-test('batch — comma separated', () => {
-  assert.deepStrictEqual(parseAccessions('NM_007294, NC_000017, NP_009225'), ['NM_007294', 'NC_000017', 'NP_009225']);
+test("GC windows: too short or missing sequences give none", () => {
+  assert.deepStrictEqual(core.gcWindowPoints("ACGT".repeat(10), 100), []);
+  assert.deepStrictEqual(core.gcWindowPoints(null, 100), []);
 });
 
-test('batch — space separated', () => {
-  assert.deepStrictEqual(parseAccessions('NM_007294 NC_000017'), ['NM_007294', 'NC_000017']);
+test("safeMin and safeMax: normal, empty and very large arrays", () => {
+  assert.strictEqual(core.safeMin([3, -7, 5]), -7);
+  assert.strictEqual(core.safeMax([3, -7, 5]), 5);
+  assert.strictEqual(core.safeMin([]), 0);
+  assert.strictEqual(core.safeMax([]), 0);
+  const large = Array.from({ length: 200000 }, (_, i) => i);
+  assert.strictEqual(core.safeMax(large), 199999);
 });
 
-test('batch — newline separated', () => {
-  assert.deepStrictEqual(parseAccessions('NM_007294\nNC_000017'), ['NM_007294', 'NC_000017']);
+// ── Fetching by accession and link ──────────────────────────────────────
+
+test("accessions: commas, spaces and new lines", () => {
+  assert.deepStrictEqual(core.parseAccessions("NM_000546, NP_000537\nP04637  Q9Y6K9"), ["NM_000546", "NP_000537", "P04637", "Q9Y6K9"]);
+  assert.deepStrictEqual(core.parseAccessions("NM_000546"), ["NM_000546"]);
+  assert.deepStrictEqual(core.parseAccessions("  "), []);
 });
 
-test('batch — single accession', () => {
-  assert.deepStrictEqual(parseAccessions('NM_007294'), ['NM_007294']);
-});
-
-test('batch — empty input', () => {
-  assert.deepStrictEqual(parseAccessions(''), []);
-});
-
-test('batch — mixed separators', () => {
-  assert.deepStrictEqual(parseAccessions('NM_007294, NC_000017\nNP_009225 P38398'), ['NM_007294', 'NC_000017', 'NP_009225', 'P38398']);
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 11. Chromosome Multi-Select Filter
-// ══════════════════════════════════════════════════════════════════════
-
-test('chrom filter — add first', () => {
-  var colFilters = {};
-  colFilters[0] = new Set(['chr1']);
-  assert.ok(colFilters[0].has('chr1'));
-  assert.strictEqual(colFilters[0].size, 1);
-});
-
-test('chrom filter — add second', () => {
-  var colFilters = {};
-  colFilters[0] = new Set(['chr1']);
-  colFilters[0].add('chr2');
-  assert.ok(colFilters[0].has('chr1'));
-  assert.ok(colFilters[0].has('chr2'));
-  assert.strictEqual(colFilters[0].size, 2);
-});
-
-test('chrom filter — remove one', () => {
-  var colFilters = {};
-  colFilters[0] = new Set(['chr1', 'chr2']);
-  colFilters[0].delete('chr1');
-  assert.ok(!colFilters[0].has('chr1'));
-  assert.ok(colFilters[0].has('chr2'));
-});
-
-test('chrom filter — remove last clears', () => {
-  var colFilters = {};
-  colFilters[0] = new Set(['chr1']);
-  colFilters[0].delete('chr1');
-  if (colFilters[0].size === 0) delete colFilters[0];
-  assert.strictEqual(colFilters[0], undefined);
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 12. Filter Cache Key
-// ══════════════════════════════════════════════════════════════════════
-
-test('cache key — includes Set values', () => {
-  var colFilters = { 0: new Set(['chr1', 'chr2']) };
-  var cfKey = Object.keys(colFilters).map(function(k) {
-    return k + ":" + Array.from(colFilters[k]).sort().join("+");
-  }).join(",");
-  assert.strictEqual(cfKey, '0:chr1+chr2');
-});
-
-test('cache key — different values different key', () => {
-  var k1 = '0:chr1';
-  var k2 = '0:chr1+chr2';
-  assert.notStrictEqual(k1, k2);
-});
-
-test('cache key — empty filters', () => {
-  var colFilters = {};
-  var cfKey = Object.keys(colFilters).map(function(k) {
-    return k + ":" + Array.from(colFilters[k]).sort().join("+");
-  }).join(",");
-  assert.strictEqual(cfKey, '');
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 13. safeMin / safeMax (replaces Math.min/max.apply)
-// ══════════════════════════════════════════════════════════════════════
-
-function safeMin(arr) { var m = Infinity; for (var i = 0; i < arr.length; i++) { if (arr[i] < m) m = arr[i]; } return m === Infinity ? 0 : m; }
-function safeMax(arr) { var m = -Infinity; for (var i = 0; i < arr.length; i++) { if (arr[i] > m) m = arr[i]; } return m === -Infinity ? 0 : m; }
-
-test('safeMin — normal array', () => {
-  assert.strictEqual(safeMin([5, 3, 8, 1, 9]), 1);
-});
-
-test('safeMax — normal array', () => {
-  assert.strictEqual(safeMax([5, 3, 8, 1, 9]), 9);
-});
-
-test('safeMin — empty array returns 0', () => {
-  assert.strictEqual(safeMin([]), 0);
-});
-
-test('safeMax — empty array returns 0', () => {
-  assert.strictEqual(safeMax([]), 0);
-});
-
-test('safeMin — single element', () => {
-  assert.strictEqual(safeMin([42]), 42);
-});
-
-test('safeMax — large array (would crash Math.max.apply)', () => {
-  var arr = [];
-  for (var i = 0; i < 50000; i++) arr.push(Math.random() * 100);
-  arr.push(999);
-  assert.strictEqual(safeMax(arr), 999);
-});
-
-test('safeMin — negative values', () => {
-  assert.strictEqual(safeMin([-5, -3, -8, -1]), -8);
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 14. Heatmap Auto-Compute (string columns with numbers)
-// ══════════════════════════════════════════════════════════════════════
-
-test('heatmap — parseFloat on string values', () => {
-  var vals = ["42", "3.14", "100", "abc", ""];
-  var nums = vals.map(v => parseFloat(v)).filter(v => !isNaN(v));
-  assert.strictEqual(nums.length, 3);
-  assert.strictEqual(nums[0], 42);
-  assert.strictEqual(nums[1], 3.14);
-});
-
-test('heatmap — >50% numeric threshold', () => {
-  var values = ["1", "2", "3", "abc", "def"];
-  var count = values.length;
-  var numCount = values.filter(v => !isNaN(parseFloat(v))).length;
-  assert.ok(numCount / count > 0.5); // 3/5 = 60%
-});
-
-test('heatmap — <50% numeric rejects', () => {
-  var values = ["abc", "def", "ghi", "1", "2"];
-  var count = values.length;
-  var numCount = values.filter(v => !isNaN(parseFloat(v)) && v.trim() !== "").length;
-  assert.ok(numCount / count <= 0.5); // 2/5 = 40%
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 15. HTML Export Limits
-// ══════════════════════════════════════════════════════════════════════
-
-test('html export — caps at 10K rows', () => {
-  var HTML_EXPORT_MAX = 10000;
-  var rows = new Array(50000);
-  var pageRows = rows.length > HTML_EXPORT_MAX ? rows.slice(0, HTML_EXPORT_MAX) : rows;
-  assert.strictEqual(pageRows.length, 10000);
-});
-
-test('html export — small file not capped', () => {
-  var HTML_EXPORT_MAX = 10000;
-  var rows = new Array(500);
-  var pageRows = rows.length > HTML_EXPORT_MAX ? rows.slice(0, HTML_EXPORT_MAX) : rows;
-  assert.strictEqual(pageRows.length, 500);
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 16. Null Row Guard (streaming/k-mer)
-// ══════════════════════════════════════════════════════════════════════
-
-test('kmer — null/undefined rows filtered', () => {
-  var rows = [null, undefined, "ATCG", "", "GCTA"];
-  var seqs = rows.map(r => r && r ? r : "").filter(Boolean);
-  assert.strictEqual(seqs.length, 2);
-});
-
-test('heatmap — null row skipped', () => {
-  var row = null;
-  var v = row ? row[0] : null;
-  assert.strictEqual(v, null);
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 17. Division by Zero Guards
-// ══════════════════════════════════════════════════════════════════════
-
-test('heatmap ratio — zero range handled', () => {
-  var min = 5, max = 5, val = 5;
-  var range = max - min || 1;
-  var ratio = Math.max(0, Math.min(1, (val - min) / range));
-  assert.strictEqual(ratio, 0);
-  assert.strictEqual(range, 1);
-});
-
-test('percentage — zero total handled', () => {
-  var count = 0, total = 0;
-  var pct = total > 0 ? (count / total * 100).toFixed(1) : "0.0";
-  assert.strictEqual(pct, "0.0");
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 18. Heatmap Auto-Detect (mixed string/number columns)
-// ══════════════════════════════════════════════════════════════════════
-
-test('heatmap auto-detect — CSV string numbers detected', () => {
-  var rows = [["42"], ["3.14"], ["100"], ["abc"], ["50"]];
-  var vals = [];
-  rows.forEach(function(r) {
-    var n = parseFloat(r[0]);
-    if (!isNaN(n)) vals.push(n);
-  });
-  // 4/5 = 80% > 30% threshold
-  assert.ok(vals.length / rows.length > 0.3);
-  assert.strictEqual(vals.length, 4);
-});
-
-test('heatmap auto-detect — all text rejected', () => {
-  var rows = [["abc"], ["def"], ["ghi"], ["jkl"]];
-  var vals = [];
-  rows.forEach(function(r) {
-    var n = parseFloat(r[0]);
-    if (!isNaN(n)) vals.push(n);
-  });
-  assert.strictEqual(vals.length, 0);
-});
-
-test('heatmap auto-detect — uniform values rejected (min === max)', () => {
-  var vals = [5, 5, 5, 5, 5];
-  var min = safeMin(vals), max = safeMax(vals);
-  assert.strictEqual(min === max, true);
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 19. Screenshot Color Toggle
-// ══════════════════════════════════════════════════════════════════════
-
-test('screenshot — color toggle off renders plain text', () => {
-  var seqColorEnabled = false;
-  var val = "ATCGATCG";
-  // When off, should render as single fillText, not per-char
-  assert.strictEqual(seqColorEnabled, false);
-  assert.ok(val.length > 0);
-});
-
-test('screenshot — color toggle on renders per-base', () => {
-  var seqColorEnabled = true;
-  var ntColors = { A: "#34d399", T: "#f87171", C: "#60a5fa", G: "#fbbf24" };
-  var base = "A";
-  assert.strictEqual(ntColors[base], "#34d399");
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 20. Version Update Banner
-// ══════════════════════════════════════════════════════════════════════
-
-test('version banner — new user no banner', () => {
-  var lastSeenVersion = null;
-  var isReturningUser = false;
-  var show = lastSeenVersion !== "1.3.0" && isReturningUser;
-  assert.strictEqual(show, false);
-});
-
-test('version banner — returning user sees banner', () => {
-  var lastSeenVersion = null;
-  var isReturningUser = true; // has theme or other localStorage
-  var show = lastSeenVersion !== "1.3.0" && isReturningUser;
-  assert.strictEqual(show, true);
-});
-
-test('version banner — already seen version no banner', () => {
-  var lastSeenVersion = "1.3.0";
-  var isReturningUser = true;
-  var show = lastSeenVersion !== "1.3.0" && isReturningUser;
-  assert.strictEqual(show, false);
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 21. Quality Heatmap Bar Rendering
-// ══════════════════════════════════════════════════════════════════════
-
-test('quality bar — Phred score from ASCII', () => {
-  var char = "I"; // ASCII 73
-  var qScore = char.charCodeAt(0) - 33;
-  assert.strictEqual(qScore, 40);
-});
-
-test('quality bar — low quality char', () => {
-  var char = "#"; // ASCII 35
-  var qScore = char.charCodeAt(0) - 33;
-  assert.strictEqual(qScore, 2);
-});
-
-test('quality bar — color selection', () => {
-  var q40color = 40 >= 30 ? "#4ade80" : "#fbbf24";
-  var q15color = 15 >= 30 ? "#4ade80" : 15 >= 20 ? "#fbbf24" : "#f87171";
-  assert.strictEqual(q40color, "#4ade80"); // green
-  assert.strictEqual(q15color, "#f87171"); // red
-});
-
-// ══════════════════════════════════════════════════════════════════════
-// 22. Summary Row Sticky Position
-// ══════════════════════════════════════════════════════════════════════
-
-test('summary row — sticky top below header', () => {
-  var headerHeight = 30; // px
-  var summaryTop = headerHeight;
-  assert.strictEqual(summaryTop, 30);
+test("proxy: the link is sent whole and encoded, and a query is noticed", () => {
+  const link = "https://bucket.example.org/reads.fq?X-Amz-Signature=abc&X-Amz-Expires=600";
+  assert.strictEqual(core.proxyUrl(link), "https://api.allorigins.win/raw?url=" + encodeURIComponent(link));
+  assert.strictEqual(core.linkCarriesQuery(link), true);
+  assert.strictEqual(core.linkCarriesQuery("https://example.org/reads.fq"), false);
 });
