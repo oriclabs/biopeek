@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "BioPeek",
   "short_name": "BioPeek",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "View and inspect bioinformatics data files in your browser. Drag-and-drop or right-click to open. 100% client-side.",
   "author": "Oric Labs",
   "homepage_url": "https://biolang.dev/viewer",

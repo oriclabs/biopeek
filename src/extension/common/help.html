@@ -493,6 +493,22 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <h2>Recent Changes</h2>
 
 <details open>
+  <summary>v1.4.0</summary>
+  <div class="detail-body">
+    <ul>
+      <li><strong>Example files</strong> &mdash; The start screen opens an example VCF, FASTQ, BED or GFF file in one click.</li>
+      <li><strong>A toolbar that fits</strong> &mdash; Display options live in the <em>Display</em> menu at every width, so Export, Share and the theme switch are never off the edge. Controls that only act on the table are hidden on Stats, Raw and BioLang.</li>
+      <li><strong>Prev / Next in record details</strong> &mdash; Step through records in the order the table shows them, after sorting and filtering, or move down the table with the keyboard.</li>
+      <li><strong>Corrected statistics</strong> &mdash; VCF: records with no variant (ALT <code>.</code>) and <code>*</code> alleles are no longer counted as SNPs, symbolic alleles count as Other, and Ti/Tv includes multi-allelic sites. BED: overlapping regions are covered once. FASTA: the GC distribution chart shows the sequences. Charts with one slice draw a whole ring, and histogram axes show whole counts.</li>
+      <li><strong>Safer links</strong> &mdash; Websites can no longer load BioPeek's pages. A link whose server blocks direct loading is sent to the AllOrigins proxy only if you choose it, with a warning when the link carries a token.</li>
+      <li><strong>BioGist hand-off</strong> &mdash; BioGist can open data-file links in BioPeek; only BioGist's store builds and http(s) links are accepted.</li>
+      <li><strong>Readable in both themes</strong> &mdash; Text meets WCAG AA contrast in light and dark.</li>
+      <li><strong>BioLang 1.9</strong> &mdash; The BioLang console runs the current BioLang build.</li>
+    </ul>
+  </div>
+</details>
+
+<details>
   <summary>v1.3.0</summary>
   <div class="detail-body">
     <ul>

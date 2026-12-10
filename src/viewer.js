@@ -6172,7 +6172,7 @@
   });
 
   // ── Version update banner ─────────────────────────────────────
-  var CURRENT_VERSION = "1.3.0";
+  var CURRENT_VERSION = "1.4.0";
   var lastSeenVersion = localStorage.getItem("vw-last-version");
   var isReturningUser = localStorage.getItem("vw-install-dismissed") || localStorage.getItem("theme") || localStorage.getItem("vw-row-detail");
   if (lastSeenVersion !== CURRENT_VERSION && isReturningUser) {
@@ -6180,7 +6180,7 @@
     updateBanner.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:8px 16px;" +
       "background:linear-gradient(90deg,rgba(124,58,237,0.1),rgba(34,211,238,0.08));" +
       "border-bottom:1px solid rgba(124,58,237,0.25);font-family:var(--vw-sans);font-size:12px;color:var(--vw-accent);flex-shrink:0;";
-    updateBanner.innerHTML = '<span>&#9889; Updated to v' + CURRENT_VERSION + ': NCBI fetch, IUPAC motifs, streaming mode, heatmap toggle, 7 bug fixes. ' +
+    updateBanner.innerHTML = '<span>&#9889; Updated to v' + CURRENT_VERSION + ': example files, a tidier toolbar, Prev/Next in record details, and corrected VCF, BED and FASTA statistics. ' +
       '<a href="https://biolang.dev/docs/tools/viewer-help" target="_blank" rel="noopener noreferrer" style="color:var(--vw-cyan);text-decoration:underline">Details</a></span>';
     var dismissBtn = document.createElement("button");
     dismissBtn.textContent = "\u00D7";

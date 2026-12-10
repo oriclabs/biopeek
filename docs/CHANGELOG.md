@@ -1,6 +1,34 @@
 # BioPeek — Changelog
 
-## v1.3.0 (unreleased)
+## v1.4.0
+
+### New
+- **Example files on the start screen**: one click opens an example VCF (SNPs, indels, a multi-allelic site, FILTER failures), FASTQ, BED or GFF.
+- **Prev / Next in record details**: steps through records in the table's order after sorting and filtering; moving down the table with the keyboard updates the panel.
+- **Toolbar**: Display is a menu at every width, and number format, Wrap, # Rows, Expand INFO and Full screen moved into it. At 1280 px, Export, Share, Screenshot, NCBI, the theme switch and zoom used to be off the right edge. Table-only controls are hidden on Stats, Raw and BioLang.
+- **Proxy is a choice**: a link whose server blocks direct loading goes to AllOrigins only when you click *Load through AllOrigins*, with a warning when the link has a query string. HTTP errors are reported with their status.
+- **BioGist hand-off**: accepts links only from BioGist's Chrome and Edge store builds, and only http(s); the viewer reads `#url=`.
+- **BioLang 1.9.0** WASM in the console.
+
+### Fixed
+- **VCF statistics**:
+  - records with no variant (ALT `.`) and `*` alleles were counted as SNPs and transversions;
+  - symbolic alleles and breakends were counted as indels (now Other);
+  - Ti/Tv left out multi-allelic SNP sites and counted N as a transversion.
+- **BED**: *Total bp covered* counted overlapping regions twice.
+- **FASTA**:
+  - the GC distribution chart was always empty for DNA;
+  - a DNA record with 0% GC was reported as empty.
+- **Charts**:
+  - a donut slice covering the whole ring drew nothing (Variant Types for an all-SNP file, the FILTER chart when every record passed);
+  - histogram axes repeated and misplaced count labels.
+- **Security**:
+  - no web-accessible resources, so websites can't load BioPeek's pages;
+  - Firefox no longer requests the `downloads` permission;
+  - removed an unchecked `postMessage` file receiver.
+- **Text contrast** meets WCAG AA in both themes.
+
+## v1.3.0 (published 2026-03-22)
 
 ### New Features
 - **Sequence color toggle** — toolbar button to turn nucleotide/amino acid coloring on/off. Persisted across sessions. Affects DNA (A/T/C/G), protein (Zappo scheme), codon, and motif coloring.

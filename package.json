@@ -1,6 +1,6 @@
 {
   "name": "@oriclabs/biopeek",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "Private, browser-based bioinformatics file viewer",
   "repository": "https://github.com/oriclabs/biopeek",
