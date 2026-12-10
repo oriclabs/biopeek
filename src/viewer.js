@@ -5505,7 +5505,7 @@
   }
 
   // ── Feature: Split View (5) ──────────────────────────────────
-  var splitMode = false;
+  var splitMode = localStorage.getItem("vw-summary-panel") === "1";
 
   // ── Feature: BLAST Search (6) ────────────────────────────────
   function openBLAST(seq) {
@@ -6088,11 +6088,24 @@
 
   // ── Wire new toolbar buttons ─────────────────────────────────
 
-  // Split toggle
-  document.getElementById("vw-split-toggle").addEventListener("click", function() {
-    splitMode = !splitMode;
-    this.classList.toggle("active", splitMode);
-    renderView();
+  // Summary beside the table (the old "Split View"): a toggle next to the views,
+  // also on the S key, remembered between visits.
+  var summaryToggle = document.getElementById("vw-split-toggle");
+  function setSummaryPanel(on) {
+    splitMode = on;
+    summaryToggle.setAttribute("aria-pressed", on ? "true" : "false");
+    localStorage.setItem("vw-summary-panel", on ? "1" : "0");
+    if (activeTab >= 0) renderView();
+  }
+  summaryToggle.setAttribute("aria-pressed", splitMode ? "true" : "false");
+  summaryToggle.addEventListener("click", function() { setSummaryPanel(!splitMode); });
+  document.addEventListener("keydown", function(e) {
+    if (e.key !== "s" || e.ctrlKey || e.metaKey || e.altKey) return;
+    var t = e.target;
+    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable) return;
+    if (activeTab < 0 || currentView !== "table") return;
+    e.preventDefault();
+    setSummaryPanel(!splitMode);
   });
 
   // Diff button
@@ -6523,18 +6536,6 @@
       document.querySelector('.vw-tbtn[data-view="' + v + '"]').classList.add("active");
       searchInput.style.display = v === "console" ? "none" : "";
       animateViewSwitch(function() { renderView(); });
-    }
-  });
-
-  // Theme toggle
-  document.getElementById("vw-theme-toggle").addEventListener("click", function() {
-    var isDark = document.documentElement.classList.contains("dark");
-    if (isDark) {
-      document.documentElement.classList.remove("dark");
-      localStorage.setItem("theme", "light");
-    } else {
-      document.documentElement.classList.add("dark");
-      localStorage.setItem("theme", "dark");
     }
   });
 
@@ -6998,7 +6999,8 @@
   // Already handled by vw-theme-toggle button above.
   // Restore theme from localStorage on init
   (function() {
-    var storedTheme = localStorage.getItem("vw-theme") || localStorage.getItem("theme");
+    // "theme" first: the biolang.dev header and theme-init.js use it.
+    var storedTheme = localStorage.getItem("theme") || localStorage.getItem("vw-theme");
     if (storedTheme === "light") {
       document.documentElement.classList.remove("dark");
     } else if (storedTheme === "dark") {
@@ -7354,6 +7356,7 @@
       '<tr><td>G</td><td>Jump to last row</td></tr>' +
       '<tr><td>Ctrl+G</td><td>Go to row number</td></tr>' +
       '<tr><td>Ctrl+T</td><td>Toggle transpose view</td></tr>' +
+      '<tr><td>s</td><td>Show/hide the summary beside the table</td></tr>' +
       '<tr><td>Ctrl+Shift+F</td><td>Find column by name</td></tr>' +
       '<tr><td>Ctrl+K</td><td>Focus search</td></tr>' +
       '<tr><td>Ctrl+Shift+G</td><td>Jump to coordinate</td></tr>' +
@@ -7528,25 +7531,23 @@
     });
   });
 
-  // ── Feature 1 (enhanced): Update theme toggle to save as vw-theme ──
-  // Patch the existing theme toggle to also save vw-theme
+  // ── Theme and help buttons (toolbar end and start screen) ──
   (function() {
-    var themeBtn = document.getElementById("vw-theme-toggle");
-    if (!themeBtn) return;
-    // Remove old listener by replacing the node
-    var newBtn = themeBtn.cloneNode(true);
-    themeBtn.parentNode.replaceChild(newBtn, themeBtn);
-    newBtn.addEventListener("click", function() {
-      var isDark = document.documentElement.classList.contains("dark");
-      if (isDark) {
-        document.documentElement.classList.remove("dark");
-        localStorage.setItem("vw-theme", "light");
-        localStorage.setItem("theme", "light");
-      } else {
-        document.documentElement.classList.add("dark");
-        localStorage.setItem("vw-theme", "dark");
-        localStorage.setItem("theme", "dark");
-      }
+    function syncThemeButtons() {
+      var label = document.documentElement.classList.contains("dark") ? "Switch to light theme" : "Switch to dark theme";
+      document.querySelectorAll(".vw-theme-btn").forEach(function(b) { b.setAttribute("aria-label", label); b.title = label; });
+    }
+    document.querySelectorAll(".vw-theme-btn").forEach(function(btn) {
+      btn.addEventListener("click", function() {
+        var theme = document.documentElement.classList.toggle("dark") ? "dark" : "light";
+        localStorage.setItem("vw-theme", theme);
+        localStorage.setItem("theme", theme);
+        syncThemeButtons();
+      });
+    });
+    syncThemeButtons();
+    document.querySelectorAll(".vw-help-btn").forEach(function(btn) {
+      btn.addEventListener("click", function() { showHelpOverlay(); });
     });
   })();
 

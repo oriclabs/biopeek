@@ -106,7 +106,18 @@
     .vw-detail-toggle { color: var(--vw-amber); border-color: rgba(251, 191, 36, 0.3); }
     .vw-detail-toggle.active { background: rgba(251, 191, 36, 0.15); color: var(--vw-amber); border-color: var(--vw-amber); }
     .vw-export-btn { color: var(--vw-cyan); border-color: rgba(34, 211, 238, 0.3); }
-    .vw-theme-btn { color: var(--vw-amber); border-color: rgba(251, 191, 36, 0.2); }
+    .vw-summary-toggle { display:inline-flex; align-items:center; gap:6px; }
+    .vw-summary-toggle svg { width:15px; height:15px; }
+    .vw-summary-toggle[aria-pressed="true"] { color: var(--vw-accent); border-color: var(--vw-accent); background: rgba(124,58,237,0.12); }
+    .vw-icon-btn { display:inline-flex; align-items:center; justify-content:center; width:32px; height:30px; padding:0; }
+    .vw-icon-btn svg { width:18px; height:18px; display:block; }
+    .vw-theme-btn { color: var(--vw-accent); border-color: var(--vw-border); }
+    html.dark .vw-theme-btn { color: var(--vw-amber); }
+    .vw-theme-btn .vw-ico-sun { display:none; }
+    html.dark .vw-theme-btn .vw-ico-sun { display:block; }
+    html.dark .vw-theme-btn .vw-ico-moon { display:none; }
+    .ext-header-end { margin-left:auto; display:flex; gap:6px; }
+    .ext-header-end .vw-icon-btn { width:30px; height:28px; }
     .vw-bookmark-btn { color: var(--vw-amber); border-color: rgba(251, 191, 36, 0.2); }
     .vw-bookmark-btn.active { background: rgba(251, 191, 36, 0.15); color: var(--vw-amber); border-color: var(--vw-amber); }
 
@@ -324,6 +335,7 @@
     </svg>
     <h1>BioPeek</h1>
     <span class="ext-badge">Extension</span>
+    <div class="ext-header-end"><button type="button" class="vw-tbtn vw-icon-btn vw-help-btn" id="vw-help-btn" aria-label="Help and keyboard shortcuts" title="Help and keyboard shortcuts (?)"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="12" cy="16.9" r="0.6" fill="currentColor"/></svg></button><button type="button" class="vw-tbtn vw-icon-btn vw-theme-btn" id="vw-theme-toggle" aria-label="Switch theme" title="Switch theme"><svg class="vw-ico-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg><svg class="vw-ico-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z" fill="currentColor"/></svg></button></div>
   </div>
 
   <!-- Session restore banner -->
@@ -404,6 +416,7 @@
           <button class="vw-tbtn" data-view="stats" id="vw-view-stats">Stats</button>
           <button class="vw-tbtn" data-view="raw" id="vw-view-raw">Raw</button>
           <button class="vw-tbtn" data-view="console" id="vw-view-console">BioLang</button>
+          <button type="button" class="vw-tbtn vw-summary-toggle" id="vw-split-toggle" aria-pressed="false" title="Show the summary beside the table (S)"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span>Summary</span></button>
         </div>
         <div class="vw-toolbar-sep"></div>
         <input class="vw-search" id="vw-search" type="text" placeholder="Search / filter...">
@@ -421,7 +434,6 @@
               <div style="border-top:1px solid var(--vw-border);margin:4px 0"></div>
               <button class="vw-view-item" id="vw-transpose-btn" title="Transpose view"><span class="vw-vi-icon">&#8633;</span> Transpose</button>
               <button class="vw-view-item" id="vw-highlight-btn" title="Conditional highlighting"><span class="vw-vi-icon">&#9733;</span> Highlight</button>
-              <button class="vw-view-item" id="vw-split-toggle" title="Split view"><span class="vw-vi-icon">&#9776;</span> Split View</button>
               <div style="border-top:1px solid var(--vw-border);margin:4px 0"></div>
               <div style="display:flex;align-items:center;gap:4px;padding:4px 12px">
                 <span style="font-size:11px;color:var(--vw-text-muted)">Zoom:</span>
@@ -433,7 +445,6 @@
             </div>
           </div>
           <!-- Primary actions (always visible) -->
-          <button class="vw-tbtn vw-theme-btn" id="vw-theme-toggle" title="Toggle light/dark theme">&#9788;</button>
           <button class="vw-tbtn" id="vw-ncbi-toolbar-btn" title="Fetch from NCBI">&#127981; NCBI</button>
           <button class="vw-tbtn vw-browser-btn" id="vw-browser-btn" style="display:none">&#127758;</button>
           <button class="vw-tbtn" id="vw-diff-btn" style="display:none" title="Compare two files">&#8800; Diff</button>

@@ -145,3 +145,10 @@ test("extension pages take their version label from the manifest", async () => {
     assert.doesNotMatch(html, /(BioPeek|BioGist|BioKhoj)?\s*<span>v\d+\.\d+|\b(BioPeek|BioGist|BioKhoj) v\d+\.\d+/, page);
   }
 });
+
+test("the web viewer leaves the theme switch to the biolang.dev header", async () => {
+  // Two switches on one page drift apart: the header's icon would show the wrong theme.
+  const html = await readFile(new URL("../dist/web/index.html", import.meta.url), "utf8");
+  assert.match(html, /data-component="header"/);
+  assert.doesNotMatch(html, /vw-theme-btn"/);
+});

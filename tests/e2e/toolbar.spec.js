@@ -53,7 +53,7 @@ test('on Stats and Raw, controls that only act on the table are hidden; they com
   await page.setViewportSize({ width: 1440, height: 900 });
   await openViewer(page);
   await loadFixture(page, 'sample.vcf');
-  const tableOnly = ['#vw-views-btn', '#vw-vcf-filter-btn', '#vw-coord-input'];
+  const tableOnly = ['#vw-views-btn', '#vw-vcf-filter-btn', '#vw-coord-input', '#vw-split-toggle'];
   for (const sel of tableOnly) await expect(page.locator(sel)).toBeVisible();
 
   for (const view of ['stats', 'raw']) {
@@ -112,3 +112,111 @@ for (const [label, name, records] of [['Reads (FASTQ)', 'example-reads.fastq', 6
     expect(await getRecordCount(page)).toMatch(new RegExp(`^${records} records`));
   });
 }
+
+// ── Theme switch and help: at the end of the toolbar, and on the start screen ──
+
+/** Runs in the page: contrast of a button's icon against the button. */
+function iconContrast(id) {
+  const rgb = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number);
+  const lum = (c) => {
+    const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const el = document.getElementById(id);
+  const a = lum(getComputedStyle(el).color), b = lum(getComputedStyle(el).backgroundColor);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+test('help and the theme switch end the title bar, not the toolbar', async ({ page }) => {
+  await openViewer(page);
+  await loadFixture(page, 'sample.vcf');
+  const ids = await page.evaluate(() => [...document.querySelector('.ext-header').lastElementChild.querySelectorAll('button')].map((b) => b.id));
+  expect(ids).toEqual(['vw-help-btn', 'vw-theme-toggle']);
+  const right = (await page.locator('#vw-theme-toggle').boundingBox()).x + (await page.locator('#vw-theme-toggle').boundingBox()).width;
+  expect(page.viewportSize().width - right).toBeLessThan(24);
+  await expect(page.locator('#vw-toolbar .vw-theme-btn')).toHaveCount(0);
+});
+
+test('the theme switch shows the theme it switches to, and the choice is kept', async ({ page }) => {
+  await openViewer(page);
+  await loadFixture(page, 'sample.vcf');
+  const btn = page.locator('#vw-theme-toggle');
+  const dark = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+  const other = dark ? 'light' : 'dark';
+  await expect(btn).toHaveAttribute('aria-label', `Switch to ${other} theme`);
+  await expect(btn.locator(dark ? '.vw-ico-sun' : '.vw-ico-moon')).toBeVisible();
+  for (const d of [true, false]) {
+    await page.evaluate((on) => document.documentElement.classList.toggle('dark', on), d);
+    const box = await btn.locator('svg:visible').boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(16);
+    expect(await page.evaluate(iconContrast, 'vw-theme-toggle')).toBeGreaterThanOrEqual(3);
+  }
+  await page.evaluate((on) => document.documentElement.classList.toggle('dark', on), dark);
+
+  await btn.click();
+  expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(!dark);
+  await expect(btn).toHaveAttribute('aria-label', `Switch to ${dark ? 'dark' : 'light'} theme`);
+  await expect(btn.locator(dark ? '.vw-ico-moon' : '.vw-ico-sun')).toBeVisible();
+
+  await page.reload();
+  expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(!dark);
+});
+
+test('the start screen has the theme switch and help before any file is open', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 700 });
+  await openViewer(page);
+  const toggle = page.locator('#vw-theme-toggle');
+  await expect(toggle).toBeInViewport();
+  const before = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+  await toggle.click();
+  expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(!before);
+  await page.locator('#vw-help-btn').click();
+  await expect(page.locator('.vw-help-overlay')).toBeVisible();
+});
+
+test('the help button opens the keyboard shortcuts', async ({ page }) => {
+  await openViewer(page);
+  await loadFixture(page, 'sample.vcf');
+  await page.getByRole('button', { name: 'Help and keyboard shortcuts' }).click();
+  await expect(page.locator('.vw-help-overlay')).toBeVisible();
+});
+
+// ── Summary beside the table (was Split View, inside the Display menu) ──
+
+test('Summary sits next to the views and shows the summary beside the table', async ({ page }) => {
+  await openViewer(page);
+  await loadFixture(page, 'sample.vcf');
+  const toggle = page.getByRole('button', { name: 'Summary' });
+  expect(await page.evaluate(() => document.getElementById('vw-split-toggle').previousElementSibling.id)).toBe('vw-view-console');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.vw-split-right')).toContainText('Summary');
+  await expect(page.locator('.vw-split-left .vw-table tbody tr')).toHaveCount(5);
+});
+
+test('the S key toggles the summary, but not while typing in search', async ({ page }) => {
+  await openViewer(page);
+  await loadFixture(page, 'sample.vcf');
+  await page.mouse.click(5, 890);
+  await page.keyboard.press('s');
+  await expect(page.locator('.vw-split-right')).toBeVisible();
+  await page.locator('#vw-search').fill('');
+  await page.locator('#vw-search').press('s');
+  await expect(page.locator('#vw-search')).toHaveValue('s');
+  await expect(page.locator('.vw-split-right')).toBeVisible();
+  await page.locator('#vw-search').fill('');
+  await page.mouse.click(5, 890);
+  await page.keyboard.press('s');
+  await expect(page.locator('.vw-split-right')).toHaveCount(0);
+});
+
+test('the summary choice is remembered for the next file', async ({ page }) => {
+  await openViewer(page);
+  await loadFixture(page, 'sample.vcf');
+  await page.getByRole('button', { name: 'Summary' }).click();
+  await page.reload();
+  await loadFixture(page, 'sample.vcf');
+  await expect(page.locator('.vw-split-right')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Summary' })).toHaveAttribute('aria-pressed', 'true');
+});
