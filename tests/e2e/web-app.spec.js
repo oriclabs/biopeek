@@ -1,0 +1,74 @@
+// The web version as peek.biolang.dev serves it: it starts whatever the
+// browser does with saved data, and it works offline once opened.
+// Moved here from biolang-website's tests with the web version itself.
+const { test, expect } = require('@playwright/test');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const WEB = path.resolve(__dirname, '..', '..', 'dist', 'web');
+const WEB_URL = 'file:///' + path.join(WEB, 'index.html').replace(/\\/g, '/');
+const FASTA = { name: 'two.fa', mimeType: 'text/plain', buffer: Buffer.from('>a\nACGT\n>b\nGGCC\n') };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
+
+async function opensAFile(page) {
+  await page.goto(WEB_URL);
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /);
+  await page.locator('#vw-file-input').setInputFiles(FASTA);
+  await expect(page.locator('#vw-count-chip')).toContainText('2');
+}
+
+test('BioPeek starts when its saved settings are damaged', async ({ page }) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('vw-saved-views', '{not json'); } catch (e) { /* first load only */ }
+  });
+  await opensAFile(page);
+});
+
+test('BioPeek starts when the browser refuses storage', async ({ page }) => {
+  await page.addInitScript(() => {
+    const refuse = () => { throw new DOMException('The operation is insecure.', 'SecurityError'); };
+    Storage.prototype.getItem = refuse;
+    Storage.prototype.setItem = refuse;
+    Storage.prototype.removeItem = refuse;
+  });
+  await opensAFile(page);
+  // Changing a setting, which is saved, must not throw either.
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+  await page.locator('#vw-theme-toggle').click();
+  expect(errors).toEqual([]);
+});
+
+test('once opened, BioPeek works offline and keeps the interpreter', async ({ browser }) => {
+  const context = await browser.newContext();
+  let offline = false;
+  await context.route('https://peek.biolang.dev/**', (route) => {
+    if (offline) return route.abort('internetdisconnected');
+    let rel = new URL(route.request().url()).pathname.slice(1) || 'index.html';
+    const file = path.join(WEB, rel);
+    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ status: 200, contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
+  });
+  await context.route((url) => url.protocol.startsWith('http') && url.hostname !== 'peek.biolang.dev', (r) => r.abort());
+  const page = await context.newPage();
+  await page.goto('https://peek.biolang.dev/');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await expect.poll(() => page.evaluate(async () => !!(await caches.match('/wasm/bl_wasm_bg.wasm'))), { timeout: 30000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 10000 }).toBe(true);
+
+  offline = true;
+  // Playwright's offline mode leaves navigator.onLine true; say it as a
+  // browser without a connection does.
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'onLine', { get: () => false }));
+  const tries = await page.evaluate(() => localStorage.getItem('moved-from-biolang-dev-tries'));
+  const started = Date.now();
+  await page.reload();
+  // The viewer has started when it has labelled the theme switch.
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /);
+  expect(Date.now() - started).toBeLessThan(2500); // no wait for biolang.dev while offline
+  expect(await page.evaluate(() => localStorage.getItem('moved-from-biolang-dev-tries'))).toBe(tries); // and no try used
+  await page.locator('#vw-file-input').setInputFiles(FASTA);
+  await expect(page.locator('#vw-count-chip')).toContainText('2');
+  await context.close();
+});

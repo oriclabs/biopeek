@@ -134,6 +134,9 @@
     if (NEW_ORIGINS.indexOf(root.location.origin) < 0) return Promise.resolve({ moved: false, reason: "not a moved app's address" });
     if (read(FLAG)) return Promise.resolve({ moved: false, reason: "already checked" });
     if (!root.indexedDB || typeof root.postMessage !== "function") return Promise.resolve({ moved: false, reason: "unsupported" });
+    // Offline (an installed app opened without a connection): there is no one
+    // to ask, and waiting would only delay the app. This does not use a try.
+    if (root.navigator && root.navigator.onLine === false) return Promise.resolve({ moved: false, reason: "offline" });
     var tries = Number(read(TRIES)) || 0;
     if (tries >= MAX_TRIES) {
       write(FLAG, "gave up");
@@ -148,7 +151,7 @@
       frame.tabIndex = -1;
       frame.title = "Moving saved data from biolang.dev";
       frame.src = page;
-      var keys = {}, dumps = [], timer = null, outcome = null;
+      var keys = {}, dumps = [], timer = null, outcome = null, ready = false;
 
       function finish(result) {
         clearTimeout(timer);
@@ -168,6 +171,7 @@
         var m = e.data;
         if (!m || m.type !== PROTOCOL) return;
         if (m.part === "ready") {
+          ready = true;
           send("send");
           wait(20000, "the old address stopped answering"); // a large history takes a moment
         } else if (m.part === "keys") {
@@ -195,6 +199,11 @@
 
       root.addEventListener("message", onMessage);
       wait(waitMs, "the old address did not answer");
+      // The old page says "ready" while it loads, so a frame that has loaded
+      // without saying it holds an error page: no connection, or no page.
+      frame.addEventListener("load", function () {
+        if (!ready) wait(500, "the old address did not answer");
+      });
       (root.document.body || root.document.documentElement).appendChild(frame);
     });
   }

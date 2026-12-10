@@ -151,3 +151,15 @@ test('if biolang.dev does not answer, the viewer still starts and tries again ne
     .toEqual([null, '1']);
   await context.close();
 });
+
+test('an error page from biolang.dev ends the wait at once', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  await context.route('https://peek.biolang.dev/**', serve(WEB, '/'));
+  await context.route('https://biolang.dev/**', (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '<!doctype html><p>Not found</p>' }));
+  const page = await context.newPage();
+  const started = Date.now();
+  await page.goto('https://peek.biolang.dev/');
+  await expect(page.locator('#vw-theme-toggle-start')).toHaveAttribute('aria-label', /^Switch to /);
+  expect(Date.now() - started).toBeLessThan(2500);
+  await context.close();
+});
