@@ -14,6 +14,8 @@ FEATURES             Location/Qualifiers
                      /gene="ampR"
      CDS             10..120
                      /gene="ampR"
+                     /db_xref="GeneID:1001"
+                     /db_xref="UniProtKB/Swiss-Prot:P62593"
                      /product="beta-lactamase"
                      /translation="MSIQHFRVALIPFFAAFCLPVFA"
      promoter        complement(200..260)

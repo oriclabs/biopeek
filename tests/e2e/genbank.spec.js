@@ -32,6 +32,9 @@ test.describe('GenBank and EMBL', () => {
     const prom = await rowCells(page, 'promoter');
     expect(prom).toEqual(expect.arrayContaining(['← -', 'lac promoter']));
     expect(prom.join(' ')).toContain('note=a promoter on the reverse strand');
+    // A qualifier that comes twice: both values, without their quotes
+    const cds = (await rowCells(page, 'CDS')).join(' ');
+    expect(cds).toContain('GeneID:1001; UniProtKB/Swiss-Prot:P62593');
     await expect(page.locator('.vw-table thead th', { hasText: 'translation' })).toHaveCount(1);
   });
 

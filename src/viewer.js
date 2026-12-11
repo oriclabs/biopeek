@@ -661,22 +661,19 @@
   }
 
   function genbankQualifiers(lines) {
-    var q = {}, key = null;
+    // A qualifier can come several times (/db_xref), each with its own quotes.
+    var all = [], q = {};
     lines.forEach(function(l) {
       var m = l.match(/^\/([A-Za-z0-9_]+)(?:=(.*))?$/);
-      if (m) {
-        key = m[1];
-        var v = m[2] === undefined ? "" : m[2];
-        q[key] = q[key] !== undefined ? q[key] + "; " + v : v;
-      } else if (key) {
-        q[key] += (key === "translation" ? "" : " ") + l;
-      }
+      var last = all[all.length - 1];
+      if (m) all.push({ key: m[1], v: m[2] === undefined ? "" : m[2] });
+      else if (last) last.v += (last.key === "translation" ? "" : " ") + l;
     });
-    Object.keys(q).forEach(function(k) {
-      var v = q[k];
+    all.forEach(function(a) {
+      var v = a.v;
       if (v.charAt(0) === '"') v = v.replace(/^"|"$/g, "").replace(/""/g, '"');
-      if (k === "translation") v = v.replace(/\s+/g, "");
-      q[k] = v;
+      if (a.key === "translation") v = v.replace(/\s+/g, "");
+      q[a.key] = q[a.key] !== undefined ? q[a.key] + "; " + v : v;
     });
     return q;
   }
@@ -3981,9 +3978,7 @@
         // Reservoir sample for median approximation (keep 10000)
         reservoir: [],
         reservoirMax: 10000,
-        // Unique tracking (capped)
-        uniqSet: new Set(),
-        uniqCapped: false
+        uniq: core.distinctCounter(20e6) // at most 20M characters kept per column
       });
     }
 
@@ -4096,12 +4091,7 @@
         }
       }
 
-      // Track uniques (cap at 10001 to detect "too many")
-      if (!cs.uniqCapped) {
-        var strVal = String(val);
-        if (strVal.length <= 100) cs.uniqSet.add(strVal); // don't track very long strings
-        if (cs.uniqSet.size > 10000) cs.uniqCapped = true;
-      }
+      cs.uniq.add(val);
     }
 
     function readNextChunk() {
@@ -4164,7 +4154,7 @@
           name: f.parsed.columns[ci],
           type: colTypes[ci],
           count: cs.count,
-          unique: cs.uniqCapped ? ">10,000" : cs.uniqSet.size
+          unique: cs.uniq.result()
         };
         if (cs.numCount > 0) {
           col.numCount = cs.numCount;
@@ -4261,7 +4251,7 @@
     var result = { totalRows: rows.length, fileSize: f.size || 0, columns: [] };
     for (var ci = 0; ci < columns.length; ci++) {
       var count = 0, nums = [], sum = 0, sumSq = 0, min = Infinity, max = -Infinity;
-      var uniq = new Set(), capped = false;
+      var uniq = core.distinctCounter(Infinity); // the values are in memory already
       for (var ri = 0; ri < rows.length; ri++) {
         var v = rows[ri] ? rows[ri][ci] : undefined;
         if (v === undefined || v === null || v === "") continue;
@@ -4274,13 +4264,9 @@
             if (n > max) max = n;
           }
         }
-        if (!capped) {
-          var sv = String(v);
-          if (sv.length <= 100) uniq.add(sv);
-          if (uniq.size > 10000) capped = true;
-        }
+        uniq.add(v);
       }
-      var col = { name: columns[ci], type: colTypes[ci], count: count, unique: capped ? ">10,000" : uniq.size };
+      var col = { name: columns[ci], type: colTypes[ci], count: count, unique: uniq.result() };
       if (nums.length > 0) {
         col.numCount = nums.length;
         col.sum = sum;
@@ -9118,7 +9104,7 @@
   function xlsxEsc(v) {
     var s = String(v);
     if (s.length > 32767) s = s.substring(0, 32767); // Excel's cell limit
-    return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, "")
+    return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
   function xlsxCol(i) {

@@ -427,7 +427,28 @@
     return total;
   }
 
+  // Counts different values, whatever their length: a number when exact, or
+  // text saying how many there are at least, from 10,000 on or once the
+  // values kept for comparison pass maxChars characters.
+  function distinctCounter(maxChars) {
+    var seen = new Set(), chars = 0, atLeast = "";
+    return {
+      add: function(v) {
+        if (atLeast) return;
+        v = String(v);
+        if (seen.has(v)) return;
+        seen.add(v);
+        chars += v.length;
+        if (seen.size > 10000) atLeast = ">10,000";
+        else if (chars > maxChars) atLeast = "\u2265" + seen.size.toLocaleString();
+        if (atLeast) seen = null;
+      },
+      result: function() { return atLeast || seen.size; }
+    };
+  }
+
   var core = {
+    distinctCounter: distinctCounter,
     vcfVariantStats: vcfVariantStats,
     bedCoveredBases: bedCoveredBases,
     proxyUrl: proxyUrl,
