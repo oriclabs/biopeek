@@ -1631,9 +1631,8 @@
             div.addEventListener("click", function() { item.action(); closeContextMenu(); });
             menu.appendChild(div);
           });
-          menu.style.left = Math.min(e.clientX, window.innerWidth - 200) + "px";
-          menu.style.top = Math.min(e.clientY, window.innerHeight - items.length * 32 - 16) + "px";
           document.body.appendChild(menu);
+          placePopup(menu, { x: e.clientX, y: e.clientY });
           setTimeout(function() {
             document.addEventListener("mousedown", function handler(ev) {
               if (!menu.contains(ev.target)) { closeContextMenu(); document.removeEventListener("mousedown", handler); }
@@ -1663,8 +1662,10 @@
     // Save current sort state before switching
     if (activeTab >= 0) {
       tabSortState[activeTab] = { col: sortCol, asc: sortAsc, sortCols: sortCols.slice() };
+      if (files[activeTab] && activeTab !== idx) files[activeTab].view = currentView;
     }
     activeTab = idx;
+    applyView((files[idx] && files[idx].view) || "table");
     searchTerm = "";
     colFilters = {};
     heatmapCols = {}; // reset per-tab — auto-recomputed in renderTableView
@@ -1686,6 +1687,7 @@
 
   function closeTab(idx) {
     dismissAllOverlays();
+    var closingActive = idx === activeTab;
     files.splice(idx, 1);
     if (files.length === 0) {
       workspace.classList.remove("active");
@@ -1699,6 +1701,7 @@
       else if (activeTab > idx) activeTab--;
     }
     renderTabs();
+    if (activeTab >= 0 && closingActive) applyView(files[activeTab].view || "table");
     if (activeTab >= 0) { updateToolbar(); renderView(); }
   }
 
@@ -1737,6 +1740,12 @@
 
   // ── View rendering ─────────────────────────────────────────────
   var diffMode = false;
+  // Each tab keeps its own view; a newly opened file starts on Table.
+  function applyView(v) {
+    currentView = v;
+    document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.toggle("active", b.getAttribute("data-view") === v); });
+    searchInput.style.display = v === "console" ? "none" : "";
+  }
   function syncModeButtons() {
     var tb = document.getElementById("vw-transpose-btn");
     if (tb) { tb.classList.toggle("active", !!transposeMode); tb.setAttribute("aria-pressed", transposeMode ? "true" : "false"); }
@@ -1995,7 +2004,7 @@
     drop.id = "vw-col-filter";
     drop._colIndex = colIndex;
     drop.style.cssText = "position:absolute;z-index:200;background:var(--vw-panel);border:1px solid var(--vw-border);" +
-      "border-radius:8px;padding:8px;box-shadow:0 8px 30px rgba(0,0,0,0.4);max-height:320px;width:220px;" +
+      "border-radius:8px;padding:8px;box-shadow:0 8px 30px rgba(0,0,0,0.4);max-height:320px;min-width:220px;" +
       "display:flex;flex-direction:column;font-family:var(--vw-sans);font-size:12px;";
 
     // Header
@@ -2020,7 +2029,16 @@
     var hideBtn = document.createElement("button");
     hideBtn.textContent = "Hide column";
     hideBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:12px;";
+    // Keep one column: with none left the menu that shows them again is gone too.
+    var visibleCols = f.parsed.columns.length - (hiddenCols[activeTab] ? hiddenCols[activeTab].size : 0);
+    if (visibleCols <= 1) {
+      hideBtn.disabled = true;
+      hideBtn.title = "The last column can't be hidden";
+      hideBtn.style.opacity = "0.5";
+      hideBtn.style.cursor = "default";
+    }
     hideBtn.addEventListener("click", function() {
+      if (hideBtn.disabled) return;
       pushUndo();
       if (!hiddenCols[activeTab]) hiddenCols[activeTab] = new Set();
       hiddenCols[activeTab].add(colIndex);
@@ -2266,10 +2284,8 @@
 
     // Position relative to header cell
     var rect = anchorEl.getBoundingClientRect();
-    drop.style.left = Math.min(rect.left, window.innerWidth - 240) + "px";
-    drop.style.top = rect.bottom + "px";
-    drop.style.position = "fixed";
     document.body.appendChild(drop);
+    placePopup(drop, rect, { maxWidth: 340 });
 
     // Close on click outside
     function closeFilter(e) {
@@ -3116,9 +3132,16 @@
 
     // X-axis labels
     var xSteps = [0, Math.floor(bins / 2), bins - 1];
-    xSteps.forEach(function(xi) {
-      var xl = svgEl("text", { x: pad.left + xi * bw + bw / 2, y: h - 6, style: "fill: var(--vw-text-dim)", "font-size": 9, "text-anchor": "middle", "font-family": "var(--vw-mono)" });
-      xl.textContent = (min + xi * binW).toFixed(1);
+    // Millions shortened (123M), and the last label ends at the chart's edge
+    var axisNum = function(v) {
+      var a = Math.abs(v);
+      if (a >= 1e6) return (v / 1e6).toFixed(a >= 1e8 ? 0 : 1) + "M";
+      return v.toFixed(1);
+    };
+    xSteps.forEach(function(xi, k) {
+      var last = k === xSteps.length - 1;
+      var xl = svgEl("text", { x: last ? w - 4 : pad.left + xi * bw + bw / 2, y: h - 6, style: "fill: var(--vw-text-dim)", "font-size": 9, "text-anchor": last ? "end" : "middle", "font-family": "var(--vw-mono)" });
+      xl.textContent = axisNum(min + xi * binW);
       svg.appendChild(xl);
     });
 
@@ -3140,9 +3163,12 @@
   function svgBarChart(items, opts) {
     opts = opts || {};
     var w = opts.width || 460, barH = 22, gap = 4;
-    var pad = { top: 8, right: 12, bottom: 8, left: opts.labelWidth || 80 };
-    var h = pad.top + items.length * (barH + gap) + pad.bottom;
     var maxV = safeMax(items.map(function(d) { return d.value; })) || 1;
+    // Room on the right for the longest value, so the largest bar's number shows
+    var valueChars = Math.max.apply(null, items.map(function(d) { return d.value.toLocaleString().length; }).concat([1]));
+    var pad = { top: 8, right: 12 + valueChars * 6.5, bottom: 8, left: opts.labelWidth || 80 };
+    var labelChars = Math.max(10, Math.floor((pad.left - 10) / 6.2));
+    var h = pad.top + items.length * (barH + gap) + pad.bottom;
     var cw = w - pad.left - pad.right;
 
     var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h });
@@ -3154,7 +3180,8 @@
 
       // Label
       var lbl = svgEl("text", { x: pad.left - 6, y: y + barH / 2 + 4, style: "fill: var(--vw-text-dim)", "font-size": 10, "text-anchor": "end", "font-family": "var(--vw-mono)" });
-      lbl.textContent = d.label.length > 10 ? d.label.substring(0, 9) + "\u2026" : d.label;
+      lbl.textContent = d.label.length > labelChars ? d.label.substring(0, labelChars - 1) + "\u2026" : d.label;
+      if (d.label.length > labelChars) lbl.innerHTML += "<title>" + escapeHtml(d.label) + "</title>";
       svg.appendChild(lbl);
 
       // Bar
@@ -3666,7 +3693,7 @@
     // Stats export bar
     var bar = document.createElement("div");
     bar.className = "vw-stats-bar";
-    bar.innerHTML = '<span class="vw-stats-bar-label">Statistics — ' + escapeHtml(f.name) + '</span>';
+    bar.innerHTML = '<span class="vw-stats-bar-label">Statistics — <span class="vw-stats-bar-file">' + escapeHtml(f.name) + '</span></span>';
     var btnJson = document.createElement("button");
     btnJson.className = "vw-stats-btn"; btnJson.textContent = "Save JSON";
     btnJson.addEventListener("click", function() { downloadStats(f, "json"); });
@@ -4305,6 +4332,17 @@
     // span "full": the whole row, whatever the number of grid columns
     card.style.gridColumn = span === "full" ? "1 / -1" : "span " + (span || 2);
     card.innerHTML = '<div class="vw-stat-label">' + escapeHtml(title) + '</div>';
+    // Fill the card: scale with it, up to 1.35 times the drawn size (the
+    // width/height attributes stay, for Save PNG and screenshots)
+    var w0 = parseFloat(svgNode.getAttribute("width")), h0 = parseFloat(svgNode.getAttribute("height"));
+    if (w0 > 0 && h0 > 0) {
+      if (!svgNode.getAttribute("viewBox")) svgNode.setAttribute("viewBox", "0 0 " + w0 + " " + h0);
+      svgNode.style.width = "100%";
+      svgNode.style.height = "auto";
+      svgNode.style.maxWidth = Math.round(w0 * 1.35) + "px";
+      svgNode.style.display = "block";
+      svgNode.style.margin = "0 auto";
+    }
     card.appendChild(svgNode);
     // Individual chart save button
     var saveBtn = document.createElement("button");
@@ -4920,9 +4958,8 @@
       menu.appendChild(div);
     });
 
-    menu.style.left = Math.min(e.clientX, window.innerWidth - 200) + "px";
-    menu.style.top = Math.min(e.clientY, window.innerHeight - items.length * 32 - 16) + "px";
     document.body.appendChild(menu);
+    placePopup(menu, { x: e.clientX, y: e.clientY });
     setTimeout(function() {
       document.addEventListener("mousedown", function handler(ev) {
         if (!menu.contains(ev.target)) { closeContextMenu(); document.removeEventListener("mousedown", handler); }
@@ -5750,9 +5787,8 @@
     }).join("");
 
     // Position
-    seqPopup.style.left = Math.min(x, window.innerWidth - 440) + "px";
-    seqPopup.style.top = Math.min(y + 10, window.innerHeight - 200) + "px";
     document.body.appendChild(seqPopup);
+    placePopup(seqPopup, { x: x, y: y + 10 }, { maxWidth: 380 });
 
     seqPopup.querySelectorAll(".vw-seq-popup-copy").forEach(function(btn) {
       btn.addEventListener("click", function() {
@@ -6407,7 +6443,98 @@
     var f = files[activeTab];
     if (!f) return;
     var isDark = document.documentElement.classList.contains("dark");
-    screenshotCanvas(f, isDark);
+    if (currentView === "stats") screenshotStats(f, isDark);
+    else screenshotCanvas(f, isDark);
+  }
+
+  // Stats as shown: the summary cards, then every chart in the page's
+  // layout (two columns; full-width charts across both), in the theme's
+  // colours.
+  function screenshotStats(f, isDark) {
+    var root = getComputedStyle(document.documentElement);
+    var cv = function(n, d) { return root.getPropertyValue(n).trim() || d; };
+    var bg = cv("--vw-bg", isDark ? "#0a0e1a" : "#f8fafc"), panel = cv("--vw-panel", isDark ? "#151b2b" : "#ffffff");
+    var text = cv("--vw-text", isDark ? "#e2e8f0" : "#1e293b"), dim = cv("--vw-text-dim", isDark ? "#8494a9" : "#475569");
+    var border = cv("--vw-border", isDark ? "#1e293b" : "#e2e8f0");
+    var values = [], charts = [];
+    contentEl.querySelectorAll(".vw-stat-card").forEach(function(card) {
+      var label = card.querySelector(".vw-stat-label"), svg = card.querySelector("svg"), val = card.querySelector(".vw-stat-value");
+      var title = label ? label.textContent.trim() : "";
+      if (svg) {
+        var r = svg.getBoundingClientRect();
+        var w = parseFloat(svg.getAttribute("width")) || r.width, h = parseFloat(svg.getAttribute("height")) || r.height;
+        if (w > 0 && h > 0) charts.push({ title: title, svg: svg, w: w, h: h, full: card.style.gridColumn === "1 / -1" });
+      } else if (val) {
+        values.push({ label: title, value: val.textContent.trim() });
+      }
+    });
+    if (!values.length && f.parsed.stats) {
+      Object.keys(f.parsed.stats).forEach(function(k) { values.push({ label: k, value: String(f.parsed.stats[k]) }); });
+    }
+
+    var W = 1240, M = 20, gap = 16, colW = (W - 2 * M - gap) / 2;
+    var valCols = 4, valW = (W - 2 * M - (valCols - 1) * gap) / valCols, valH = 60;
+    var y = 66;
+    var valTop = y;
+    y += Math.ceil(values.length / valCols) * (valH + gap);
+    var col = 0, rowH = 0;
+    charts.forEach(function(c) {
+      var full = c.full || c.w > colW + 40;
+      var boxW = full ? W - 2 * M : colW;
+      var sc = Math.min(1, (boxW - 24) / c.w);
+      c.dw = c.w * sc; c.dh = c.h * sc; c.boxW = boxW; c.boxH = c.dh + 44;
+      if (full) {
+        if (col === 1) { y += rowH + gap; col = 0; rowH = 0; }
+        c.x = M; c.y = y; y += c.boxH + gap;
+      } else {
+        c.x = M + col * (colW + gap); c.y = y;
+        rowH = Math.max(rowH, c.boxH);
+        if (++col === 2) { y += rowH + gap; col = 0; rowH = 0; }
+      }
+    });
+    if (col === 1) y += rowH + gap;
+    var H = y + 14, scale = 2;
+    var canvas = document.createElement("canvas");
+    canvas.width = W * scale; canvas.height = H * scale;
+    var ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    drawTitle(ctx, f, isDark, W);
+    var box = function(x, by, w, h) {
+      ctx.fillStyle = panel; ctx.strokeStyle = border; ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x + 0.5, by + 0.5, w - 1, h - 1, 8); else ctx.rect(x + 0.5, by + 0.5, w - 1, h - 1);
+      ctx.fill(); ctx.stroke();
+    };
+    values.forEach(function(v, i) {
+      var x = M + (i % valCols) * (valW + gap), vy = valTop + Math.floor(i / valCols) * (valH + gap);
+      box(x, vy, valW, valH);
+      ctx.fillStyle = dim; ctx.font = "11px system-ui, sans-serif"; ctx.fillText(v.label.toUpperCase(), x + 12, vy + 22);
+      ctx.fillStyle = text; ctx.font = "bold 18px system-ui, sans-serif"; ctx.fillText(v.value, x + 12, vy + 46, valW - 24);
+    });
+    // Each chart as an image: the theme's colours copied in, as Save PNG does
+    var loads = charts.map(function(c) {
+      var clone = c.svg.cloneNode(true);
+      inlineChartColors(c.svg, clone);
+      clone.setAttribute("xmlns", SVG_NS);
+      clone.setAttribute("width", c.w); clone.setAttribute("height", c.h);
+      var str = new XMLSerializer().serializeToString(clone).replace(/var\((--[\w-]+)\)/g, function(m, n) { return root.getPropertyValue(n).trim() || m; });
+      return new Promise(function(resolve) {
+        var img = new Image();
+        img.onload = function() { resolve(img); };
+        img.onerror = function() { resolve(null); };
+        img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(str);
+      });
+    });
+    Promise.all(loads).then(function(imgs) {
+      charts.forEach(function(c, i) {
+        box(c.x, c.y, c.boxW, c.boxH);
+        ctx.fillStyle = dim; ctx.font = "11px system-ui, sans-serif"; ctx.fillText(c.title.toUpperCase(), c.x + 12, c.y + 22);
+        if (imgs[i]) ctx.drawImage(imgs[i], c.x + 12, c.y + 32, c.dw, c.dh);
+      });
+      ctx.fillStyle = dim; ctx.font = "9px system-ui"; ctx.fillText("BioPeek \u2014 peek.biolang.dev", W - 150, H - 6);
+      deliverScreenshot(canvas, f);
+    });
   }
 
   function drawTitle(ctx, f, isDark, canvasW) {
@@ -6416,7 +6543,7 @@
     ctx.fillText("BioPeek — " + f.name, 20, 28);
     ctx.font = "12px monospace";
     ctx.fillStyle = isDark ? "#8494a9" : "#475569";
-    var info = f.parsed.format.toUpperCase() + " | " + (f.parsed.rows ? f.parsed.rows.length.toLocaleString() : 0) + " rows | " + formatBytes(f.size);
+    var info = (f.parsed.label || f.parsed.format.toUpperCase()) + " | " + (f.parsed.rows ? f.parsed.rows.length.toLocaleString() : 0) + " rows | " + formatBytes(f.size);
     if (f.truncated) info += " (partial — first 50 MB)";
     ctx.fillText(info, 20, 48);
   }
@@ -6449,31 +6576,7 @@
     var pageStart = currentPage * pageSize;
     var displayRows = rows.slice(pageStart, pageStart + maxRows);
 
-    if (currentView === "stats" && f.parsed.stats) {
-      // Stats view screenshot — use simple layout
-      var statsKeys = Object.keys(f.parsed.stats);
-      var canvasH = titleH + statsKeys.length * 22 + 40;
-      var canvas = document.createElement("canvas");
-      canvas.width = 800 * scale;
-      canvas.height = canvasH * scale;
-      var ctx = canvas.getContext("2d");
-      ctx.fillStyle = isDark ? "#0a0e1a" : "#f8fafc";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.scale(scale, scale);
-      drawTitle(ctx, f, isDark, 800);
-      var y = titleH + 10;
-      ctx.font = "12px monospace";
-      statsKeys.forEach(function(key) {
-        ctx.fillStyle = isDark ? "#a78bfa" : "#7c3aed";
-        ctx.fillText(key, 20, y);
-        ctx.fillStyle = isDark ? "#e2e8f0" : "#1e293b";
-        ctx.fillText(String(f.parsed.stats[key]), 200, y);
-        y += 22;
-      });
-      ctx.fillStyle = isDark ? "#1e293b" : "#e2e8f0";
-      ctx.font = "9px system-ui";
-      ctx.fillText("BioPeek — biolang.dev", 800 - 140, canvasH - 8);
-    } else if (f.parsed.rows) {
+    if (f.parsed.rows) {
       // Table view screenshot — match actual column widths from DOM
       var maxCharPerCol = 80; // allow up to 80 chars per column
 
@@ -6669,6 +6772,10 @@
       ctx.fillText("BioPeek — biolang.dev", canvasW - 140, canvasH - 8);
     }
 
+    deliverScreenshot(canvas, f);
+  }
+
+  function deliverScreenshot(canvas, f) {
     canvas.toBlob(function(blob) {
       // Download as PNG file
       var fileName = f.name.replace(/\.[^.]+$/, "") + "-screenshot.png";
@@ -6695,6 +6802,37 @@
     setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
   }
 
+  // Place a popup next to its button (a DOMRect) or the cursor ({x, y}):
+  // as wide as its content up to maxWidth, flipped left or up when it
+  // would leave the window, and scrolling when taller than the room left.
+  // Call after it is in the page, so it can be measured.
+  function placePopup(el, at, opts) {
+    opts = opts || {};
+    var gap = 8, vw = window.innerWidth, vh = window.innerHeight;
+    el.style.position = "fixed";
+    el.style.right = "auto";
+    el.style.width = "max-content";
+    el.style.maxWidth = Math.min(opts.maxWidth || 360, vw - 2 * gap) + "px";
+    el.style.boxSizing = "border-box";
+    var isPoint = at.x !== undefined && at.left === undefined;
+    var aLeft = isPoint ? at.x : at.left, aRight = isPoint ? at.x : at.right;
+    var aTop = isPoint ? at.y : at.top, aBottom = isPoint ? at.y : at.bottom + 4;
+    el.style.left = "0px"; el.style.top = "0px";
+    var w = el.offsetWidth, h = el.scrollHeight;
+    var left = opts.align === "right" ? aRight - w : aLeft;
+    if (left + w > vw - gap) left = aRight - w;
+    left = Math.max(gap, Math.min(left, vw - w - gap));
+    var below = vh - aBottom - gap, above = aTop - 4 - gap;
+    var top, room;
+    if (h <= below || below >= above) { top = aBottom; room = below; }
+    else { room = above; top = Math.max(gap, aTop - 4 - Math.min(h, room)); }
+    var cssMax = parseFloat(getComputedStyle(el).maxHeight);
+    el.style.maxHeight = Math.max(80, isNaN(cssMax) ? room : Math.min(cssMax, room)) + "px";
+    el.style.overflowY = "auto";
+    el.style.left = left + "px";
+    el.style.top = top + "px";
+  }
+
   function showToast(msg) {
     var toast = document.createElement("div");
     toast.style.cssText = "position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:400;background:var(--vw-accent);color:white;padding:8px 20px;border-radius:8px;font-family:var(--vw-sans);font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,0.3);animation:fadeIn 0.2s;";
@@ -6704,7 +6842,21 @@
     setTimeout(function() { toast.remove(); }, 2500);
   }
 
+  // A copy the browser refuses (no clipboard permission) says so, rather
+  // than doing nothing. Covers every copy action in one place.
+  window.addEventListener("unhandledrejection", function(e) {
+    var r = e.reason;
+    if (r && r.name === "NotAllowedError" && /writeText|clipboard/i.test(String(r.message))) {
+      e.preventDefault();
+      showToast("Couldn't copy: the browser blocked the clipboard");
+    }
+  });
+
   // ── Feature: Shareable Link (10) ─────────────────────────────
+  function closeShareOverlay() {
+    document.querySelectorAll(".vw-share-overlay, .vw-share-backdrop").forEach(function(el) { el.remove(); });
+  }
+
   function generateShareLink() {
     var f = files[activeTab];
     if (!f) return;
@@ -6728,10 +6880,11 @@
       return;
     }
 
-    // Show overlay
+    // Show overlay (one at a time: a second one would share the first's ids)
+    closeShareOverlay();
     var backdrop = document.createElement("div");
-    backdrop.className = "vw-help-backdrop";
-    backdrop.addEventListener("click", function() { backdrop.remove(); overlay.remove(); });
+    backdrop.className = "vw-help-backdrop vw-share-backdrop";
+    backdrop.addEventListener("click", closeShareOverlay);
     document.body.appendChild(backdrop);
 
     var overlay = document.createElement("div");
@@ -6745,17 +6898,14 @@
         '<button class="vw-tbtn" id="vw-share-close">Close</button>' +
       '</div>';
     document.body.appendChild(overlay);
-    document.getElementById("vw-share-close").addEventListener("click", function() {
-      overlay.remove();
-      var bd = document.querySelector(".vw-help-backdrop");
-      if (bd) bd.remove();
-    });
-    document.getElementById("vw-share-url").value = shareUrl;
-    document.getElementById("vw-share-copy").addEventListener("click", function() {
+    overlay.querySelector("#vw-share-close").addEventListener("click", closeShareOverlay);
+    overlay.querySelector("#vw-share-url").value = shareUrl;
+    var copyBtn = overlay.querySelector("#vw-share-copy");
+    copyBtn.addEventListener("click", function() {
       navigator.clipboard.writeText(shareUrl).then(function() {
-        document.getElementById("vw-share-copy").textContent = "Copied!";
-        setTimeout(function() { var c = document.getElementById("vw-share-copy"); if (c) c.textContent = "Copy to clipboard"; }, 2000);
-      });
+        copyBtn.textContent = "Copied!";
+        setTimeout(function() { copyBtn.textContent = "Copy to clipboard"; }, 2000);
+      }, function() { showToast("Couldn't copy: select the link and copy it"); });
     });
   }
 
@@ -7077,7 +7227,7 @@
   // Global keyboard shortcuts
   document.addEventListener("keydown", function(e) {
     if (e.key === "Escape") {
-      closeDetailPanel(); closeHelpOverlay(); closeContextMenu();
+      closeDetailPanel(); closeHelpOverlay(); closeContextMenu(); closeShareOverlay();
       ["vw-colsearch", "vw-fastq-qc-panel", "vw-vcf-density-panel", "vw-vcf-filter-panel"].forEach(function(id) {
         var el = document.getElementById(id);
         if (el) el.remove();
@@ -7208,10 +7358,7 @@
   ["table", "stats", "raw", "console"].forEach(function(v) {
     document.getElementById("vw-view-" + v).addEventListener("click", function() {
       if (currentView === v && !diffMode) return;
-      currentView = v;
-      document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.remove("active"); });
-      document.querySelector('.vw-tbtn[data-view="' + v + '"]').classList.add("active");
-      searchInput.style.display = v === "console" ? "none" : "";
+      applyView(v);
       animateViewSwitch(function() { renderView(); });
     });
   });
@@ -7384,10 +7531,7 @@
     if (viewMap[e.key] && activeTab >= 0) {
       var v = viewMap[e.key];
       if (currentView === v && !diffMode) return;
-      currentView = v;
-      document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.remove("active"); });
-      document.querySelector('.vw-tbtn[data-view="' + v + '"]').classList.add("active");
-      searchInput.style.display = v === "console" ? "none" : "";
+      applyView(v);
       animateViewSwitch(function() { renderView(); });
     }
   });
@@ -7634,10 +7778,9 @@
       menu.appendChild(btn);
     });
 
-    var rect = e.target.getBoundingClientRect();
-    menu.style.left = rect.left + "px";
-    menu.style.top = (rect.bottom + 4) + "px";
+    var rect = e.target.closest("button").getBoundingClientRect();
     document.body.appendChild(menu);
+    placePopup(menu, rect);
 
     function closeMenu(ev) {
       if (!menu.contains(ev.target) && ev.target !== e.target) {
@@ -7967,9 +8110,8 @@
     });
 
     var rect = anchorEl.getBoundingClientRect();
-    menu.style.left = rect.left + "px";
-    menu.style.top = (rect.bottom + 4) + "px";
     document.body.appendChild(menu);
+    placePopup(menu, rect);
     setTimeout(function() {
       document.addEventListener("mousedown", function handler(ev) {
         if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener("mousedown", handler); }
@@ -8515,9 +8657,7 @@
     });
     document.body.appendChild(menu);
     helpMenu = menu;
-    var r = btn.getBoundingClientRect();
-    menu.style.top = (r.bottom + 4) + "px";
-    menu.style.right = Math.max(8, window.innerWidth - r.right) + "px";
+    placePopup(menu, btn.getBoundingClientRect(), { align: "right" });
     btn.setAttribute("aria-expanded", "true");
     document.addEventListener("mousedown", onPointerOutsideHelpMenu, true);
     menu.querySelector(".vw-help-item").focus();
@@ -8888,12 +9028,281 @@
               node.remove();
             });
             node.appendChild(htmlItem);
+            var xlsxItem = document.createElement("div");
+            xlsxItem.style.cssText = htmlItem.style.cssText;
+            xlsxItem.textContent = files.length > 1 ? "Excel report, all " + files.length + " tabs (.xlsx)" : "Excel report (.xlsx)";
+            xlsxItem.title = "A sheet per open tab, with Stats and About sheets. Text stays text, so gene names aren't turned into dates.";
+            xlsxItem.addEventListener("mouseenter", function() { xlsxItem.style.background = "var(--vw-row-hover)"; });
+            xlsxItem.addEventListener("mouseleave", function() { xlsxItem.style.background = ""; });
+            xlsxItem.addEventListener("click", function() {
+              exportAsXlsx();
+              node.remove();
+            });
+            node.appendChild(xlsxItem);
+            // Placed again: these two items arrive after the menu was placed.
+            var exportBtn = document.getElementById("vw-export-btn");
+            if (exportBtn) placePopup(node, exportBtn.getBoundingClientRect());
           }
         });
       });
     });
     observer.observe(document.body, { childList: true });
   })();
+
+  // ── Excel report (.xlsx) ─────────────────────────────────────
+  // An .xlsx is a zip of XML parts. Sheets: About (what was exported),
+  // Stats (each file's summary, column stats and common values), then the
+  // rows of each open tab. Text stays text, so Excel can't turn gene names
+  // like SEPT1 or MARCH1 into dates; numbers are numbers.
+  var XLSX_MAX_ROWS = 1048575; // Excel's limit, less the header row
+
+  var CRC_TABLE = (function() {
+    var t = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32Update(crc, bytes) {
+    for (var i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return crc;
+  }
+
+  // Zip entries given as arrays of strings; deflated where the browser
+  // can (CompressionStream), stored otherwise.
+  function buildZip(entries) {
+    var enc = new TextEncoder();
+    var canDeflate = typeof CompressionStream === "function";
+    return Promise.all(entries.map(function(e) {
+      var parts = e.parts.map(function(s) { return enc.encode(s); });
+      var crc = 0xFFFFFFFF, size = 0;
+      parts.forEach(function(p) { crc = crc32Update(crc, p); size += p.length; });
+      crc = (crc ^ 0xFFFFFFFF) >>> 0;
+      var blob = new Blob(parts);
+      var data = canDeflate
+        ? new Response(blob.stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer()
+        : blob.arrayBuffer();
+      return data.then(function(buf) {
+        return { name: enc.encode(e.name), crc: crc, size: size, data: new Uint8Array(buf), method: canDeflate ? 8 : 0 };
+      });
+    })).then(function(files) {
+      var out = [], offset = 0, central = [];
+      var d = new Date();
+      var dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+      var dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+      files.forEach(function(f) {
+        var h = new DataView(new ArrayBuffer(30));
+        h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true);
+        h.setUint16(8, f.method, true); h.setUint16(10, dosTime, true); h.setUint16(12, dosDate, true);
+        h.setUint32(14, f.crc, true); h.setUint32(18, f.data.length, true); h.setUint32(22, f.size, true);
+        h.setUint16(26, f.name.length, true); h.setUint16(28, 0, true);
+        var c = new DataView(new ArrayBuffer(46));
+        c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+        c.setUint16(10, f.method, true); c.setUint16(12, dosTime, true); c.setUint16(14, dosDate, true);
+        c.setUint32(16, f.crc, true); c.setUint32(20, f.data.length, true); c.setUint32(24, f.size, true);
+        c.setUint16(28, f.name.length, true); c.setUint32(42, offset, true);
+        out.push(h.buffer, f.name, f.data);
+        central.push(c.buffer, f.name);
+        offset += 30 + f.name.length + f.data.length;
+      });
+      var cdSize = central.reduce(function(n, b) { return n + (b.byteLength !== undefined ? b.byteLength : b.length); }, 0);
+      var end = new DataView(new ArrayBuffer(22));
+      end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+      end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+      return new Blob(out.concat(central, [end.buffer]), { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    });
+  }
+
+  function xlsxEsc(v) {
+    var s = String(v);
+    if (s.length > 32767) s = s.substring(0, 32767); // Excel's cell limit
+    return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function xlsxCol(i) {
+    var s = "";
+    for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s;
+    return s;
+  }
+  // A cell: numbers as numbers (when asked), everything else as text.
+  function xlsxCell(ref, v, asNum, style) {
+    var st = style ? ' s="' + style + '"' : "";
+    if (v === null || v === undefined || v === "") return "";
+    if (asNum) {
+      var n = typeof v === "number" ? v : Number(v);
+      if (isFinite(n) && String(v).trim() !== "") return '<c r="' + ref + '"' + st + "><v>" + n + "</v></c>";
+    }
+    return '<c r="' + ref + '"' + st + ' t="inlineStr"><is><t xml:space="preserve">' + xlsxEsc(v) + "</t></is></c>";
+  }
+
+  // A worksheet from rows of cells: each row is an array of
+  // { v, num, s } (or a plain value). Options: header (freeze row 1 and add
+  // filters), widths.
+  function xlsxSheet(rows, opts) {
+    opts = opts || {};
+    var parts = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'];
+    if (opts.header) parts.push('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+    if (opts.widths && opts.widths.length) {
+      parts.push("<cols>" + opts.widths.map(function(w, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join("") + "</cols>");
+    }
+    parts.push("<sheetData>");
+    var buf = [];
+    rows.forEach(function(row, ri) {
+      var r = ri + 1, cells = "";
+      for (var ci = 0; ci < row.length; ci++) {
+        var c = row[ci];
+        if (c === null || c === undefined) continue;
+        if (typeof c !== "object") c = { v: c, num: typeof c === "number" };
+        cells += xlsxCell(xlsxCol(ci) + r, c.v, c.num, c.s);
+      }
+      buf.push('<row r="' + r + '">' + cells + "</row>");
+      if (buf.length >= 2000) { parts.push(buf.join("")); buf = []; }
+    });
+    if (buf.length) parts.push(buf.join(""));
+    parts.push("</sheetData>");
+    if (opts.header && rows.length && opts.ncols) parts.push('<autoFilter ref="A1:' + xlsxCol(opts.ncols - 1) + rows.length + '"/>');
+    parts.push("</worksheet>");
+    return parts;
+  }
+
+  function xlsxSheetName(name, used) {
+    var base = String(name).replace(/[\[\]:*?\/\\]/g, "_").replace(/^'+|'+$/g, "").substring(0, 31) || "Sheet";
+    var n = base, k = 2;
+    while (used[n.toLowerCase()]) { var suf = " (" + k++ + ")"; n = base.substring(0, 31 - suf.length) + suf; }
+    used[n.toLowerCase()] = true;
+    return n;
+  }
+
+  function exportAsXlsx() {
+    if (!files.length) return;
+    showToast("Building the Excel report…");
+    var used = { about: true, stats: true };
+    var sheets = [], aboutRows = [], statsRows = [];
+    var H = function(v) { return { v: v, s: 1 }; }, B = function(v) { return { v: v, s: 2 }; };
+    var N = function(v) { return { v: v, num: true }; };
+
+    aboutRows.push([B("BioPeek report")]);
+    aboutRows.push(["Exported", new Date().toLocaleString()]);
+    aboutRows.push(["BioPeek version", CURRENT_VERSION]);
+    aboutRows.push([]);
+    aboutRows.push([H("Sheet"), H("File"), H("Format"), H("Size (bytes)"), H("Rows exported"), H("Rows in file"), H("Note")]);
+
+    files.forEach(function(f, ti) {
+      var name = f.displayName || f.name;
+      var fmt = f.parsed.label || f.parsed.format.toUpperCase();
+      var cols = f.parsed.columns, types = f.parsed.colTypes || [];
+      // The open tab as shown (filters and search); others in full
+      var rows = ti === activeTab ? getFilteredRows(f).map(function(it) { return it.row; }) : f.parsed.rows;
+      var notes = [];
+      if (ti === activeTab && rows.length !== f.parsed.rows.length) notes.push("filtered as shown");
+      if (rows.length > XLSX_MAX_ROWS) { notes.push("first " + XLSX_MAX_ROWS.toLocaleString() + " rows (Excel's limit)"); rows = rows.slice(0, XLSX_MAX_ROWS); }
+      var total = f.parsed._totalRecords || f.parsed.rows.length;
+      if (f.truncated) notes.push("preview: load all records in BioPeek to export the whole file");
+
+      var sheetName = xlsxSheetName(name.replace(/\.[^.]+$/, ""), used);
+      var data = [cols.map(H)];
+      rows.forEach(function(r) {
+        data.push(r.map(function(v, ci) { return types[ci] === "num" ? N(v) : { v: v }; }));
+      });
+      var widths = cols.map(function(c, ci) {
+        var w = String(c).length;
+        for (var i = 0; i < Math.min(rows.length, 200); i++) w = Math.max(w, String(rows[i][ci] == null ? "" : rows[i][ci]).length);
+        return Math.min(60, Math.max(8, w + 2));
+      });
+      sheets.push({ name: sheetName, parts: xlsxSheet(data, { header: true, ncols: cols.length, widths: widths }), filter: cols.length, rowsCount: data.length });
+
+      aboutRows.push([sheetName, name, fmt, N(f.size || 0), N(rows.length), N(total), notes.join("; ")]);
+
+      // Stats: the summary, column stats, then common values
+      statsRows.push([B(name + " — " + fmt)]);
+      Object.keys(f.parsed.stats || {}).forEach(function(k) {
+        var v = f.parsed.stats[k];
+        statsRows.push([k, typeof v === "number" ? N(v) : { v: v }]);
+      });
+      var cs = columnStatsFromRows({ parsed: { rows: f.parsed.rows, columns: cols, colTypes: types }, size: f.size });
+      statsRows.push([]);
+      statsRows.push([H("Column"), H("Type"), H("Values"), H("Distinct"), H("Min"), H("Max"), H("Mean"), H("Median"), H("Std dev")]);
+      cs.columns.forEach(function(c) {
+        statsRows.push([c.name, c.type || "", N(c.count), typeof c.unique === "number" ? N(c.unique) : { v: c.unique },
+          c.numCount ? N(c.min) : "", c.numCount ? N(c.max) : "", c.numCount ? N(+c.mean.toPrecision(6)) : "",
+          c.numCount ? N(c.median) : "", c.numCount ? N(+c.stdev.toPrecision(6)) : ""]);
+      });
+      // Text columns with a few distinct values (chromosome, type, FILTER...)
+      var common = [];
+      cs.columns.forEach(function(c, ci) {
+        if (c.type === "num" || typeof c.unique !== "number" || c.unique < 2 || c.unique > 50) return;
+        var counts = {};
+        f.parsed.rows.forEach(function(r) { var v = r[ci]; if (v !== "" && v != null) counts[v] = (counts[v] || 0) + 1; });
+        Object.keys(counts).sort(function(a, b) { return counts[b] - counts[a]; }).slice(0, 15).forEach(function(v) {
+          common.push([c.name, v, N(counts[v])]);
+        });
+      });
+      if (common.length) {
+        statsRows.push([]);
+        statsRows.push([H("Column"), H("Value"), H("Rows")]);
+        statsRows = statsRows.concat(common);
+      }
+      statsRows.push([]);
+      statsRows.push([]);
+    });
+
+    var all = [
+      { name: "About", parts: xlsxSheet(aboutRows, { widths: [28, 36, 12, 14, 14, 14, 50] }) },
+      { name: "Stats", parts: xlsxSheet(statsRows, { widths: [28, 22, 12, 12, 14, 14, 14, 14, 14] }) }
+    ].concat(sheets);
+
+    var main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    var rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    var qn = function(n) { return "'" + n.replace(/'/g, "''") + "'"; };
+    var workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="' + main + '" xmlns:r="' + rel + '"><sheets>' +
+      all.map(function(s, i) { return '<sheet name="' + xlsxEsc(s.name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>'; }).join("") +
+      "</sheets>" +
+      // The hidden name Excel keeps for each sheet's filter range
+      (sheets.length ? "<definedNames>" + all.map(function(s, i) {
+        if (!s.filter) return "";
+        return '<definedName name="_xlnm._FilterDatabase" localSheetId="' + i + '" hidden="1">' +
+          xlsxEsc(qn(s.name)) + "!$A$1:$" + xlsxCol(s.filter - 1) + "$" + s.rowsCount + "</definedName>";
+      }).join("") + "</definedNames>" : "") +
+      "</workbook>";
+    var wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      all.map(function(s, i) { return '<Relationship Id="rId' + (i + 1) + '" Type="' + rel + '/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; }).join("") +
+      '<Relationship Id="rId' + (all.length + 1) + '" Type="' + rel + '/styles" Target="styles.xml"/></Relationships>';
+    var types = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      all.map(function(s, i) { return '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'; }).join("") +
+      "</Types>";
+    var rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="' + rel + '/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+    var styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="' + main + '">' +
+      '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
+      '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+      '<fill><patternFill patternType="solid"><fgColor rgb="FFEDE9FE"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+      '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>' +
+      '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>';
+
+    var entries = [
+      { name: "[Content_Types].xml", parts: [types] },
+      { name: "_rels/.rels", parts: [rootRels] },
+      { name: "xl/workbook.xml", parts: [workbook] },
+      { name: "xl/_rels/workbook.xml.rels", parts: [wbRels] },
+      { name: "xl/styles.xml", parts: [styles] }
+    ].concat(all.map(function(s, i) { return { name: "xl/worksheets/sheet" + (i + 1) + ".xml", parts: s.parts }; }));
+
+    var base = files.length === 1 ? (files[0].displayName || files[0].name).replace(/\.[^.]+$/, "") : "biopeek-report";
+    return buildZip(entries).then(function(blob) {
+      downloadBlob(blob, base + ".xlsx");
+      showToast("Exported " + files.length + (files.length === 1 ? " file" : " files") + " as an Excel report");
+    }, function(err) {
+      showToast("Couldn't build the Excel report: " + (err && err.message || err));
+    });
+  }
 
   function exportAsHtml() {
     var f = files[activeTab];
@@ -8904,18 +9313,34 @@
     var truncatedHtml = rows.length > HTML_EXPORT_MAX;
 
     var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + escapeHtml(f.displayName || f.name) + '</title>';
-    html += '<style>';
-    html += 'body{font-family:system-ui,sans-serif;background:#1a1b26;color:#c0caf5;margin:20px}';
+    // Light by default, dark when the reader's system is dark, light when
+    // printed. Bases use the colour-blind palette if that is on.
+    var cb = document.documentElement.classList.contains("vw-cb-bases");
+    var ntLight = cb ? ["#005f96", "#a63a00", "#6b5500", "#9a3d74"] : ["#047857", "#b91c1c", "#1d4ed8", "#a16207"];
+    var ntDark = cb ? ["#56b4e9", "#ff8c4a", "#f0e442", "#e08bc0"] : ["#34d399", "#f87171", "#60a5fa", "#fbbf24"];
+    var ntCss = function(c, n) { return ".nt-A{color:" + c[0] + "}.nt-T{color:" + c[1] + "}.nt-C{color:" + c[2] + "}.nt-G{color:" + c[3] + "}.nt-N{color:" + n + "}"; };
+    html += '<meta name="color-scheme" content="light dark"><style>';
+    html += 'body{font-family:system-ui,sans-serif;background:#fff;color:#1f2937;margin:20px}';
     html += 'table{border-collapse:collapse;width:100%;font-size:12px}';
-    html += 'th{background:#24283b;padding:6px 10px;text-align:left;border-bottom:2px solid #414868;font-weight:600}';
-    html += 'td{padding:4px 10px;border-bottom:1px solid #2a2e3f}';
-    html += 'tr:hover{background:#292e42}';
-    html += '.nt-A{color:#34d399}.nt-T{color:#f87171}.nt-C{color:#60a5fa}.nt-G{color:#fbbf24}.nt-N{color:#6b7280}';
+    html += 'th{background:#f3f4f6;padding:6px 10px;text-align:left;border-bottom:2px solid #d1d5db;font-weight:600}';
+    html += 'td{padding:4px 10px;border-bottom:1px solid #e5e7eb}';
+    html += 'tr:hover{background:#f9fafb}';
+    html += ntCss(ntLight, "#6b7280");
     html += '.num-cell{text-align:right;font-family:monospace}';
-    html += 'h2{color:#7c3aed;font-size:16px;margin:0 0 12px}';
+    html += 'h2{color:#6d28d9;font-size:16px;margin:0 0 12px}';
+    html += '.note{color:#4b5563;font-size:12px}';
+    html += '@media screen and (prefers-color-scheme: dark){';
+    html += 'body{background:#1a1b26;color:#c0caf5}';
+    html += 'th{background:#24283b;border-bottom-color:#414868}';
+    html += 'td{border-bottom-color:#2a2e3f}';
+    html += 'tr:hover{background:#292e42}';
+    html += ntCss(ntDark, "#9ca3af");
+    html += 'h2{color:#a78bfa}';
+    html += '.note{color:#9aa5ce}';
+    html += '}';
     html += '</style></head><body>';
     html += '<h2>' + escapeHtml(f.displayName || f.name) + ' — ' + f.parsed.format.toUpperCase() + '</h2>';
-    html += '<p style="color:#565f89;font-size:12px">' + rows.length.toLocaleString() + ' total rows, showing ' + pageRows.length.toLocaleString() + ' rows' + (truncatedHtml ? ' (HTML export capped at ' + HTML_EXPORT_MAX.toLocaleString() + ' — use CSV for full export)' : '') + '</p>';
+    html += '<p class="note">' + rows.length.toLocaleString() + ' total rows, showing ' + pageRows.length.toLocaleString() + ' rows' + (truncatedHtml ? ' (HTML export capped at ' + HTML_EXPORT_MAX.toLocaleString() + ' — use CSV for full export)' : '') + '</p>';
     html += '<table><thead><tr>';
     html += '<th>#</th>';
     f.parsed.columns.forEach(function(col) { html += '<th>' + escapeHtml(col) + '</th>'; });
@@ -8942,7 +9367,7 @@
       html += '</tr>';
     });
     html += '</tbody></table>';
-    html += '<p style="color:#565f89;font-size:12px;margin-top:16px">Generated by BioPeek</p>';
+    html += '<p class="note" style="margin-top:16px">Generated by BioPeek</p>';
     html += '</body></html>';
 
     var blob = new Blob([html], { type: "text/html" });
@@ -9535,8 +9960,6 @@
       var popup = document.createElement("div");
       popup.id = "vw-json-popup";
       popup.style.cssText = "position:fixed;z-index:350;background:var(--vw-panel);border:1px solid var(--vw-border);border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,0.4);max-width:500px;max-height:400px;overflow:auto;font-family:var(--vw-mono);font-size:12px;line-height:1.5;";
-      popup.style.left = Math.min(x, window.innerWidth - 520) + "px";
-      popup.style.top = Math.min(y, window.innerHeight - 420) + "px";
 
       popup.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
@@ -9546,6 +9969,7 @@
         '<pre style="margin:0;white-space:pre-wrap;word-break:break-all;color:var(--vw-text)">' + syntaxHighlight(jsonObj) + '</pre>';
 
       document.body.appendChild(popup);
+      placePopup(popup, { x: x, y: y }, { maxWidth: 500 });
 
       document.getElementById("vw-json-close").addEventListener("click", function() { popup.remove(); });
       document.getElementById("vw-json-copy").addEventListener("click", function() {

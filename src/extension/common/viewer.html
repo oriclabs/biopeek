@@ -64,14 +64,20 @@
 
     /* Layout */
     .vw-app { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--vw-bg); overflow: hidden; }
-    .vw-drop-zone { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 40px; transition: background 0.2s; }
+    .vw-drop-zone { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; overflow-y: auto; gap: 24px; padding: 40px; transition: background 0.2s; }
     .vw-drop-zone.drag-over { background: rgba(124, 58, 237, 0.08); }
     .vw-drop-icon { width: 80px; height: 80px; color: var(--vw-text-muted); transition: color 0.2s, transform 0.2s; }
     .vw-drop-zone.drag-over .vw-drop-icon { color: var(--vw-accent); transform: scale(1.1); }
     .vw-drop-title { font-family: var(--vw-sans); font-size: 22px; font-weight: 700; color: var(--vw-text); }
     .vw-drop-sub { font-family: var(--vw-sans); font-size: 14px; color: var(--vw-text-dim); max-width: 500px; text-align: center; line-height: 1.6; }
-    .vw-drop-formats { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-    .vw-format-tag { font-family: var(--vw-mono); font-size: 12px; padding: 3px 10px; border-radius: 12px; border: 1px solid var(--vw-border); color: var(--vw-text-dim); background: var(--vw-panel); }
+    .vw-formats { width: 100%; max-width: 660px; border-collapse: collapse; font-family: var(--vw-sans); font-size: 12.5px; margin-top: 4px; }
+    .vw-formats caption { text-align: left; font-size: 13px; font-weight: 600; color: var(--vw-text); padding-bottom: 6px; }
+    .vw-formats th { text-align: left; vertical-align: top; font-weight: 600; color: var(--vw-text); padding: 6px 16px 6px 0; white-space: nowrap; }
+    .vw-formats td { color: var(--vw-text-dim); padding: 6px 0; line-height: 1.45; }
+    .vw-formats tr + tr th, .vw-formats tr + tr td { border-top: 1px solid var(--vw-border); }
+    .vw-formats-ext { display: block; font-family: var(--vw-mono); font-size: 11px; font-weight: 400; color: var(--vw-text-muted); white-space: normal; max-width: 200px; }
+    @media (max-width: 520px) { .vw-formats th { white-space: normal; padding-right: 10px; } .vw-drop-zone { padding: 24px 16px; } }
+    .vw-formats-note { max-width: 660px; font-family: var(--vw-sans); font-size: 12px; color: var(--vw-text-muted); line-height: 1.5; text-align: center; }
     .vw-drop-btn { font-family: var(--vw-sans); font-size: 14px; font-weight: 600; padding: 10px 28px; border-radius: 8px; border: none; background: linear-gradient(135deg, #7c3aed, #6d28d9); color: #fff; cursor: pointer; transition: transform 0.15s, box-shadow 0.15s; }
     .vw-examples { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; font-family:var(--vw-sans); font-size:12px; color:var(--vw-text-muted); }
     .vw-example-btn { font-family:var(--vw-sans); font-size:12px; padding:5px 12px; border-radius:6px; border:1px solid var(--vw-border); background:var(--vw-panel); color:var(--vw-text); cursor:pointer; }
@@ -213,6 +219,7 @@
     .vw-chart-save:hover { opacity: 1; background: rgba(124, 58, 237, 0.25); }
     .vw-stats-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--vw-border); background: var(--vw-tab-bg); flex-shrink: 0; }
     .vw-stats-bar-label { font-family: var(--vw-sans); font-size: 12px; font-weight: 600; color: var(--vw-text-dim); text-transform: uppercase; letter-spacing: 0.5px; margin-right: auto; }
+    .vw-stats-bar-file { text-transform: none; letter-spacing: 0; }
     .vw-stats-btn { font-family: var(--vw-sans); font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 5px; border: 1px solid var(--vw-border); background: var(--vw-panel); color: var(--vw-text-dim); cursor: pointer; }
     .vw-stats-btn:hover { color: var(--vw-text); border-color: var(--vw-accent); }
 
@@ -365,18 +372,8 @@
       </svg>
       <div class="vw-drop-title">Drop bioinformatics files here</div>
       <div class="vw-drop-sub">
-        View FASTA, FASTQ, VCF, BED, GFF, CSV, and more — right in your browser.
+        Sequences, reads, variants, regions, annotations, alignments and tables, right in your browser.
         No uploads, no server. Your data never leaves your machine.
-      </div>
-      <div class="vw-drop-formats">
-        <span class="vw-format-tag">.fasta</span>
-        <span class="vw-format-tag">.fastq</span>
-        <span class="vw-format-tag">.vcf</span>
-        <span class="vw-format-tag">.bed</span>
-        <span class="vw-format-tag">.gff</span>
-        <span class="vw-format-tag">.csv</span>
-        <span class="vw-format-tag">.tsv</span>
-        <span class="vw-format-tag">.sam</span>
       </div>
       <div style="display:flex;gap:12px;align-items:center">
         <button class="vw-drop-btn" id="vw-open-btn">Open Files</button>
@@ -394,7 +391,7 @@
         <button class="vw-drop-btn" id="vw-ncbi-fetch-btn" style="font-size:12px;padding:6px 14px">Fetch from NCBI</button>
       </div>
       <div style="font-size:12px;color:var(--vw-text-muted);margin-top:4px">GenBank, RefSeq, UniProt accessions supported (e.g. NM_007294.4, NC_000017, NP_009225, U00096)</div>
-      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt" style="display:none">
+      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.gz" style="display:none">
       <div class="vw-recent-panel" id="vw-recent-panel" style="display:none">
         <div class="vw-recent-header">
           <span>Recent Files</span>
@@ -402,6 +399,18 @@
         </div>
         <div class="vw-recent-list" id="vw-recent-list"></div>
       </div>
+      <table class="vw-formats">
+        <caption>What BioPeek opens, and the charts it draws</caption>
+        <tr><th scope="row">FASTA<span class="vw-formats-ext">.fa .fasta .fna .faa</span></th><td>Sequences coloured by base or amino acid; length and GC distributions, GC along a sequence, top 4-mers</td></tr>
+        <tr><th scope="row">FASTQ<span class="vw-formats-ext">.fq .fastq</span></th><td>Per-base quality, mean quality, read lengths, GC content</td></tr>
+        <tr><th scope="row">VCF<span class="vw-formats-ext">.vcf</span></th><td>Variant types, Ti/Tv, variants by and along chromosomes</td></tr>
+        <tr><th scope="row">BED, bedGraph, peaks<span class="vw-formats-ext">.bed .bedgraph .bdg .narrowPeak .broadPeak</span></th><td>Region sizes and regions along chromosomes; signal along chromosomes; peak widths, signal and q-values</td></tr>
+        <tr><th scope="row">GFF3, GTF<span class="vw-formats-ext">.gff .gff3 .gtf</span></th><td>Feature types and lengths, features by and along chromosomes</td></tr>
+        <tr><th scope="row">GenBank, EMBL<span class="vw-formats-ext">.gb .gbk .gbff .embl</span></th><td>Feature map, circular or linear, and the features as a table</td></tr>
+        <tr><th scope="row">SAM<span class="vw-formats-ext">.sam</span></th><td>Mapping quality, read lengths, alignments by chromosome</td></tr>
+        <tr><th scope="row">CSV, TSV, text<span class="vw-formats-ext">.csv .tsv .txt</span></th><td>A distribution for each numeric column</td></tr>
+      </table>
+      <div class="vw-formats-note">Every file opens as a table you can sort and filter, with Stats, Raw text and a BioLang console. Gzipped files (.gz) open too. BAM does not yet: BioPeek shows how to convert it to SAM.</div>
     </div>
 
     <div class="vw-workspace" id="vw-workspace">

@@ -1,0 +1,5 @@
+chr17	HAVANA	gene	43044295	43125483	.	-	.	gene_id "ENSG00000012048"; gene_name "BRCA1"; gene_type "protein_coding";
+chr17	HAVANA	transcript	43044295	43125370	.	-	.	gene_id "ENSG00000012048"; transcript_id "ENST00000357654"; gene_name "BRCA1";
+chr17	HAVANA	exon	43124017	43125370	.	-	.	gene_id "ENSG00000012048"; transcript_id "ENST00000357654"; exon_number "1";
+chr17	HAVANA	CDS	43124017	43124096	.	-	0	gene_id "ENSG00000012048"; transcript_id "ENST00000357654"; exon_number "2";
+chr7	HAVANA	gene	55019017	55211628	.	+	.	gene_id "ENSG00000146648"; gene_name "EGFR"; gene_type "protein_coding";

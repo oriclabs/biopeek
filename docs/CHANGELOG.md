@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Changed
+- **Each tab keeps its own view, and a new file opens on Table.** Opening a file after looking at another tab's Stats showed the new file's Stats straight away.
+- **Menus fit their content and stay on screen.** Export, Views, Help, the column and cell menus and the sequence and JSON popups size to what they hold (up to a limit) and flip left or up near an edge. The Export menu was squeezed to the width of its button.
+- **The HTML export follows the reader's light or dark setting**, and prints light. It was always dark, with notes at low contrast; it also keeps the colour-blind bases when they are on.
+- **The Stats screenshot includes the charts**, not only the value cards.
+- **Charts fit.** The largest bar's value was cut off (1 for 17), long labels are shortened with the full name on hover, histogram axis numbers stay inside the chart, and charts fill their cards. The Stats heading keeps the file name's case.
+- **The share dialog** opened twice gave an empty link; it now shows one at a time and closes with Escape.
+- **The last visible column can't be hidden.**
+- **A copy the browser blocks says so** instead of failing silently.
+- **The start page lists every format** with its extensions and the charts drawn for it, instead of nine tags. The file picker accepts .gz (and .faa in the web app), the start screen scrolls on a short window instead of cutting off, and the Load button's text is readable (white on light purple was 2.7:1).
 - **Larger text.** The table, raw view and sequences are 13px (were 12px), and labels, notes and small table text are 12px (were 10–11px). The toolbar and tabs stay at 12px. A+ in the Display menu makes it larger still.
 - **No more bars across the top.** The update message, the offer to install and the offer to reopen your last file are now small notices in the bottom-right corner, one at a time, so they no longer push the page down. The update notice links to what's new and closes by itself after 15 seconds.
 - **Diff is an on/off button.** Clicking it again goes back to the table, and it shows when it's on. Selecting rows no longer makes the toolbar's Diff button disappear (the Diff Rows button used the same id and removed it).
@@ -21,6 +30,7 @@
 - Contrast tests now cover the Stats, Raw and BioLang views, a large file's banner and Stats card, the Display, Export and Help menus, About and the NCBI dialog, and chart text, in both themes.
 
 ### Added
+- **Excel report** (Export menu): an .xlsx with an About sheet, a Stats sheet (the summary, statistics for each column and the common values of text columns) and a sheet for each open tab (the current one as shown, filters applied), with a frozen header and filters on every sheet.
 - **GenBank and EMBL** (.gb, .gbk, .gbff, .embl, or a LOCUS/ID line): a row per feature with its record, type, start, end, strand, length, name, product, location and qualifiers (and the translation for CDS); joined and split locations, complement(), partial ends and features across the origin of a circular sequence. Stats give records, length, features, genes, CDS, GC % and topology. The **feature map** shows a circular record (a plasmid) as a ring with labelled features, and others as a line with features as arrows on each strand. Export the sequence as FASTA or the features as GFF3.
 - **bedGraph** (.bedgraph, .bdg, or a `track type=bedGraph` line): chrom, start, end and value columns; intervals, bases covered, length-weighted mean, min and max; a signal track along each chromosome (negative values in red) and the value distribution.
 - **narrowPeak and broadPeak** (ENCODE peak calls; also known by their columns under another name): named columns, peak count, median width, mean signal and how many peaks pass q < 0.05; peak, width, signal and q-value charts.
