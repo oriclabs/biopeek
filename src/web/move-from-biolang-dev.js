@@ -12,8 +12,10 @@
 //   nothing to move); without an answer it tries again next time, three times
 //   at most.
 // - It never overwrites: a setting already saved here wins, and a table that
-//   already has rows here is left alone. The old copy is cleared only when
-//   every table it had was brought over.
+//   already has rows here is left alone.
+// - It never loses: the old copy is cleared only when everything in it is
+//   here. If something could not be saved (the browser's storage is full,
+//   say), the old copy stays and the next visit tries again.
 //
 // The same file is used by BioPeek and BioKhoj; the other half is moved/export.js
 // on biolang.dev (biolang-website).
@@ -96,7 +98,7 @@
             });
             return new Promise(function (resolve, reject) {
               tx.oncomplete = function () { saved += s.rows.length; resolve(); };
-              tx.onerror = function () { reject(tx.error); };
+              tx.onerror = tx.onabort = function () { reject(tx.error); }; // a full disk aborts without an error
             });
           });
         });
@@ -109,9 +111,13 @@
   }
 
   function importAll(keys, dumps) {
-    var saved = 0, skipped = false;
+    var saved = 0, skipped = false, failed = false;
     Object.keys(keys || {}).forEach(function (k) {
       if (read(k) === null && write(k, keys[k])) saved++;
+      var here = read(k);
+      if (here === null) failed = true;
+      // Another value here wins; "theme" is not cleared at the old address.
+      else if (here !== keys[k] && k !== "theme") skipped = true;
     });
     var chain = Promise.resolve();
     dumps.forEach(function (dump) {
@@ -122,7 +128,7 @@
         });
       });
     });
-    return chain.then(function () { return { saved: saved, skipped: skipped }; });
+    return chain.then(function () { return { saved: saved, skipped: skipped, failed: failed }; });
   }
 
   // Resolves with { moved, saved, reason }; never rejects, so an app can
@@ -182,6 +188,10 @@
           finish({ moved: false, reason: m.message || "the old address could not read its data" });
         } else if (m.part === "done") {
           importAll(keys, dumps).then(function (r) {
+            if (r.failed) { // keep the old copy, and try again next time
+              finish({ moved: r.saved > 0, saved: r.saved, cleared: false, reason: "could not save everything here" });
+              return;
+            }
             write(FLAG, "1");
             if (r.saved === 0) { finish({ moved: false, saved: 0, reason: "nothing to move" }); return; }
             outcome = { moved: true, saved: r.saved, cleared: false };
