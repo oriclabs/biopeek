@@ -163,3 +163,48 @@ test('an error page from biolang.dev ends the wait at once', async ({ browser })
   expect(Date.now() - started).toBeLessThan(2500);
   await context.close();
 });
+
+// The browser refuses to save one setting, as when its storage is full.
+function refuse(context, key) {
+  return context.addInitScript((key) => {
+    if (location.hostname !== 'peek.biolang.dev') return;
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k === key && !sessionStorage.getItem('room')) throw new DOMException('full', 'QuotaExceededError');
+      return save.call(this, k, v);
+    };
+  }, key);
+}
+
+test('a setting that cannot be saved here keeps the old copy, and the next visit tries again', async ({ browser }) => {
+  const { context, old } = await setUp(browser);
+  await seedOld(old);
+  const before = await oldState(old);
+  await refuse(context, 'vw-saved-views');
+  const page = await context.newPage();
+  await page.goto('https://peek.biolang.dev/');
+  await expect(page.locator('.vw-recent-name', { hasText: 'old-sample.vcf' })).toBeVisible({ timeout: 15000 });
+  const here = () => page.evaluate(() => ['vw-heatmap', 'vw-saved-views', 'moved-from-biolang-dev'].map((k) => localStorage.getItem(k)));
+  expect(await here()).toEqual(['0', null, null]);
+  expect(await oldState(old)).toEqual(before);
+
+  await page.evaluate(() => sessionStorage.setItem('room', '1'));
+  await page.reload();
+  await expect(page.locator('.vw-recent-name', { hasText: 'old-sample.vcf' })).toBeVisible({ timeout: 15000 });
+  expect(await here()).toEqual(['0', JSON.stringify({ 'my view': { sort: 2 } }), '1']);
+  await context.close();
+});
+
+test('a setting that differs here is kept, and so is the old copy', async ({ browser }) => {
+  const { context, old } = await setUp(browser);
+  await seedOld(old);
+  await context.addInitScript(() => {
+    if (location.hostname === 'peek.biolang.dev') localStorage.setItem('vw-saved-views', '{"new":1}');
+  });
+  const page = await context.newPage();
+  await page.goto('https://peek.biolang.dev/');
+  await expect(page.locator('.vw-recent-name', { hasText: 'old-sample.vcf' })).toBeVisible({ timeout: 15000 });
+  expect(await page.evaluate(() => localStorage.getItem('vw-saved-views'))).toBe('{"new":1}');
+  expect((await oldState(old)).keys).toContain('vw-saved-views');
+  await context.close();
+});
