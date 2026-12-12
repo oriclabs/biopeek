@@ -91,6 +91,16 @@ test('a width stays after sorting, can be narrower than the values, and does not
   await heading(page, 'CHROM').click({ position: { x: 6, y: 6 } });
   await expect(page.locator('.vw-table th.sorted')).toHaveCount(1);
   expect(await width()).toBe(narrow);
+  // However narrow, the icon that opens the menu can be reached
+  for (const to of [65, 55, 48, 40, 10]) {
+    const b = await heading(page, 'INFO').boundingBox();
+    await page.mouse.move(b.x + b.width - 3, b.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(b.x + to, b.y + 10, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(width).toBeLessThan(to + 12 > 45 ? to + 12 : 45);
+    await heading(page, 'INFO').locator('.col-filter-icon').click({ trial: true, timeout: 3000 });
+  }
   await menu(page, 'INFO', 'Fit width');
   expect(await width()).toBeGreaterThan(narrow);
   expect(await page.locator('.vw-table td[data-col="7"]').evaluateAll((c) => c.filter((e) => e.scrollWidth > e.clientWidth).length)).toBe(0);

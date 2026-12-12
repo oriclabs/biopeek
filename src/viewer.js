@@ -5678,6 +5678,12 @@
       cell.style.width = cell.style.minWidth = cell.style.maxWidth = px;
       cell.style.overflow = "hidden";
       cell.style.textOverflow = "ellipsis";
+      // Too narrow for its name: the filter icon, which opens the column's
+      // menu, stays at the right edge
+      if (cell.tagName === "TH") {
+        cell.classList.remove("vw-narrow");
+        cell.classList.toggle("vw-narrow", cell.scrollWidth > cell.clientWidth);
+      }
     });
   }
 
