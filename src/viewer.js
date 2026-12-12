@@ -2532,6 +2532,39 @@
     });
     actions.appendChild(hideBtn);
 
+    var columnButton = function(label, title, able, run) {
+      var b = document.createElement("button");
+      b.textContent = label;
+      b.title = title;
+      b.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-text);cursor:pointer;font-size:12px;";
+      if (!able) { b.disabled = true; b.style.opacity = "0.5"; b.style.cursor = "default"; }
+      b.addEventListener("click", run);
+      actions.appendChild(b);
+    };
+    [["Move left", -1], ["Move right", 1]].forEach(function(way) {
+      var beside = columnBeside(f, colIndex, way[1]);
+      columnButton(way[0], "Change the order of the columns. The file stays as it is.", beside >= 0, function() {
+        reorderColumns(f, colIndex, beside);
+        drop.remove();
+        var th = redrawAt(colIndex);
+        if (th) showColumnFilter(f, colIndex, colName, th); // to move it on
+      });
+    });
+    columnButton("Fit width", "As wide as the longest value on this page", true, function() {
+      pushUndo();
+      drop.remove();
+      fitColumn(f, colIndex, anchorEl.closest("table"));
+    });
+    if (f.colOrder || Object.keys(f.colWidths || {}).length) {
+      columnButton("Reset columns", "The order and widths the file opened with", true, function() {
+        pushUndo();
+        f.colOrder = null;
+        f.colWidths = {};
+        drop.remove();
+        redrawAt(colIndex);
+      });
+    }
+
     if (f.parsed.colTypes[colIndex] === "num") {
       // Quick histogram popup
       var chartBtn = document.createElement("button");
@@ -2960,12 +2993,21 @@
         resizer.classList.add("resizing");
         var startX = e.clientX;
         var startW = th.offsetWidth;
+        var newW = 0, asked = false;
         function onMove(ev) {
-          var newW = Math.max(40, startW + ev.clientX - startX);
-          th.style.width = newW + "px";
-          th.style.minWidth = newW + "px";
+          newW = Math.round(Math.max(40, startW + ev.clientX - startX));
+          if (asked) return;
+          asked = true;
+          requestAnimationFrame(function() { asked = false; setColumnWidth(table, ci, newW); });
         }
         function onUp() {
+          if (newW) {
+            f.colWidths = f.colWidths || {};
+            f.colWidths[ci] = newW;
+            var swallow = function(ev) { ev.stopPropagation(); };
+            document.addEventListener("click", swallow, true);
+            setTimeout(function() { document.removeEventListener("click", swallow, true); }, 0);
+          }
           resizer.classList.remove("resizing");
           document.removeEventListener("mousemove", onMove);
           document.removeEventListener("mouseup", onUp);
@@ -5599,20 +5641,90 @@
     });
   }
 
+  // The order and widths of columns belong to the view. The rows stay as they
+  // were read, because charts, filters and exports find values by position.
+  function shownOrder(f) { return core.columnOrder(f.colOrder, f.parsed.columns.length); }
+  function isHidden(ci) { return !!(hiddenCols[activeTab] && hiddenCols[activeTab].has(ci)); }
+  function columnOf(cell) { return cell && cell.dataset.col !== undefined ? Number(cell.dataset.col) : -1; }
+
   function reorderColumns(f, fromIdx, toIdx) {
-    function moveItem(arr, from, to) {
-      var item = arr.splice(from, 1)[0];
-      arr.splice(to, 0, item);
-    }
-    moveItem(f.parsed.columns, fromIdx, toIdx);
-    moveItem(f.parsed.colTypes, fromIdx, toIdx);
-    f.parsed.rows.forEach(function(row) { moveItem(row, fromIdx, toIdx); });
-    f.parsed._colHints = null; // invalidate cache
-    // Adjust sort column
-    if (sortCol === fromIdx) sortCol = toIdx;
-    else if (fromIdx < sortCol && toIdx >= sortCol) sortCol--;
-    else if (fromIdx > sortCol && toIdx <= sortCol) sortCol++;
-    if (sortCol >= 0) tabSortState[activeTab] = { col: sortCol, asc: sortAsc };
+    pushUndo();
+    f.colOrder = core.moveColumn(shownOrder(f), fromIdx, toIdx);
+  }
+
+  // The column beside `ci` as shown, hidden ones left out; -1 at the end
+  function columnBeside(f, ci, step) {
+    var order = shownOrder(f).filter(function(c) { return !isHidden(c); }), at = order.indexOf(ci) + step;
+    return at >= 0 && at < order.length ? order[at] : -1;
+  }
+
+  // Draw the table again at the place it was scrolled to, with `ci` in sight
+  function redrawAt(ci) {
+    var wrap = contentEl.querySelector(".vw-table-wrap"), x = wrap ? wrap.scrollLeft : 0, y = wrap ? wrap.scrollTop : 0;
+    renderView();
+    wrap = contentEl.querySelector(".vw-table-wrap");
+    if (!wrap) return null;
+    wrap.scrollLeft = x;
+    wrap.scrollTop = y;
+    var th = wrap.querySelector('thead th[data-col="' + ci + '"]');
+    if (th) th.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return th;
+  }
+
+  function setColumnWidth(table, ci, width) {
+    var px = width + "px";
+    table.querySelectorAll('[data-col="' + ci + '"]').forEach(function(cell) {
+      cell.style.boxSizing = "border-box";
+      cell.style.width = cell.style.minWidth = cell.style.maxWidth = px;
+      cell.style.overflow = "hidden";
+      cell.style.textOverflow = "ellipsis";
+    });
+  }
+
+  // As wide as the widest value on this page, up to 600 pixels
+  function fitColumn(f, ci, table) {
+    var ctx = document.createElement("canvas").getContext("2d"), widest = 0;
+    table.querySelectorAll('[data-col="' + ci + '"]').forEach(function(cell) {
+      var css = getComputedStyle(cell), head = cell.tagName === "TH";
+      ctx.font = css.fontWeight + " " + css.fontSize + " " + css.fontFamily;
+      var text = head ? f.parsed.columns[ci] : cell.textContent.substring(0, 200);
+      widest = Math.max(widest, ctx.measureText(text).width + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight) + (head ? 50 : 4));
+    });
+    f.colWidths = f.colWidths || {};
+    f.colWidths[ci] = Math.round(Math.max(60, Math.min(widest, 600)));
+    setColumnWidth(table, ci, f.colWidths[ci]);
+  }
+
+  // Put the cells of a drawn table in the order and widths of the view. Each
+  // cell says which column it is of, as its place no longer does.
+  function arrangeColumns(f) {
+    if (!f || !f.parsed || !f.parsed.columns) return;
+    contentEl.querySelectorAll(".vw-table:not([data-arranged])").forEach(function(table) {
+      table.dataset.arranged = "1";
+      var count = f.parsed.columns.length, moved = f.colOrder ? shownOrder(f) : null;
+      table.querySelectorAll("tr").forEach(function(tr) {
+        var lead = tr.children.length - count;
+        if (lead < 1 || tr.classList.contains("vw-group-row")) return;
+        var cells = Array.prototype.slice.call(tr.children, lead);
+        cells.forEach(function(cell, ci) { cell.dataset.col = ci; });
+        if (moved) moved.forEach(function(ci) { tr.appendChild(cells[ci]); });
+      });
+      Object.keys(f.colWidths || {}).forEach(function(ci) { setColumnWidth(table, ci, f.colWidths[ci]); });
+      // Pinned columns stand side by side, after the row numbers
+      var left = -1;
+      table.querySelectorAll("thead tr:first-child th.pinned[data-col]").forEach(function(th) {
+        if (th.style.display === "none") return;
+        if (left < 0) {
+          left = 0;
+          for (var lead = th.parentNode.firstElementChild; lead && lead.dataset.col === undefined; lead = lead.nextElementSibling) left += lead.offsetWidth;
+        }
+        var total = table.querySelector('.vw-summary-row [data-col="' + th.dataset.col + '"]');
+        if (total) total.classList.add("pinned");
+        table.querySelectorAll('[data-col="' + th.dataset.col + '"].pinned').forEach(function(cell) { cell.style.left = left + "px"; });
+        th.style.zIndex = 5;
+        left += th.offsetWidth;
+      });
+    });
   }
 
   // ── Feature 11: Selection summary ────────────────────────────
@@ -6082,10 +6194,13 @@
     }
 
     var text, mime, ext;
+    // Tables are written in the order shown; BED, SAM and VCF in the order
+    // their formats ask for.
+    var order = shownOrder(f), asShown = function(row) { return f.colOrder ? order.map(function(c) { return row[c]; }) : row; };
 
     if (format === "tsv") {
-      var lines = [f.parsed.columns.join("\t")];
-      rows.forEach(function(item) { lines.push(item.row.join("\t")); });
+      var lines = [asShown(f.parsed.columns).join("\t")];
+      rows.forEach(function(item) { lines.push(asShown(item.row).join("\t")); });
       text = lines.join("\n");
       mime = "text/tab-separated-values";
       ext = ".tsv";
@@ -6112,9 +6227,9 @@
       ext = ".vcf";
     } else {
       // CSV (default)
-      var lines = [f.parsed.columns.join(",")];
+      var lines = [asShown(f.parsed.columns).join(",")];
       rows.forEach(function(item) {
-        lines.push(item.row.map(function(v) {
+        lines.push(asShown(item.row).map(function(v) {
           var s = String(v);
           if (s.indexOf(",") !== -1 || s.indexOf('"') !== -1 || s.indexOf("\n") !== -1) {
             return '"' + s.replace(/"/g, '""') + '"';
@@ -6594,7 +6709,7 @@
         div.addEventListener("click", function() {
           overlay.remove();
           // Scroll to column in table
-          var th = document.querySelectorAll(".vw-table thead tr:first-child th")[ci + 1 + (bookmarkMode ? 1 : 0)];
+          var th = document.querySelector('.vw-table thead th[data-col="' + ci + '"]');
           if (th) th.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
           sortCol = ci; sortAsc = true; currentPage = 0;
           tabSortState[activeTab] = { col: sortCol, asc: sortAsc };
@@ -6885,7 +7000,9 @@
 
   // ── Feature: Undo Stack ────────────────────────────────────
   function pushUndo() {
+    var shown = files[activeTab] || {};
     undoStack.push({
+      colOrder: shown.colOrder ? shown.colOrder.slice() : null, colWidths: Object.assign({}, shown.colWidths),
       sortCol: sortCol, sortAsc: sortAsc, currentPage: currentPage,
       sortCols: sortCols.slice(),
       pinnedCols: Array.from(pinnedCols),
@@ -6916,6 +7033,7 @@
     Object.keys(state.colFilters).forEach(function(k) { colFilters[k] = new Set(state.colFilters[k]); });
     // Restore hiddenCols
     hiddenCols[activeTab] = new Set(state.hiddenCols);
+    if (files[activeTab]) { files[activeTab].colOrder = state.colOrder; files[activeTab].colWidths = state.colWidths; }
     searchInput.value = searchTerm;
     renderView();
   }
@@ -7175,6 +7293,12 @@
     var maxRows = Math.min(rows.length, pageSize, 100); // cap at current page size
     var pageStart = currentPage * pageSize;
     var displayRows = rows.slice(pageStart, pageStart + maxRows);
+    if (f.colOrder) {
+      var order = shownOrder(f), asShown = function(row) { return order.map(function(c) { return row[c]; }); };
+      cols = asShown(cols);
+      colTypes = asShown(colTypes);
+      displayRows = displayRows.map(function(item) { return { row: asShown(item.row), idx: item.idx }; });
+    }
 
     if (f.parsed.rows) {
       // Table view screenshot — match actual column widths from DOM
@@ -8646,7 +8770,9 @@
 
   // ── Feature 9: Saved Views/Presets ──────────────────────────────
   function saveCurrentView(name) {
+    var shown = files[activeTab] || {};
     var view = {
+      colOrder: shown.colOrder || null, colWidths: shown.colWidths || {},
       sortCol: sortCol, sortAsc: sortAsc, sortCols: sortCols.slice(),
       pinnedCols: Array.from(pinnedCols),
       groupByCol: groupByCol,
@@ -8672,6 +8798,10 @@
     colFilters = {};
     if (view.colFilters) Object.keys(view.colFilters).forEach(function(k) { colFilters[k] = new Set(view.colFilters[k]); });
     hiddenCols[activeTab] = new Set(view.hiddenCols || []);
+    if (files[activeTab]) {
+      files[activeTab].colOrder = view.colOrder ? view.colOrder.slice() : null;
+      files[activeTab].colWidths = Object.assign({}, view.colWidths);
+    }
     highlightRule = view.highlightRule || null;
     renderView();
   }
@@ -9109,11 +9239,7 @@
     var rowVisIdx = trs.indexOf(tr);
     if (rowVisIdx < 0) return;
 
-    var cells = Array.prototype.slice.call(tr.querySelectorAll("td"));
-    var colVisIdx = cells.indexOf(td);
-    // Adjust for bookmark and row-number columns
-    var colOffset = 1 + (bookmarkMode ? 1 : 0);
-    var colIdx = colVisIdx - colOffset;
+    var colIdx = columnOf(td);
     if (colIdx < 0 || colIdx >= f.parsed.columns.length) return;
 
     // Get actual row index from filtered/sorted/paged rows
@@ -9501,31 +9627,9 @@
       var f = files[activeTab];
       if (!f) return;
 
-      var colIdx = Array.from(th.parentNode.children).indexOf(th) - 1 - (bookmarkMode ? 1 : 0);
-      if (colIdx < 0 || colIdx >= f.parsed.columns.length) return;
-
-      // Measure widest value on current page using canvas
-      var canvas = document.createElement("canvas");
-      var ctx = canvas.getContext("2d");
-      ctx.font = "12px monospace";
-
-      var maxW = ctx.measureText(f.parsed.columns[colIdx]).width;
-      var tbody = document.querySelector(".vw-table tbody");
-      if (tbody) {
-        var trs = tbody.querySelectorAll("tr:not(.vw-group-row)");
-        var offset = bookmarkMode ? 2 : 1;
-        for (var i = 0; i < trs.length; i++) {
-          var cells = trs[i].querySelectorAll("td");
-          if (cells[colIdx + offset]) {
-            var w = ctx.measureText(cells[colIdx + offset].textContent.substring(0, 100)).width;
-            if (w > maxW) maxW = w;
-          }
-        }
-      }
-
-      var finalW = Math.max(60, Math.min(maxW + 24, 600));
-      th.style.width = finalW + "px";
-      th.style.minWidth = finalW + "px";
+      e.stopPropagation();
+      var ci = columnOf(th);
+      if (ci >= 0) fitColumn(f, ci, th.closest("table"));
     });
   })();
 
@@ -9831,6 +9935,12 @@
       var notes = [];
       if (ti === activeTab && rows.length !== f.parsed.rows.length) notes.push("filtered as shown");
       if (rows.length > XLSX_MAX_ROWS) { notes.push("first " + XLSX_MAX_ROWS.toLocaleString() + " rows (Excel's limit)"); rows = rows.slice(0, XLSX_MAX_ROWS); }
+      if (f.colOrder) {
+        var order = shownOrder(f), asShown = function(row) { return order.map(function(c) { return row[c]; }); };
+        cols = asShown(cols);
+        types = asShown(types);
+        rows = rows.map(asShown);
+      }
       var total = f.parsed._totalRecords || f.parsed.rows.length;
       if (f.truncated) notes.push("preview: load all records in BioPeek to export the whole file");
 
@@ -9976,11 +10086,12 @@
     html += '<p class="note">' + rows.length.toLocaleString() + ' total rows, showing ' + pageRows.length.toLocaleString() + ' rows' + (truncatedHtml ? ' (HTML export capped at ' + HTML_EXPORT_MAX.toLocaleString() + ' — use CSV for full export)' : '') + '</p>';
     html += '<table><thead><tr>';
     html += '<th>#</th>';
-    f.parsed.columns.forEach(function(col) { html += '<th>' + escapeHtml(col) + '</th>'; });
+    shownOrder(f).forEach(function(ci) { html += '<th>' + escapeHtml(f.parsed.columns[ci]) + '</th>'; });
     html += '</tr></thead><tbody>';
     pageRows.forEach(function(item) {
       html += '<tr><td class="num-cell">' + (item.idx + 1) + '</td>';
-      item.row.forEach(function(val, ci) {
+      shownOrder(f).forEach(function(ci) {
+        var val = item.row[ci];
         var colType = f.parsed.colTypes[ci];
         if (colType === "seq") {
           html += '<td>';
@@ -10671,18 +10782,12 @@
     document.addEventListener("click", function(e) {
       var th = e.target.closest && e.target.closest("th");
       if (th) {
-        var allTh = Array.from(th.parentElement.querySelectorAll("th"));
-        var idx = allTh.indexOf(th);
-        var offset = (bookmarkMode ? 1 : 0) + 1;
-        lastClickedCol = idx - offset;
+        lastClickedCol = columnOf(th);
         return;
       }
       var td = e.target.closest && e.target.closest("td");
       if (td && td.closest(".vw-table")) {
-        var allTd = Array.from(td.parentElement.querySelectorAll("td"));
-        var idx = allTd.indexOf(td);
-        var offset = (bookmarkMode ? 1 : 0) + 1;
-        lastClickedCol = idx - offset;
+        lastClickedCol = columnOf(td);
       }
     });
 
@@ -11637,6 +11742,15 @@
       return result;
     };
     sync();
+  })();
+
+  // Last, once everything that finds cells by their place has run
+  (function() {
+    var drawTable = renderTableView;
+    renderTableView = function(f) {
+      drawTable(f);
+      arrangeColumns(f);
+    };
   })();
 
 })();

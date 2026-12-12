@@ -456,6 +456,26 @@
     return /^\uFEFF?\s*(<!doctype html|<html[\s>])/i.test(String(text).slice(0, 500));
   }
 
+  /**
+   * The columns of a table in the order they are shown: `order` as far as it
+   * fits a table of `count` columns, then the columns it does not name.
+   */
+  function columnOrder(order, count) {
+    var seen = {}, out = [];
+    (order || []).forEach(function(c) {
+      if (c >= 0 && c < count && !seen[c]) { seen[c] = true; out.push(c); }
+    });
+    for (var c = 0; c < count; c++) if (!seen[c]) out.push(c);
+    return out;
+  }
+
+  /** `order` with column `from` put where column `to` is. */
+  function moveColumn(order, from, to) {
+    var at = order.indexOf(to), out = order.filter(function(c) { return c !== from; });
+    out.splice(at, 0, from);
+    return out;
+  }
+
   // Names BioPeek gives itself, which say nothing about what is in the file
   var MADE_UP_NAME = /^(pasted\.\w+|merged_\w+_\d+files\.\w+|batch_\d+_sequences\.fasta|remote-file\.txt|shared-file\.txt)$/;
 
@@ -662,6 +682,8 @@
     checkLink: checkLink,
     isWebPage: isWebPage,
     sameRecent: sameRecent,
+    columnOrder: columnOrder,
+    moveColumn: moveColumn,
     IUPAC_MAP: IUPAC_MAP,
     FORMAT_MAP: FORMAT_MAP
   };
