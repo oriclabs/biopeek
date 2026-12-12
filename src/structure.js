@@ -244,7 +244,7 @@
   KINDS.forEach(function(k) { k[2].split(" ").forEach(function(n) { KIND_OF[n] = k; }); });
   // Blue, grey, orange: apart for colour-blind readers, and each clear of
   // both the dark and the light background
-  var RAMP = [[47, 111, 187], [102, 148, 192], [160, 160, 160], [211, 148, 72], [217, 95, 2]];
+  var RAMP = [[47, 111, 187], [96, 141, 186], [140, 140, 140], [196, 130, 50], [217, 95, 2]];
   function ramp(t) {
     t = Math.max(0, Math.min(1, t)) * (RAMP.length - 1);
     var i = Math.min(RAMP.length - 2, Math.floor(t)), f = t - i;

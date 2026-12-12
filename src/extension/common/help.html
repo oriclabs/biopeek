@@ -59,6 +59,7 @@
   <a href="#getting-started">Getting Started</a>
   <a href="#tracks">Tracks</a>
   <a href="#structures">3D structures</a>
+  <a href="#scatter">Scatter plots</a>
   <a href="#views">Views</a>
   <a href="#table">Table View</a>
   <a href="#features">Features</a>
@@ -141,6 +142,25 @@
       <li>With several models (NMR), choose which to draw.</li>
     </ul>
     <p>The picture shows the atoms in the file, which for a crystal may be a part of the working molecule. The extension leaves the 3D part out to stay small: its 3D button opens the web app, where you choose the file again. The file is not uploaded in either. The 3D view uses <a href="https://3dmol.org">3Dmol.js</a> (BSD-3-Clause).</p>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
+<h2 id="scatter">Scatter Plots</h2>
+
+<details>
+  <summary>UMAP, t-SNE, PCA and other x and y columns as points</summary>
+  <div class="detail-body">
+    <p>Open a CSV or TSV file with at least two columns of numbers and press <strong>Scatter</strong> (or <span class="kbd">7</span>). Columns named for a UMAP, t-SNE, PCA or places on a slide are chosen for you; choose any others with <strong>X</strong> and <strong>Y</strong>. Places on a slide are drawn with Y downwards, as in the picture they come from.</p>
+    <ul>
+      <li><strong>Colour by</strong> any column, as categories or as numbers. The 24 largest categories have a colour each and the rest are grey; a number scale stops at the 99th percentile, so a few extreme values do not hide the rest.</li>
+      <li>In the legend, click a category to hide or show it, and point at it to fade the others.</li>
+      <li><strong>Box</strong> and <strong>Lasso</strong> select points. The table then shows only those rows, and so do its exports, until you press <strong>Show every row</strong> or <strong>Clear selection</strong>.</li>
+      <li>Click a point to see which row it is, and <strong>Show in table</strong> to go there.</li>
+      <li>With the keyboard: the arrow keys move, <span class="kbd">+</span> and <span class="kbd">&minus;</span> zoom, <span class="kbd">0</span> shows everything and <span class="kbd">Esc</span> clears the selection. <strong>Select what is in view</strong> selects without a mouse.</li>
+      <li><strong>Save PNG</strong> keeps the axes and the legend.</li>
+    </ul>
+    <p>A filter or search in the table also applies to the plot. A large file opens as a preview; press <strong>Load All Records</strong> to plot every row.</p>
   </div>
 </details>
 

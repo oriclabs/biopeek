@@ -52,3 +52,27 @@
 .vw-3d-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 14px; border-top: 1px solid var(--vw-border); background: var(--vw-tab-bg); font-size: 12px; color: var(--vw-text); }
 .vw-3d-key { display: inline-flex; align-items: center; gap: 5px; }
 .vw-3d-key i { width: 12px; height: 12px; border-radius: 2px; border: 1px solid var(--vw-text-dim); }
+
+/* Scatter plots */
+.vw-sc { flex: 1; min-height: 0; display: flex; flex-direction: column; font-family: var(--vw-sans); }
+.vw-sc input[type="range"] { width: 90px; accent-color: var(--vw-accent); }
+.vw-sc-body { flex: 1; min-height: 240px; display: flex; }
+.vw-sc-plot { flex: 1; min-width: 0; position: relative; overflow: hidden; background: var(--vw-bg); touch-action: none; user-select: none; }
+.vw-sc-plot:focus-visible { outline: 2px solid var(--vw-accent); outline-offset: -2px; }
+.vw-sc-dots, .vw-sc-over { position: absolute; display: block; }
+.vw-sc-over { inset: 0; }
+.vw-sc-legend { flex: 0 0 190px; box-sizing: border-box; overflow-y: auto; padding: 10px; border-left: 1px solid var(--vw-border); background: var(--vw-tab-bg); font-size: 12px; color: var(--vw-text); }
+.vw-sc-legend[hidden] { display: none; }
+.vw-sc-title { font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere; }
+.vw-sc-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 4px; border: 0; border-radius: 4px; background: none; color: var(--vw-text); font: inherit; text-align: left; cursor: pointer; }
+.vw-sc-item:hover { background: var(--vw-tab-active); }
+.vw-sc-item:focus-visible { outline: 2px solid var(--vw-accent); outline-offset: -1px; }
+.vw-sc-item i { flex: 0 0 11px; height: 11px; border-radius: 50%; }
+.vw-sc-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-sc-item small { font-size: 12px; color: var(--vw-text-dim); }
+.vw-sc-item[aria-pressed="false"] span { text-decoration: line-through; color: var(--vw-text-dim); }
+.vw-sc-item[aria-pressed="false"] i { background: none !important; border: 1px solid var(--vw-text-dim); box-sizing: border-box; }
+.vw-sc-strip { height: 12px; border-radius: 2px; }
+.vw-sc-ends { display: flex; justify-content: space-between; gap: 6px; margin-top: 4px; }
+.vw-sc-more { margin-top: 8px; color: var(--vw-text-dim); line-height: 1.4; }
+@media (max-width: 640px) { .vw-sc-body { flex-direction: column; } .vw-sc-legend { flex: 0 0 auto; max-height: 120px; border-left: 0; border-top: 1px solid var(--vw-border); } }

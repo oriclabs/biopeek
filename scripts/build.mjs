@@ -16,7 +16,7 @@ await rm(dist, { recursive: true, force: true });
 const web = path.join(dist, "web");
 await copyTree(path.join(src, "web"), web);
 // The viewer's own files, the same in the web app and every extension.
-const VIEWER = ["viewer.js", "viewer-core.js", "bam.js", "tracks.js", "structure.js", "views.css"];
+const VIEWER = ["viewer.js", "viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "views.css"];
 const copyViewer = (to) => Promise.all(VIEWER.map((name) => copyFile(path.join(src, name), path.join(to, name))));
 await copyViewer(web);
 // The 3D library, in the web app only: the extensions stay small, and their

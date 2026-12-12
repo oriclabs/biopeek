@@ -14,6 +14,7 @@ const SHELL = [
   "bam.js",
   "tracks.js",
   "structure.js",
+  "scatter.js",
   "3dmol.js",
   "viewer.js",
   "views.css",

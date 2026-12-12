@@ -23,6 +23,7 @@
   var BamReader = window.BioPeekBam; // bam.js and tracks.js are loaded before this file
   var Tracks = window.BioPeekTracks;
   var Structure = window.BioPeekStructure; // structure.js
+  var Scatter = window.BioPeekScatter; // scatter.js
 
   // Saved settings. A browser can refuse storage outright (private windows,
   // blocked site data) and what is stored can be damaged; neither may stop
@@ -2057,6 +2058,7 @@
 
     document.getElementById("vw-view-tracks").style.display = hasTracks(f) ? "" : "none";
     document.getElementById("vw-view-structure").style.display = f.parsed.structure ? "" : "none";
+    document.getElementById("vw-view-scatter").style.display = hasScatter(f) ? "" : "none";
 
     // Show diff button when 2+ same-format files are open
     var diffBtn = document.getElementById("vw-diff-btn");
@@ -2121,6 +2123,51 @@
     });
   }
 
+  // ── Scatter plot ───────────────────────────────────────────────
+  // scatter.js draws two number columns of a CSV or TSV. The points selected
+  // there are kept with the tab (f.picked) and narrow its table.
+  function hasScatter(f) {
+    var p = f.parsed;
+    if (p.format !== "csv" && p.format !== "tsv") return false;
+    if (p._plots === undefined) p._plots = Scatter.numberColumns(p.columns, p.rows).length >= 2;
+    return p._plots;
+  }
+  // The selection, unless the tab's rows are no longer the ones it was made from.
+  function pickedOf(f) { return f.picked && f.picked.rows === f.parsed.rows ? f.picked : null; }
+
+  function renderScatterView(f) {
+    var picked = pickedOf(f), all = f.parsed.rows.length;
+    f.picked = null; // every point that the table's other filters let through
+    var indexes = getFilteredRows(f).map(function(item) { return item.idx; });
+    f.picked = picked;
+    liveView = Scatter.mount(contentEl, {
+      columns: f.parsed.columns, rows: f.parsed.rows, indexes: indexes, name: f.displayName || f.name,
+      state: (f._viewScatter = f._viewScatter || {}), picked: picked && picked.mask,
+      note: (indexes.length < all ? "Only rows that pass the table's filters are drawn. " : "") + (f.truncated || f.parsed._streaming ? "Only the loaded part of the file is drawn." : ""),
+      pick: function(mask, count) { f.picked = mask ? { rows: f.parsed.rows, mask: mask, count: count, id: ++pickCount } : null; currentPage = 0; updateFooter(f); },
+      showRow: function(row) { openAtRow(activeTab, row); },
+      showTable: function() { applyView("table"); renderView(); },
+      save: downloadBlob
+    });
+  }
+  var pickCount = 0;
+
+  function pickedBanner(f) {
+    var bar = document.createElement("div"), text = document.createElement("span");
+    bar.className = "vw-bam-bar vw-picked-bar";
+    text.textContent = "Showing the " + f.picked.count.toLocaleString() + (f.picked.count === 1 ? " row" : " rows") + " selected in the scatter plot.";
+    bar.appendChild(text);
+    [["Back to the plot", function() { applyView("scatter"); }], ["Show every row", function() { f.picked = null; currentPage = 0; }]].forEach(function(b) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "vw-tbtn";
+      button.textContent = b[0];
+      button.addEventListener("click", function() { b[1](); renderView(); });
+      bar.appendChild(button);
+    });
+    return bar;
+  }
+
   function showInTable(id) {
     if (id !== activeTab) switchTab(id);
     applyView("table");
@@ -2130,7 +2177,7 @@
   function openAtRow(id, row) {
     showInTable(id);
     searchTerm = ""; searchInput.value = "";
-    colFilters = {}; regionFilter = null; sortCol = -1;
+    colFilters = {}; regionFilter = null; sortCol = -1; files[id].picked = null;
     _filterCache = null; _filterKey = "";
     currentPage = Math.floor(row / pageSize);
     renderView();
@@ -2143,7 +2190,7 @@
   function applyView(v) {
     currentView = v;
     document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.toggle("active", b.getAttribute("data-view") === v); });
-    searchInput.style.display = v === "console" || v === "tracks" || v === "structure" ? "none" : "";
+    searchInput.style.display = ["console", "tracks", "structure", "scatter"].indexOf(v) !== -1 ? "none" : "";
   }
   function syncModeButtons() {
     var tb = document.getElementById("vw-transpose-btn");
@@ -2238,6 +2285,8 @@
       var bamBar = bamBanner(f);
       if (bamBar) contentEl.appendChild(bamBar);
     }
+
+    if (pickedOf(f) && currentView === "table") contentEl.appendChild(pickedBanner(f));
 
     // Streaming mode banner
     if (f.parsed._streaming) {
@@ -2335,6 +2384,7 @@
         case "console": renderConsoleView(f); break;
         case "tracks": renderTracksView(f); break;
         case "structure": renderStructureView(f); break;
+        case "scatter": renderScatterView(f); break;
       }
     }
     updateFooter(f);
@@ -5094,7 +5144,7 @@
       '<tr><td>Enter</td><td>Open row detail (if enabled)</td></tr>' +
       '<tr><td>/</td><td>Focus search box</td></tr>' +
       '<tr><td>Esc</td><td>Close panel / overlay</td></tr>' +
-      '<tr><td>1-6</td><td>Switch view (Table/Stats/Raw/BioLang/Tracks/3D)</td></tr>' +
+      '<tr><td>1-7</td><td>Switch view (Table/Stats/Raw/BioLang/Tracks/3D/Scatter)</td></tr>' +
       '</table>' +
       '<h3 style="margin-top:14px">Mouse</h3>' +
       '<table>' +
@@ -5587,10 +5637,11 @@
   function getFilteredRows(f) {
     // Cache key: avoid recomputing when called multiple times per render
     var cfKey = JSON.stringify(activeRegionFilter()) + Object.keys(colFilters).map(function(k) { return k + ":" + Array.from(colFilters[k]).sort().join("+"); }).join(",");
-    var key = activeTab + "|" + searchTerm + "|" + motifTerm + "|" + cfKey + "|" + f.parsed.rows.length + "|rx:" + regexSearch + "|bf:" + bookmarkFilterActive;
+    var key = activeTab + "|" + searchTerm + "|" + motifTerm + "|" + cfKey + "|" + f.parsed.rows.length + "|rx:" + regexSearch + "|bf:" + bookmarkFilterActive + "|pick:" + (pickedOf(f) ? f.picked.id : "");
     if (_filterCache && _filterKey === key) return _filterCache;
 
     var rows = getAllWrapped(f);
+    if (pickedOf(f)) rows = rows.filter(function(item) { return f.picked.mask[item.idx] === 1; });
     // Apply column filters, and the region asked for, if any
     var hasColFilters = Object.keys(colFilters).length > 0;
     if (hasColFilters) {
@@ -5654,7 +5705,7 @@
   function updateFooter(f) {
     var ff = files[activeTab];
     var hasColFilters = Object.keys(colFilters).length > 0;
-    var filtered = (searchTerm || hasColFilters) ? getFilteredRows(f) : getAllWrapped(f);
+    var filtered = (searchTerm || hasColFilters || pickedOf(f)) ? getFilteredRows(f) : getAllWrapped(f);
     var total = filtered.length;
     var totalPages = Math.ceil(total / pageSize) || 1;
     // Show row range for current page
@@ -6037,7 +6088,7 @@
     var blob = new Blob([text], { type: mime });
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = f.name.replace(/\.[^.]+$/, "") + (searchTerm || Object.keys(colFilters).length ? "_filtered" : "") + ext;
+    a.download = f.name.replace(/\.[^.]+$/, "") + (searchTerm || Object.keys(colFilters).length || pickedOf(f) ? "_filtered" : "") + ext;
     a.click();
   }
 
@@ -7804,7 +7855,7 @@
   });
 
   // View mode buttons (with transition animation - Feature 9)
-  ["table", "stats", "raw", "console", "tracks", "structure"].forEach(function(v) {
+  ["table", "stats", "raw", "console", "tracks", "structure", "scatter"].forEach(function(v) {
     document.getElementById("vw-view-" + v).addEventListener("click", function() {
       if (currentView === v && !diffMode) return;
       applyView(v);
@@ -7976,7 +8027,7 @@
   // Number keys to switch views
   document.addEventListener("keydown", function(e) {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure" };
+    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure", "7": "scatter" };
     if (viewMap[e.key] && activeTab >= 0 && document.getElementById("vw-view-" + viewMap[e.key]).style.display !== "none") {
       var v = viewMap[e.key];
       if (currentView === v && !diffMode) return;
@@ -8854,7 +8905,7 @@
       '<tr><td>Enter</td><td>Copy cell value / confirm</td></tr>' +
       '<tr><td>/</td><td>Focus search box</td></tr>' +
       '<tr><td>Esc</td><td>Close panel / overlay</td></tr>' +
-      '<tr><td>1-6</td><td>Switch view (Table/Stats/Raw/BioLang/Tracks/3D)</td></tr>' +
+      '<tr><td>1-7</td><td>Switch view (Table/Stats/Raw/BioLang/Tracks/3D/Scatter)</td></tr>' +
       '<tr><td>Space</td><td>Toggle row selection (with focus)</td></tr>' +
       '<tr><td>Tab</td><td>Next tab (in table navigation)</td></tr>' +
       '</table>' +
