@@ -1,0 +1,94 @@
+// BioPeek on a phone: a header of two rows, whose other controls are behind
+// Search and More, and nothing that runs off the side.
+const { test, expect } = require('@playwright/test');
+const path = require('node:path');
+
+const WEB_URL = 'file:///' + path.resolve(__dirname, '..', '..', 'dist', 'web', 'index.html').replace(/\\/g, '/');
+const BAM = path.resolve(__dirname, '..', 'fixtures', 'bam', 'many.bam');
+const VCF = path.resolve(__dirname, '..', 'fixtures', 'bam', 'variants.vcf.gz');
+
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+async function openFiles(page, files) {
+  await page.goto(WEB_URL);
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /);
+  await page.locator('#vw-file-input').setInputFiles(files);
+  await expect(page.locator('.vw-tab')).toHaveCount(files.length);
+  await expect(page.locator('#vw-count-chip')).toContainText('5,000');
+}
+const bottom = (page, selector) => page.locator(selector).evaluate((e) => e.getBoundingClientRect().bottom);
+
+test('the header is two rows, and the open file and view are in sight', async ({ page }) => {
+  await openFiles(page, [BAM, VCF]);
+  expect(await bottom(page, '#vw-toolbar')).toBeLessThan(100);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await expect(page.locator('.vw-tab.active')).toBeInViewport({ ratio: 0.95 });
+  await page.locator('#vw-view-tracks').tap();
+  await expect(page.locator('.vw-tk-area')).toBeVisible();
+  await expect(page.locator('#vw-view-tracks')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.vw-tk-go')).toBeVisible();
+  expect((await page.locator('.vw-tk-go').boundingBox()).width).toBeGreaterThan(140);
+});
+
+test('every control in the header is large enough for a finger', async ({ page }) => {
+  await openFiles(page, [VCF]);
+  for (const open of [null, '#vw-more-btn', '#vw-find-btn']) {
+    if (open) await page.locator(open).tap();
+    const small = await page.locator('#vw-toolbar button:visible, #vw-toolbar input:visible').evaluateAll((list) => list
+      .map((e) => [e.id || e.textContent, e.getBoundingClientRect()]).filter(([, r]) => r.height < 40 || r.width < 40).map(([name]) => name));
+    expect(small).toEqual([]);
+  }
+});
+
+test('More opens the other actions, and closes after one, outside it and with Escape', async ({ page }) => {
+  await openFiles(page, [VCF]);
+  const more = page.locator('#vw-more-btn'), actions = page.locator('#vw-actions');
+  await expect(actions).toBeHidden();
+  await more.tap();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#vw-export-btn')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#vw-share-btn')).toBeInViewport({ ratio: 1 });
+  await page.locator('#vw-view-menu-btn').tap();
+  await expect(page.locator('#vw-heatmap-toggle')).toBeVisible();
+  await expect(actions).toBeVisible();
+  await page.locator('#vw-export-btn').tap();
+  await expect(actions).toBeHidden();
+  await expect(page.locator('#vw-export-menu')).toBeInViewport({ ratio: 1 });
+  await more.tap();
+  await page.keyboard.press('Escape');
+  await expect(actions).toBeHidden();
+  await expect(more).toBeFocused();
+  await more.tap();
+  await page.locator('.vw-footer').tap();
+  await expect(actions).toBeHidden();
+});
+
+test('a search still shows that it is on when its boxes are closed', async ({ page }) => {
+  await openFiles(page, [VCF]);
+  const find = page.locator('#vw-find-btn');
+  await expect(page.locator('#vw-search')).toBeHidden();
+  await find.tap();
+  await expect(page.locator('#vw-search')).toBeFocused();
+  await page.locator('#vw-search').fill('rs77');
+  await find.tap();
+  await expect(page.locator('#vw-search')).toBeHidden();
+  await expect(find).toHaveClass(/active/);
+  await expect(page.locator('.vw-table tbody tr').first()).toContainText('rs77');
+});
+
+test('the pages can be turned, and no page button is cut off', async ({ page }) => {
+  await openFiles(page, [VCF]);
+  const bar = page.locator('.vw-pagination');
+  const cut = await bar.locator(':scope > *:visible').evaluateAll((list) => list.filter((e) => { const r = e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).length);
+  expect(cut).toBe(0);
+  await bar.getByText('Next').tap();
+  await expect(bar).toContainText('Page 2 of 50');
+});
+
+test('a wider screen has no phone buttons', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openFiles(page, [VCF]);
+  await expect(page.locator('.vw-phone-btn:visible')).toHaveCount(0);
+  await expect(page.locator('#vw-export-btn')).toBeVisible();
+  await expect(page.locator('#vw-search')).toBeVisible();
+});

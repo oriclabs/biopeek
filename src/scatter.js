@@ -350,6 +350,14 @@
     button("Select what is in view", "Select the points shown now, without the mouse", function() { var v = dataView(); select(inBox(P, v[0], v[1], Math.min(v[2], v[3]), Math.max(v[2], v[3]))); });
     button("Reset view", "Show every point", function() { S.view = null; redraw(); });
     button("Save PNG", "Save the plot, with its axes and legend, as a picture", savePng);
+    // On a phone everything after the columns waits behind Options
+    Array.from(bar.children).slice(Array.from(bar.children).indexOf(modes.move)).forEach(function(c) { c.classList.add("vw-extra"); });
+    var options = el("button", "vw-tbtn vw-phone-btn", "Options");
+    options.type = "button";
+    options.setAttribute("aria-expanded", "false");
+    options.addEventListener("click", function() { options.setAttribute("aria-expanded", bar.classList.toggle("vw-bar-open") ? "true" : "false"); });
+    bar.insertBefore(options, modes.move);
+    bar.classList.add("vw-sc-bar");
     wrap.appendChild(bar);
     var status = el("div", "vw-tk-detail");
     status.setAttribute("aria-live", "polite");
