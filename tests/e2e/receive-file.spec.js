@@ -20,7 +20,7 @@ test.beforeEach(async ({ browser }) => {
       if (route.request().isNavigationRequest() && !route.request().frame().parentFrame()) return route.fulfill({ status: 200, contentType: 'text/html', body: '<title>opener</title>' });
       return route.abort();
     }
-    if (route.request().method() !== 'GET' || (url.search && url.search !== '?open=message')) sent.push(route.request().url());
+    if (route.request().method() !== 'GET' || (url.search && url.search !== '?open=message' && !/^\?v=[0-9a-f]{10}$/.test(url.search))) sent.push(route.request().url());
     const file = path.join(WEB, url.pathname.slice(1) || 'index.html');
     if (!fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
     return route.fulfill({ status: 200, contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
