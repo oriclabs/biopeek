@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- **A file chosen or dropped while the web app is still loading** opens once it has loaded. It was ignored.
 - **Files compressed with bgzip** (most .vcf.gz files from variant callers) open whatever their size. Chrome refused any longer than one block (64 KB), with "Could not decompress .gz file".
 - **The coordinate box** takes the names each file uses (1 or chr1, HLA and accession names), commas, and 1k or 1.5M, as its hint said. A region shows every row that overlaps it, not only rows that start in it, and emptying the box shows all rows again.
 - **Compressed files opened from a link** are decompressed; they showed as garbled text.

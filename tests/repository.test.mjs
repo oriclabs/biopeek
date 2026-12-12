@@ -213,7 +213,11 @@ test("the web page brings data over from biolang.dev before the viewer starts", 
   const html = await readFile(new URL("../dist/web/index.html", import.meta.url), "utf8");
   const mover = html.indexOf('src="move-from-biolang-dev.js"');
   assert.ok(mover > 0);
-  assert.ok(html.indexOf('load("viewer.js")') > mover);
+  const run = html.indexOf("BiolangMove.run()");
+  assert.ok(run > mover);
+  assert.ok(html.indexOf("move.then(start, start)") > run, "start runs when the move has ended, either way");
+  assert.equal(html.split("start()").length, 2, "start is declared, and called from nowhere else");
+  assert.match(html.slice(html.indexOf("scripts = ["), html.indexOf("];", html.indexOf("scripts = ["))), /"viewer\.js"$/);
   assert.ok(!/<script src="viewer\.js">/.test(html), "viewer.js must wait for the move");
   // The extension has nothing to move.
   await assert.rejects(exists("../dist/extension/chrome/move-from-biolang-dev.js"));

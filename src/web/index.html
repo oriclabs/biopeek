@@ -598,17 +598,37 @@
     // On the first visit here, bring saved settings and recent files over from
     // biolang.dev/viewer before the viewer reads them; then start the viewer.
     (function () {
-      function load(src) {
-        return new Promise(function (resolve, reject) {
+      var scripts = ["viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "receive-file.js", "viewer.js"];
+      var input = document.getElementById("vw-file-input"), held = null;
+      // A file chosen or dropped before the viewer is here waits for it
+      function chosen() { if (input.files.length) held = Array.from(input.files); }
+      function over(e) { e.preventDefault(); }
+      function dropped(e) {
+        e.preventDefault();
+        if (e.dataTransfer && e.dataTransfer.files.length) held = Array.from(e.dataTransfer.files);
+      }
+      input.addEventListener("change", chosen);
+      document.addEventListener("dragover", over);
+      document.addEventListener("drop", dropped);
+      function ready() {
+        input.removeEventListener("change", chosen);
+        document.removeEventListener("dragover", over);
+        document.removeEventListener("drop", dropped);
+        if (!held) return;
+        var files = new DataTransfer();
+        held.forEach(function (f) { files.items.add(f); });
+        input.files = files.files;
+        input.dispatchEvent(new Event("change"));
+      }
+      // All fetched at once and run in this order
+      function start() {
+        scripts.forEach(function (src, i) {
           var s = document.createElement("script");
           s.src = src;
-          s.onload = resolve;
-          s.onerror = reject;
+          s.async = false;
+          if (i === scripts.length - 1) s.onload = ready;
           document.body.appendChild(s);
         });
-      }
-      function start() {
-        load("viewer-core.js").then(function () { return load("bam.js"); }).then(function () { return load("tracks.js"); }).then(function () { return load("structure.js"); }).then(function () { return load("scatter.js"); }).then(function () { return load("receive-file.js"); }).then(function () { return load("viewer.js"); });
       }
       var move = window.BiolangMove ? window.BiolangMove.run() : Promise.resolve();
       move.then(start, start);
