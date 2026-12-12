@@ -9,7 +9,7 @@
   <meta name="description" content="View FASTA, FASTQ, VCF, BED, bedGraph, peaks, GFF, GTF, GenBank, EMBL, SAM, CSV and TSV files in your browser, with charts. No upload, no server. Runs entirely offline with BioLang WASM.">
   <link rel="icon" href="assets/favicon.svg">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="assets/styles.css">
+  <link rel="stylesheet" href="assets/styles.css?v=__BIOPEEK_BUILD__">
   <style>
     :root {
       --vw-bg: #0a0e1a;
@@ -440,7 +440,7 @@
       .vw-stat-card { border: 1px solid #ccc !important; break-inside: avoid; }
     }
   </style>
-  <link rel="stylesheet" href="views.css">
+  <link rel="stylesheet" href="views.css?v=__BIOPEEK_BUILD__">
 </head>
 <body class="bg-slate-950 text-slate-300 components-loaded" style="margin:0;overflow:hidden;height:100vh;display:flex;flex-direction:column">
   <noscript><style>body>*{opacity:1!important}</style></noscript>
@@ -592,8 +592,8 @@
     <div class="vw-col-sidebar-body" id="vw-col-sidebar-body"></div>
   </div>
 
-  <script src="zoom-controls.js"></script>
-  <script src="move-from-biolang-dev.js"></script>
+  <script src="zoom-controls.js?v=__BIOPEEK_BUILD__"></script>
+  <script src="move-from-biolang-dev.js?v=__BIOPEEK_BUILD__"></script>
   <script>
     // On the first visit here, bring saved settings and recent files over from
     // biolang.dev/viewer before the viewer reads them; then start the viewer.
@@ -624,7 +624,7 @@
       function start() {
         scripts.forEach(function (src, i) {
           var s = document.createElement("script");
-          s.src = src;
+          s.src = src + "?v=__BIOPEEK_BUILD__";
           s.async = false;
           if (i === scripts.length - 1) s.onload = ready;
           document.body.appendChild(s);

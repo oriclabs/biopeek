@@ -3,24 +3,24 @@
 // Network first for everything, so a new release is picked up on the next
 // visit, with the saved copy as the fallback offline. The build replaces
 // __BIOPEEK_VERSION__, so each release starts a fresh cache and drops the old.
-const CACHE_NAME = "biopeek-web-__BIOPEEK_VERSION__";
+const CACHE_NAME = "biopeek-web-__BIOPEEK_VERSION__-__BIOPEEK_BUILD__";
 
 const SHELL = [
   "./",
   "index.html",
-  "move-from-biolang-dev.js",
-  "zoom-controls.js",
-  "viewer-core.js",
-  "bam.js",
-  "tracks.js",
-  "structure.js",
-  "scatter.js",
-  "receive-file.js",
+  "move-from-biolang-dev.js?v=__BIOPEEK_BUILD__",
+  "zoom-controls.js?v=__BIOPEEK_BUILD__",
+  "viewer-core.js?v=__BIOPEEK_BUILD__",
+  "bam.js?v=__BIOPEEK_BUILD__",
+  "tracks.js?v=__BIOPEEK_BUILD__",
+  "structure.js?v=__BIOPEEK_BUILD__",
+  "scatter.js?v=__BIOPEEK_BUILD__",
+  "receive-file.js?v=__BIOPEEK_BUILD__",
   "3dmol.js",
-  "viewer.js",
-  "views.css",
+  "viewer.js?v=__BIOPEEK_BUILD__",
+  "views.css?v=__BIOPEEK_BUILD__",
   "manifest.webmanifest",
-  "assets/styles.css",
+  "assets/styles.css?v=__BIOPEEK_BUILD__",
   "assets/favicon.svg"
 ];
 

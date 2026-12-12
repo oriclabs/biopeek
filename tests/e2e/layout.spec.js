@@ -87,9 +87,19 @@ for (const width of WIDTHS) {
       await page.locator('#vw-view-table').click();
 
       // Menus from the toolbar, the last column and the last cell
+      const more = page.locator('#vw-more-btn');
+      const openMore = async () => { if (await more.isVisible()) await more.click(); };
+      if (await more.isVisible()) {
+        await page.locator('#vw-find-btn').click();
+        await check('search boxes');
+        await page.locator('#vw-find-btn').click();
+      }
+      await openMore();
+      await check('More');
       await page.locator('#vw-export-btn').click();
       await check('Export menu');
       await close();
+      await openMore();
       if (await page.locator('#vw-view-menu-btn').isVisible()) {
         await page.locator('#vw-view-menu-btn').click();
         await check('Display menu');

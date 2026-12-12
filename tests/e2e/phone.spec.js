@@ -94,3 +94,26 @@ test('a wider screen has no phone buttons', async ({ page }) => {
   await expect(page.locator('#vw-export-btn')).toBeVisible();
   await expect(page.locator('#vw-search')).toBeVisible();
 });
+
+for (const width of [641, 768, 1024, 1100]) {
+  test(`a window of ${width} px has the two-row header too`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openFiles(page, [VCF]);
+    expect(await bottom(page, '#vw-toolbar')).toBeLessThan(100);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await page.locator('#vw-more-btn').tap();
+    await expect(page.locator('#vw-export-btn')).toBeInViewport(SEEN);
+    expect((await page.locator('#vw-actions').boundingBox()).width).toBeLessThanOrEqual(400);
+    await page.locator('#vw-find-btn').tap();
+    await expect(page.locator('#vw-actions')).toBeHidden();
+    await expect(page.locator('#vw-search')).toBeVisible();
+  });
+}
+
+test('Ctrl+K and Ctrl+E open what they reach', async ({ page }) => {
+  await openFiles(page, [VCF]);
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('#vw-search')).toBeFocused();
+  await page.keyboard.press('Control+e');
+  await expect(page.locator('#vw-export-menu')).toBeInViewport(SEEN);
+});

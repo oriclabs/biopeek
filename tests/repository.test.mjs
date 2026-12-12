@@ -176,7 +176,18 @@ test("no page loads anything from another site", async () => {
 test("the web build works offline: the worker caches files that exist, under this release's name", async () => {
   const sw = await readFile(new URL("../dist/web/sw.js", import.meta.url), "utf8");
   const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-  assert.match(sw, new RegExp(`const CACHE_NAME = "biopeek-web-${version.replace(/\./g, "\\.")}";`));
+  assert.match(sw, new RegExp(`const CACHE_NAME = "biopeek-web-${version.replace(/\./g, "\\.")}-([0-9a-f]{10})";`));
+  // The page and the worker ask for the files of this build, so a browser
+  // that keeps them for hours never shows an old one.
+  const build = sw.match(/const CACHE_NAME = "[^"]*-([0-9a-f]{10})"/)[1];
+  const page = await readFile(new URL("../dist/web/index.html", import.meta.url), "utf8");
+  for (const name of ["views.css", "assets/styles.css", "zoom-controls.js", "move-from-biolang-dev.js"]) {
+    assert.ok(page.includes(`"${name}?v=${build}"`), `index.html asks for ${name} of this build`);
+    assert.ok(sw.includes(`"${name}?v=${build}"`), `sw.js keeps ${name} of this build`);
+  }
+  assert.ok(page.includes(`s.src = src + "?v=${build}"`));
+  const scripts = JSON.parse(page.match(/var scripts = (\[[^\]]*\]);/)[1]);
+  for (const name of scripts) assert.ok(sw.includes(`"${name}?v=${build}"`), `sw.js keeps ${name} of this build`);
   const lists = [...sw.matchAll(/const (SHELL|TOOLS) = \[([^\]]+)\]/g)];
   assert.equal(lists.length, 2);
   for (const [, , body] of lists) {
@@ -211,14 +222,14 @@ test("only the web build takes a file from a message", async () => {
 
 test("the web page brings data over from biolang.dev before the viewer starts", async () => {
   const html = await readFile(new URL("../dist/web/index.html", import.meta.url), "utf8");
-  const mover = html.indexOf('src="move-from-biolang-dev.js"');
+  const mover = html.indexOf('src="move-from-biolang-dev.js?v=');
   assert.ok(mover > 0);
   const run = html.indexOf("BiolangMove.run()");
   assert.ok(run > mover);
   assert.ok(html.indexOf("move.then(start, start)") > run, "start runs when the move has ended, either way");
   assert.equal(html.split("start()").length, 2, "start is declared, and called from nowhere else");
   assert.match(html.slice(html.indexOf("scripts = ["), html.indexOf("];", html.indexOf("scripts = ["))), /"viewer\.js"$/);
-  assert.ok(!/<script src="viewer\.js">/.test(html), "viewer.js must wait for the move");
+  assert.ok(!/<script src="viewer\.js/.test(html), "viewer.js must wait for the move");
   // The extension has nothing to move.
   await assert.rejects(exists("../dist/extension/chrome/move-from-biolang-dev.js"));
 });

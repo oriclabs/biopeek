@@ -26,6 +26,10 @@ for (const width of [1440, 1280, 1024, 800]) {
     await openViewer(page);
     await loadFixture(page, 'sample.vcf');
     expect(await page.evaluate(controlsOffScreen)).toEqual([]);
+    if (width <= 1100) { // Export is behind More there
+      await page.locator('#vw-more-btn').click();
+      expect(await page.evaluate(controlsOffScreen)).toEqual([]);
+    }
     await expect(page.locator('#vw-export-btn')).toBeInViewport();
     await expect(page.locator('#vw-theme-toggle')).toBeInViewport();
   });
