@@ -312,6 +312,8 @@
         var r = v.getRenderer(), g = r.getContext();
         for (var i = g.getParameter(g.MAX_VERTEX_ATTRIBS) - 1; i >= 0; i--) g.disableVertexAttribArray(i);
         r.dispose();
+        // One of its own, where it could not be shared: the browser allows only a few
+        if (g.canvas && g.canvas.isConnected) { var lose = g.getExtension("WEBGL_lose_context"); if (lose) lose.loseContext(); }
       } catch (e) { /* going away anyway */ }
     }
     var sizes = null, theme = null;
@@ -501,6 +503,15 @@
       });
       viewer.render();
     }
+    // 3Dmol draws off the page whenever the browser has an OffscreenCanvas,
+    // also where that has no WebGL 2 (some Safari versions). It is kept from
+    // seeing it there, and then draws on the page's own canvas.
+    function createViewer(lib, holder) {
+      var off = root.OffscreenCanvas, works = false;
+      try { works = !!new off(1, 1).getContext("webgl2"); } catch (e) { /* no, then */ }
+      if (!works) root.OffscreenCanvas = undefined;
+      try { return lib.createViewer(holder, { backgroundColor: background(), antialias: true }); } finally { if (!works && off) root.OffscreenCanvas = off; }
+    }
     function note(text) { message.textContent = text; message.hidden = !text; message.classList.add("vw-3d-note"); }
     function dark() { return document.documentElement.classList.contains("dark"); }
     function background() { return getComputedStyle(document.documentElement).getPropertyValue("--vw-bg").trim(); }
@@ -512,7 +523,7 @@
       if (!(test.getContext("webgl2") || test.getContext("webgl"))) throw new Error("this browser has WebGL turned off, which 3D needs");
       var holder = el("div", "vw-3d-canvas");
       stage.insertBefore(holder, message);
-      viewer = lib.createViewer(holder, { backgroundColor: background(), antialias: true });
+      viewer = createViewer(lib, holder);
       if (!viewer) throw new Error("WebGL did not start");
       addModel(false);
       if (S.view) { viewer.setView(S.view); viewer.render(); }

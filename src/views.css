@@ -13,6 +13,7 @@
 /* Genome tracks */
 .vw-tk { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; font-family: var(--vw-sans); }
 .vw-tk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--vw-border); background: var(--vw-tab-bg); }
+html.dark .vw-tk-bar { color-scheme: dark; }
 .vw-tk-seq, .vw-tk-go { font-family: var(--vw-mono); font-size: 12px; padding: 5px 8px; border-radius: 5px; border: 1px solid var(--vw-border); background: var(--vw-bg); color: var(--vw-text); }
 .vw-tk-seq { max-width: 180px; }
 .vw-tk-go { width: 210px; }

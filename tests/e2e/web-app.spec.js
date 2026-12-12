@@ -70,6 +70,10 @@ test('once opened, BioPeek works offline and keeps the interpreter', async ({ br
   expect(await page.evaluate(() => localStorage.getItem('moved-from-biolang-dev-tries'))).toBe(tries); // and no try used
   await page.locator('#vw-file-input').setInputFiles(FASTA);
   await expect(page.locator('#vw-count-chip')).toContainText('2');
+  // The 3D library, first needed now, was kept too
+  await page.locator('#vw-file-input').setInputFiles(path.join(__dirname, '..', 'fixtures', 'structures', '1CRN.pdb'));
+  await page.locator('#vw-view-structure').click();
+  await expect(page.locator('.vw-3d-stage')).toHaveAttribute('data-ready', 'true', { timeout: 20000 });
   await context.close();
 });
 

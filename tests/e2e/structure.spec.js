@@ -96,6 +96,17 @@ test('every drawing and colouring shows something, also after another file', asy
   expect(await colours(page)).toBeGreaterThan(50);
 });
 
+test('3D also works where the browser cannot draw off the page', async ({ page }) => {
+  await page.addInitScript(() => { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function(kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; });
+  await openWeb(page, FILE('1CRN.pdb'));
+  for (let i = 0; i < 2; i++) {
+    await open3d(page);
+    expect(await colours(page)).toBeGreaterThan(50);
+    await page.locator('#vw-view-table').click();
+  }
+  expect(await page.evaluate(() => typeof OffscreenCanvas)).toBe('function');
+});
+
 test('the picture is saved as a PNG', async ({ page }) => {
   await openWeb(page, FILE('1CRN.cif'));
   await open3d(page);
