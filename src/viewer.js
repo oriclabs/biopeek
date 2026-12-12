@@ -1250,6 +1250,14 @@
   }
 
   // ── File loading ───────────────────────────────────────────────
+  // Told once when the next file has opened (null) or has not (why).
+  var onSettled = null;
+  function settled(problem) {
+    var tell = onSettled;
+    onSettled = null;
+    if (tell) tell(problem);
+  }
+
   function loadFiles(fileList) {
     var toLoad = Array.from(fileList);
     // A .bai index opens with its BAM, or joins one that is open already.
@@ -1362,6 +1370,7 @@
                   hideLoadingOverlay();
                   renderView();
                   updateFooter(files[activeTab]);
+                  settled(null);
                 }, 10);
               };
               previewReader.readAsText(previewBlob);
@@ -1658,6 +1667,7 @@
   // `action` ({ label, run }) adds a button for a choice the person makes, such
   // as loading through a proxy; the message then stays until they choose.
   function showFileError(name, reason, hint, action) {
+    settled(reason);
     // Show inline error in the drop zone or as a notification
     var existing = document.getElementById("vw-file-error");
     if (existing) existing.remove();
@@ -1777,6 +1787,7 @@
     workspace.classList.add("active");
     renderTabs();
     switchTab(files.length - 1);
+    settled(null);
 
     // Record in history DB
     var entryId = name + "_" + Date.now();
@@ -8410,8 +8421,27 @@
 
   // BioGist hands files over by sending their URL to the BioPeek extension
   // (see the BioGist hand-off in background.js), not by posting file content
-  // to this page: a message listener here would accept files from any page
-  // that framed or opened the viewer.
+  // to this page. The only file taken from a message is one from BioLang
+  // Studio, in the web app alone: receive-file.js, which the extensions do
+  // not have, checks that it comes from the window that opened this page and
+  // from Studio's own address. From there it is a dropped file like any other.
+  if (window.BioPeekReceive) {
+    window.BioPeekReceive.listen(window, function(file) {
+      return new Promise(function(resolve, reject) {
+        if (/\.bai$/i.test(file.name)) throw new Error("This is a BAM file's index. Send the BAM file itself.");
+        function broke() { settled("BioPeek could not read this file."); hideLoadingOverlay(); }
+        window.addEventListener("error", broke);
+        onSettled = function(problem) {
+          window.removeEventListener("error", broke);
+          if (problem === null) resolve(); else reject(new Error(problem));
+        };
+        loadFiles([file]);
+      });
+    }, function(result, why) {
+      if (result === "missing") showToast("No file came with this page. Open one here instead.");
+      else if (result === "refused") showFileError("File from BioLang Studio", "The file was not opened", why);
+    });
+  }
 
   // ── Recent Files (Feature 4) ─────────────────────────────────
   function formatTimeAgo(ts) {

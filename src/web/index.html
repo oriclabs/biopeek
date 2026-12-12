@@ -599,7 +599,7 @@
         });
       }
       function start() {
-        load("viewer-core.js").then(function () { return load("bam.js"); }).then(function () { return load("tracks.js"); }).then(function () { return load("structure.js"); }).then(function () { return load("scatter.js"); }).then(function () { return load("viewer.js"); });
+        load("viewer-core.js").then(function () { return load("bam.js"); }).then(function () { return load("tracks.js"); }).then(function () { return load("structure.js"); }).then(function () { return load("scatter.js"); }).then(function () { return load("receive-file.js"); }).then(function () { return load("viewer.js"); });
       }
       var move = window.BiolangMove ? window.BiolangMove.run() : Promise.resolve();
       move.then(start, start);

@@ -198,6 +198,17 @@ test("the 3D library is in the web build only, with its licences", async () => {
   }
 });
 
+test("only the web build takes a file from a message", async () => {
+  await exists("../dist/web/receive-file.js");
+  for (const browser of ["chrome", "firefox", "edge"]) {
+    await assert.rejects(exists(`../dist/extension/${browser}/receive-file.js`));
+    const page = await readFile(new URL(`../dist/extension/${browser}/viewer.html`, import.meta.url), "utf8");
+    assert.doesNotMatch(page, /receive-file/);
+    const viewer = await readFile(new URL(`../dist/extension/${browser}/viewer.js`, import.meta.url), "utf8");
+    assert.doesNotMatch(viewer, /(window|self)\.addEventListener\(["']message/);
+  }
+});
+
 test("the web page brings data over from biolang.dev before the viewer starts", async () => {
   const html = await readFile(new URL("../dist/web/index.html", import.meta.url), "utf8");
   const mover = html.indexOf('src="move-from-biolang-dev.js"');

@@ -398,6 +398,13 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 </details>
 
 <details>
+  <summary>Open files from BioLang Studio</summary>
+  <div class="detail-body">
+    <p>BioLang Studio can open a file in the BioPeek web app. Studio's window hands the file to the BioPeek window it opened, inside your browser; it is not uploaded. BioPeek takes one file, only from the window that opened it, and only when that window is <code>studio.biolang.dev</code> or <code>biolang.dev</code>. The file is then treated like one you dropped, up to 300 MB. If nothing arrives, open the file in BioPeek yourself.</p>
+  </div>
+</details>
+
+<details>
   <summary>Inline Docs Hover Tooltips</summary>
   <div class="detail-body">
     <p>In the BioLang console, hovering over builtin function names shows inline documentation tooltips with the function signature, description, and usage example.</p>
