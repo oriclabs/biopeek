@@ -456,6 +456,19 @@
     return /^\uFEFF?\s*(<!doctype html|<html[\s>])/i.test(String(text).slice(0, 500));
   }
 
+  // Names BioPeek gives itself, which say nothing about what is in the file
+  var MADE_UP_NAME = /^(pasted\.\w+|merged_\w+_\d+files\.\w+|batch_\d+_sequences\.fasta|remote-file\.txt|shared-file\.txt)$/;
+
+  /**
+   * Whether two recent files ({ name, size, content }) are one file, opened
+   * again or edited since. Browsers do not tell where a file is, so the name
+   * decides; under a made-up name only the same content is the same file.
+   */
+  function sameRecent(a, b) {
+    if (a.name !== b.name) return false;
+    return !MADE_UP_NAME.test(a.name) || (a.size === b.size && a.content === b.content);
+  }
+
   // AllOrigins, the public proxy BioPeek offers (never uses on its own) for
   // links whose server does not let web pages read them.
   function proxyUrl(url) {
@@ -648,6 +661,7 @@
     checkAccessions: checkAccessions,
     checkLink: checkLink,
     isWebPage: isWebPage,
+    sameRecent: sameRecent,
     IUPAC_MAP: IUPAC_MAP,
     FORMAT_MAP: FORMAT_MAP
   };
