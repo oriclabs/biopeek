@@ -19,7 +19,6 @@
   var proteinStats = core.proteinStats;
   var countKmers = core.countKmers;
   var gcWindowPoints = core.gcWindowPoints;
-  var parseAccessions = core.parseAccessions;
   var BamReader = window.BioPeekBam; // bam.js and tracks.js are loaded before this file
   var Tracks = window.BioPeekTracks;
   var Structure = window.BioPeekStructure; // structure.js
@@ -1676,7 +1675,7 @@
     errDiv.id = "vw-file-error";
     errDiv.style.cssText = "position:fixed;top:80px;left:50%;transform:translateX(-50%);z-index:500;" +
       "background:var(--vw-panel);border:1px solid var(--vw-red);border-radius:10px;padding:16px 24px;" +
-      "box-shadow:0 8px 30px rgba(0,0,0,0.4);max-width:480px;font-family:var(--vw-sans);";
+      "box-shadow:0 8px 30px rgba(0,0,0,0.4);box-sizing:border-box;width:max-content;max-width:min(480px, calc(100vw - 20px));overflow-wrap:anywhere;font-family:var(--vw-sans);";
     errDiv.innerHTML =
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
         '<span style="color:var(--vw-red);font-size:18px">&#9888;</span>' +
@@ -1715,7 +1714,11 @@
     }
     return resp.arrayBuffer().then(function(buf) {
       if (buf.byteLength === 0) throw new Error("The file is empty.");
-      if (!isGzipped(buf)) return new TextDecoder().decode(buf);
+      if (!isGzipped(buf)) {
+        var text = new TextDecoder().decode(buf);
+        if (core.isWebPage(text)) throw new Error("The link leads to a web page, not to a file. It may be a sign-in or preview page: look there for a download link.");
+        return text;
+      }
       loadFiles([new File([buf], name)]);
       return "";
     });
@@ -1835,7 +1838,7 @@
     warnDiv.id = "vw-file-warning";
     warnDiv.style.cssText = "position:fixed;top:80px;right:20px;z-index:500;" +
       "background:var(--vw-panel);border:1px solid var(--vw-amber);border-radius:10px;padding:14px 20px;" +
-      "box-shadow:0 8px 30px rgba(0,0,0,0.3);max-width:400px;font-family:var(--vw-sans);";
+      "box-shadow:0 8px 30px rgba(0,0,0,0.3);box-sizing:border-box;max-width:min(400px, calc(100vw - 40px));overflow-wrap:anywhere;font-family:var(--vw-sans);";
     warnDiv.innerHTML =
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">' +
         '<span style="color:var(--vw-amber);font-size:16px">&#9888;</span>' +
@@ -7797,10 +7800,10 @@
     var urlLoadBtn = document.getElementById("vw-url-load");
     if (!urlInput || !urlLoadBtn) return;
     function loadFromUrl() {
-      var url = urlInput.value.trim();
-      if (!url) return;
-      if (!/^https?:\/\//i.test(url)) { url = "https://" + url; }
-      var name = url.split("/").pop().split("?")[0].split("#")[0] || "remote-file.txt";
+      var link = core.checkLink(urlInput.value, location.protocol === "https:");
+      showProblem(urlInput, link.problem || "");
+      if (link.problem) return;
+      var url = link.url, name = link.name;
       footerRows.textContent = "Loading " + name + "...";
       urlInput.disabled = true;
       urlLoadBtn.disabled = true;
@@ -7892,103 +7895,105 @@
     return fetch(url, { signal: controller.signal }).finally(function() { clearTimeout(timer); });
   }
 
-  function fetchFromNCBI(accession) {
-    accession = accession.trim();
-    if (!accession) { showToast("Enter an accession"); return; }
-    showLoadingOverlay(accession, 0);
-    updateLoadingOverlay("Fetching " + accession + " from NCBI...", 30);
+  // Says under a text box what is wrong with what it holds, until it changes
+  function showProblem(input, text) {
+    var id = input.id + "-problem", note = document.getElementById(id);
+    if (!note) {
+      note = document.createElement("div");
+      note.id = id;
+      note.className = "vw-problem";
+      note.setAttribute("role", "alert");
+      var row = input.parentNode.querySelector("button") && getComputedStyle(input.parentNode).display === "flex" ? input.parentNode : input;
+      row.parentNode.insertBefore(note, row.nextSibling);
+      input.addEventListener("input", function() { showProblem(input, ""); });
+    }
+    note.textContent = text;
+    note.hidden = !text;
+    if (text) {
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", id);
+      input.focus();
+    } else {
+      input.removeAttribute("aria-invalid");
+      input.removeAttribute("aria-describedby");
+    }
+  }
 
-    // Try efetch FASTA first
-    var url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nucleotide&rettype=fasta&retmode=text&id=" + encodeURIComponent(accession);
-    fetchWithTimeout(url, 15000).then(function(resp) {
-      if (!resp.ok) {
-        // Try protein database
-        return fetchWithTimeout("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=protein&rettype=fasta&retmode=text&id=" + encodeURIComponent(accession), 15000);
+  var NOT_FOUND = "not found";
+
+  // The answer to one request as FASTA. NCBI says "not found" with HTTP 400, or
+  // with HTTP 200 and an error in the text, so only FASTA counts as an answer.
+  function askForFasta(service, url, again) {
+    return fetchWithTimeout(url, 15000).then(function(resp) {
+      if (resp.status === 429 && !again) {
+        return new Promise(function(go) { setTimeout(go, 1500); }).then(function() { return askForFasta(service, url, true); });
       }
-      return resp;
-    }).then(function(resp) {
-      if (!resp.ok) throw new Error("NCBI returned " + resp.status);
-      return resp.text();
-    }).then(function(text) {
-      if (!text || !text.startsWith(">")) {
-        // Try UniProt
-        return fetchWithTimeout("https://rest.uniprot.org/uniprotkb/" + encodeURIComponent(accession) + ".fasta", 10000)
-          .then(function(r) { return r.text(); });
-      }
-      return text;
-    }).then(function(text) {
-      if (!text || (!text.startsWith(">") && !text.includes(">"))) {
-        hideLoadingOverlay();
-        showToast("No sequence found for " + accession);
-        return;
-      }
-      updateLoadingOverlay("Parsing sequence...", 70);
-      setTimeout(function() {
-        addFile(accession + ".fasta", text.length, text, false, null);
-        hideLoadingOverlay();
-        showToast("Loaded " + accession);
-      }, 10);
-    }).catch(function(err) {
-      hideLoadingOverlay();
-      showToast("Fetch failed: " + err.message);
+      if (resp.status === 429) throw new Error(service + " is busy. Try again in a minute.");
+      if (resp.status >= 500) throw new Error(service + " answered HTTP " + resp.status + ". Try again later.");
+      return resp.text().then(function(text) {
+        if (!resp.ok || !/^\s*>/.test(text)) throw new Error(NOT_FOUND);
+        return text.trim() + "\n";
+      });
+    }, function(err) {
+      throw new Error(err && err.name === "AbortError" ? service + " did not answer within 15 seconds. Try again." : service + " could not be reached. Check the connection.");
     });
   }
 
-  function fetchBatchNCBI(accessions) {
-    if (!accessions || accessions.length === 0) return;
-    showLoadingOverlay("Batch fetch", 0);
-    var results = [];
-    var total = accessions.length;
-    var failed = [];
+  function fetchSequence(one) {
+    function ncbi(db) {
+      return askForFasta("NCBI", "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=" + db + "&rettype=fasta&retmode=text&id=" + encodeURIComponent(one.id));
+    }
+    if (one.db !== "uniprot") return ncbi(one.db);
+    return askForFasta("UniProt", "https://rest.uniprot.org/uniprotkb/" + encodeURIComponent(one.id) + ".fasta")
+      .catch(function() { return ncbi("protein"); }); // NCBI has UniProt's reviewed proteins too
+  }
 
-    function fetchNext(i) {
-      if (i >= total) {
-        // All done — combine results
-        hideLoadingOverlay();
-        if (results.length === 0) {
-          showToast("No sequences found for " + total + " accessions");
-          return;
-        }
-        var combined = results.join("\n");
-        addFile("batch_" + total + "_sequences.fasta", combined.length, combined, false, null);
-        showToast("Loaded " + results.length + " of " + total + " sequences" + (failed.length > 0 ? " (" + failed.length + " failed)" : ""));
-        return;
+  // One after the other, as NCBI allows three requests a second
+  function fetchAccessions(wanted) {
+    var total = wanted.length, texts = [], missing = [], trouble = "";
+    showLoadingOverlay(total === 1 ? wanted[0].id : total + " sequences", 0);
+    function finish() {
+      hideLoadingOverlay();
+      if (texts.length) {
+        var text = texts.join("");
+        addFile(total === 1 ? wanted[0].id + ".fasta" : "batch_" + texts.length + "_sequences.fasta", text.length, text, false, null);
       }
-      var acc = accessions[i];
-      updateLoadingOverlay("Fetching " + (i + 1) + " of " + total + ": " + acc, Math.round(i / total * 100));
-      var url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nucleotide&rettype=fasta&retmode=text&id=" + encodeURIComponent(acc);
-      fetchWithTimeout(url, 15000).then(function(resp) {
-        if (!resp.ok) return fetchWithTimeout("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=protein&rettype=fasta&retmode=text&id=" + encodeURIComponent(acc), 15000);
-        return resp;
-      }).then(function(resp) {
-        return resp.text();
-      }).then(function(text) {
-        if (text && text.startsWith(">")) {
-          results.push(text.trim());
-        } else {
-          failed.push(acc);
-        }
-      }).catch(function() {
-        failed.push(acc);
-      }).finally(function() {
-        // Delay between requests to respect NCBI rate limit
-        setTimeout(function() { fetchNext(i + 1); }, 350);
+      var got = "Loaded " + (total === 1 ? wanted[0].id : texts.length + " of " + total + " sequences");
+      if (texts.length === total) { showToast(got); return; }
+      var why = [];
+      if (missing.length) why.push("No sequence has the accession " + missing.join(", ") + ". Check for a typing error; a withdrawn record is not served either.");
+      if (trouble) why.push(trouble);
+      showFileError(total === 1 ? wanted[0].id : total + " accessions", texts.length ? got : "Nothing was fetched", why.join("\n\n"));
+    }
+    function next(i) {
+      if (i >= total) { finish(); return; }
+      var one = wanted[i];
+      updateLoadingOverlay("Fetching " + one.id + " from " + (one.db === "uniprot" ? "UniProt" : "NCBI") + (total > 1 ? " (" + (i + 1) + " of " + total + ")" : "") + "...", Math.round((i + 0.3) / total * 100));
+      fetchSequence(one).then(function(text) { texts.push(text); return true; }, function(err) {
+        if (err.message === NOT_FOUND) { missing.push(one.id); return true; }
+        trouble = err.message + (total - i > 1 ? " Not fetched: " + wanted.slice(i).map(function(w) { return w.id; }).join(", ") + "." : "");
+        return false; // the next would fail the same way
+      }).then(function(goOn) {
+        if (!goOn || i + 1 === total) finish(); else setTimeout(function() { next(i + 1); }, 350);
       });
     }
+    next(0);
+  }
 
-    fetchNext(0);
+  // Fetches what a box holds, or says what is wrong with it. True when it began.
+  function fetchFromBox(input) {
+    var asked = core.checkAccessions(input.value);
+    showProblem(input, asked.problem || "");
+    if (asked.problem) return false;
+    fetchAccessions(asked.wanted);
+    return true;
   }
 
   // Drop zone NCBI fetch button
   var ncbiFetchBtn = document.getElementById("vw-ncbi-fetch-btn");
   var ncbiInput = document.getElementById("vw-ncbi-input");
   if (ncbiFetchBtn && ncbiInput) {
-    function handleNcbiInput() {
-      var v = ncbiInput.value.trim();
-      if (!v) return;
-      var accs = parseAccessions(v);
-      if (accs.length > 1) fetchBatchNCBI(accs); else fetchFromNCBI(accs[0]);
-    }
+    function handleNcbiInput() { fetchFromBox(ncbiInput); }
     ncbiFetchBtn.addEventListener("click", handleNcbiInput);
     ncbiInput.addEventListener("keydown", function(e) { if (e.key === "Enter") handleNcbiInput(); });
   }
@@ -8009,8 +8014,8 @@
 
       modal.innerHTML =
         '<div style="font-size:14px;font-weight:600;color:var(--vw-accent);margin-bottom:4px">Fetch from NCBI</div>' +
-        '<div style="font-size:12px;color:var(--vw-text-muted);margin-bottom:12px">Enter accessions (comma or space separated for batch fetch).</div>' +
-        '<input id="vw-ncbi-modal-input" type="text" placeholder="NM_007294, NC_000017, NP_009225, P38398" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--vw-border);background:var(--vw-bg);color:var(--vw-text);font-size:13px;font-family:var(--vw-mono);outline:none;box-sizing:border-box;margin-bottom:12px" />' +
+        '<div style="font-size:12px;color:var(--vw-text-muted);margin-bottom:12px">Accessions from GenBank, RefSeq or UniProt, with commas or spaces between them.</div>' +
+        '<input id="vw-ncbi-modal-input" type="text" placeholder="NM_007294, NP_009225, P38398" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--vw-border);background:var(--vw-bg);color:var(--vw-text);font-size:13px;font-family:var(--vw-mono);outline:none;box-sizing:border-box;margin-bottom:12px" />' +
         '<div style="display:flex;gap:8px;justify-content:flex-end">' +
           '<button id="vw-ncbi-modal-cancel" style="padding:6px 14px;border-radius:6px;border:1px solid var(--vw-border);background:transparent;color:var(--vw-text-dim);cursor:pointer;font-size:12px">Cancel</button>' +
           '<button id="vw-ncbi-modal-fetch" style="padding:6px 14px;border-radius:6px;border:none;background:var(--vw-accent);color:var(--vw-bg);cursor:pointer;font-size:12px;font-weight:600">Fetch</button>' +
@@ -8024,16 +8029,7 @@
 
       function close() { overlay.remove(); }
       function submit() {
-        var v = input.value.trim();
-        if (!v) return;
-        close();
-        // Support multiple accessions (comma, space, or newline separated)
-        var accessions = parseAccessions(v);
-        if (accessions.length > 1) {
-          fetchBatchNCBI(accessions);
-        } else {
-          fetchFromNCBI(accessions[0]);
-        }
+        if (fetchFromBox(input)) close();
       }
 
       document.getElementById("vw-ncbi-modal-cancel").addEventListener("click", close);
@@ -8375,24 +8371,21 @@
   (function() {
     var params = new URLSearchParams(window.location.search);
 
+    function loadFromAddress(address) {
+      var link = core.checkLink(address, location.protocol === "https:");
+      if (link.problem) { showFileError(address.slice(0, 80), "This link cannot be loaded", link.problem); return; }
+      footerRows.textContent = "Loading " + link.name + "...";
+      dropZone.querySelector(".vw-drop-title").textContent = "Loading remote file...";
+      dropZone.querySelector(".vw-drop-sub").textContent = link.url;
+      loadRemoteFile(link.url, link.name, function(text) { addFile(link.name, text.length, text, false); });
+    }
+
     // web+bioview: protocol handler — arrives as ?bioview=<encoded-url>
     var bioview = params.get("bioview");
     if (bioview) {
       // Strip protocol prefix if present
       var fileUrl = bioview.replace(/^web\+bioview:/, "");
-      if (fileUrl.startsWith("http://") || fileUrl.startsWith("https://")) {
-        var bvName = fileUrl.split("/").pop().split("?")[0] || "remote-file.txt";
-        footerRows.textContent = "Loading " + bvName + "...";
-        fetch(fileUrl).then(function(resp) {
-          if (!resp.ok) throw new Error("HTTP " + resp.status);
-          return resp.text();
-        }).then(function(text) {
-          addFile(bvName, text.length, text, false);
-        }).catch(function(err) {
-          showFileError(bvName, "Protocol handler failed", String(err));
-        });
-        return;
-      }
+      if (/^https?:\/\//i.test(fileUrl)) { loadFromAddress(fileUrl); return; }
     }
 
     // Share link decoder: ?data=<base64>&name=<filename>
@@ -8419,15 +8412,7 @@
     var hashUrl = new URLSearchParams(window.location.hash.slice(1)).get("url");
     if (hashUrl && !/^https?:\/\//i.test(hashUrl)) hashUrl = null;
     var url = params.get("url") || hashUrl;
-    if (!url) return;
-    var name = url.split("/").pop().split("?")[0] || "remote-file.txt";
-    footerRows.textContent = "Loading " + name + "...";
-    dropZone.querySelector(".vw-drop-title").textContent = "Loading remote file...";
-    dropZone.querySelector(".vw-drop-sub").textContent = url;
-
-    loadRemoteFile(url, name, function(text) {
-      addFile(name, text.length, text, false);
-    });
+    if (url) loadFromAddress(url);
   })();
 
   // BioGist hands files over by sending their URL to the BioPeek extension

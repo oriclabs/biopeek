@@ -146,3 +146,11 @@ html.dark .vw-tk-bar { color-scheme: dark; }
   .vw-tk-bar > .vw-3d-choice:has(select) { flex: 1 1 40%; min-width: 0; display: flex; align-items: center; gap: 6px; }
   .vw-tk-bar > .vw-3d-choice select { flex: 1; min-width: 0; width: 100%; }
 }
+
+/* A warning and an error at once do not cover each other */
+@media (max-width: 1100px) { body:has(#vw-file-error) #vw-file-warning { top: auto !important; bottom: 70px; } }
+
+/* What is wrong with what a text box holds */
+.vw-problem { max-width: 500px; width: 100%; box-sizing: border-box; padding: 2px 2px 4px; font: 13px/1.45 var(--vw-sans); color: var(--vw-red); text-align: left; overflow-wrap: anywhere; }
+.vw-problem[hidden] { display: none; }
+input[aria-invalid="true"] { border-color: var(--vw-red) !important; }
