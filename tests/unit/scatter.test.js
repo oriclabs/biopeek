@@ -112,3 +112,15 @@ test("the first eight colours stand out from both backgrounds", () => {
   const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
   scatter.PALETTE.slice(0, 8).forEach((c) => { assert.ok(ratio(c, "#0a0e17") >= 3, c + " on dark"); assert.ok(ratio(c, "#ffffff") >= 3, c + " on light"); });
 });
+
+test("a missing value (NA, held as NaN) does not stop a column being numbers", () => {
+  const rows = [[39.1, 18.7, 1], [NaN, NaN, NaN], ["NA", "", 2], [36.7, Infinity, 1]];
+  const numbers = scatter.numberColumns(["length", "depth", "cluster"], rows);
+  assert.deepEqual(numbers, [0, 1, 2]);
+  assert.deepEqual(scatter.numberColumns(["a"], [[NaN], [NaN]]), []);
+  const p = scatter.points(rows, [0, 1, 2, 3], 0, 1);
+  assert.equal(p.n, 1);
+  assert.equal(p.without, 3);
+  const all = scatter.points([[1, 1, 2], [2, 2, NaN], [3, 3, 1]], [0, 1, 2], 0, 1);
+  assert.deepEqual(scatter.categories(all, [[1, 1, 2], [2, 2, NaN], [3, 3, 1]], 2).list.map((x) => x.name), ["1", "2", "(empty)"]);
+});

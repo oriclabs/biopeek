@@ -22,9 +22,10 @@
       var n = 0, good = 0;
       for (var i = 0; i < rows.length; i += step) {
         var v = rows[i][c];
-        if (v === undefined || v === "" || v === null || v === "NA" || v === "NaN") continue;
+        // The table holds NA in a column of numbers as NaN
+        if (v === undefined || v === "" || v === null || v === "NA" || v === "NaN" || v !== v) continue;
         n++;
-        if (isNumber(v)) good++;
+        if (typeof v === "number" || isNumber(v)) good++;
       }
       return n > 0 && good === n;
     });
@@ -171,7 +172,7 @@
   function categories(p, rows, c) {
     var ids = new Map(), list = [], of = new Uint16Array(p.n);
     for (var i = 0; i < p.n; i++) {
-      var v = rows[p.at[i]][c], name = v === undefined || v === null || v === "" ? "" : String(v), id = ids.get(name);
+      var v = rows[p.at[i]][c], name = v === undefined || v === null || v === "" || v !== v ? "" : String(v), id = ids.get(name);
       if (id === undefined) { id = Math.min(list.length, 65535); ids.set(name, id); if (list.length < 65536) list.push({ name: name, count: 0 }); }
       list[id].count++;
       of[i] = id;
