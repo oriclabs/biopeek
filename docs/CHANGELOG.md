@@ -3,12 +3,14 @@
 ## Unreleased
 
 ### Fixed
+- **A file chosen or dropped while the web app is still loading** opens once it has loaded. It was ignored.
 - **Files compressed with bgzip** (most .vcf.gz files from variant callers) open whatever their size. Chrome refused any longer than one block (64 KB), with "Could not decompress .gz file".
 - **The coordinate box** takes the names each file uses (1 or chr1, HLA and accession names), commas, and 1k or 1.5M, as its hint said. A region shows every row that overlaps it, not only rows that start in it, and emptying the box shows all rows again.
 - **Compressed files opened from a link** are decompressed; they showed as garbled text.
 - **Merging SAM files** gave a first row made of the column names, and lost the header.
 
 ### Changed
+- **On a phone the header takes two rows instead of up to six**: the open files, then the views with Search and More. More holds Export, Display, Filters, NCBI, Screenshot and Share. Buttons are large enough for a finger, the open file and view stay in sight, the page buttons fit, and the plots keep their less used controls behind Options.
 - **Each tab keeps its own view, and a new file opens on Table.** Opening a file after looking at another tab's Stats showed the new file's Stats straight away.
 - **Menus fit their content and stay on screen.** Export, Views, Help, the column and cell menus and the sequence and JSON popups size to what they hold (up to a limit) and flip left or up near an edge. The Export menu was squeezed to the width of its button.
 - **The HTML export follows the reader's light or dark setting**, and prints light. It was always dark, with notes at low contrast; it also keeps the colour-blind bases when they are on.

@@ -171,3 +171,35 @@ test('the tab row starts with the name and ends with help and the theme switch, 
   const theme = await page.locator('#vw-theme-toggle').boundingBox();
   expect(800 - (theme.x + theme.width)).toBeLessThan(16);
 });
+
+// Holds the viewer's script back, as a slow connection would
+async function slowStart(page) {
+  let release;
+  const wait = new Promise((resolve) => { release = resolve; });
+  await page.route('**/viewer.js', async (route) => { await wait; await route.continue(); });
+  await page.goto(WEB_URL, { waitUntil: 'commit' });
+  await expect(page.locator('#vw-drop-zone')).toBeVisible();
+  return release;
+}
+
+test('a file chosen while the web app is still loading opens once, when it has loaded', async ({ page }) => {
+  const release = await slowStart(page);
+  await page.locator('#vw-file-input').setInputFiles(FASTA);
+  release();
+  await expect(page.locator('#vw-count-chip')).toContainText('2');
+  await page.waitForTimeout(500);
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+});
+
+test('a file dropped while the web app is still loading opens when it has loaded', async ({ page }) => {
+  const release = await slowStart(page);
+  await page.evaluate(() => {
+    const files = new DataTransfer();
+    files.items.add(new File(['>a\nACGT\n>b\nGGCC\n'], 'two.fa'));
+    document.getElementById('vw-drop-zone').dispatchEvent(new DragEvent('drop', { dataTransfer: files, bubbles: true, cancelable: true }));
+  });
+  release();
+  await expect(page.locator('#vw-count-chip')).toContainText('2');
+  await page.waitForTimeout(500);
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+});

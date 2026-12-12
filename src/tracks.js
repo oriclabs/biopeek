@@ -423,8 +423,8 @@
     };
     bar.appendChild(select);
     bar.appendChild(goWrap);
-    button("←", "Move left", function() { pan(-0.5); });
-    button("→", "Move right", function() { pan(0.5); });
+    button("←", "Move left", function() { pan(-0.5); }).classList.add("vw-extra"); // a finger does this
+    button("→", "Move right", function() { pan(0.5); }).classList.add("vw-extra");
     button("−", "Zoom out", function() { zoom(2); });
     button("+", "Zoom in", function() { zoom(0.5); });
     button("Whole sequence", "Show the whole sequence", function() { go(S.seq, 0, lengthOf(S.seq)); });
@@ -603,7 +603,7 @@
     }
 
     function drawRuler(C, X, w, span) {
-      var g = sizeCanvas(ruler, 26), step = rulerStep(span, w / 110);
+      var g = sizeCanvas(ruler, 26), step = rulerStep(span, Math.max(3, w / 110));
       g.strokeStyle = C.dim;
       g.fillStyle = C.dim;
       g.font = C.small;

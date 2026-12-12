@@ -3334,6 +3334,7 @@
       var btnStyle = "background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:3px 10px;color:var(--vw-text);cursor:pointer;font-size:12px;";
 
       var firstBtn = document.createElement("button");
+      firstBtn.className = "vw-pg-wide";
       firstBtn.textContent = "⏮ First";
       firstBtn.disabled = currentPage === 0;
       firstBtn.style.cssText = btnStyle;
@@ -3350,7 +3351,11 @@
       pagBar.appendChild(prevBtn);
 
       var pageInfo = document.createElement("span");
-      pageInfo.textContent = "Page " + (currentPage + 1) + " of " + totalPages + " (" + totalFiltered.toLocaleString() + " rows)";
+      pageInfo.textContent = "Page " + (currentPage + 1) + " of " + totalPages;
+      var pageRows = document.createElement("span");
+      pageRows.className = "vw-pg-wide";
+      pageRows.textContent = " (" + totalFiltered.toLocaleString() + " rows)";
+      pageInfo.appendChild(pageRows);
       pagBar.appendChild(pageInfo);
 
       var nextBtn = document.createElement("button");
@@ -3362,6 +3367,7 @@
       pagBar.appendChild(nextBtn);
 
       var lastBtn = document.createElement("button");
+      lastBtn.className = "vw-pg-wide";
       lastBtn.textContent = "Last ⏭";
       lastBtn.disabled = currentPage >= totalPages - 1;
       lastBtn.style.cssText = btnStyle;
@@ -3371,10 +3377,12 @@
 
       // Page size selector
       var sizeLabel = document.createElement("span");
+      sizeLabel.className = "vw-pg-wide";
       sizeLabel.textContent = "Show:";
       sizeLabel.style.marginLeft = "12px";
       pagBar.appendChild(sizeLabel);
       var sizeSelect = document.createElement("select");
+      sizeSelect.className = "vw-pg-wide";
       sizeSelect.style.cssText = "background:var(--vw-tab-bg);border:1px solid var(--vw-border);border-radius:4px;padding:2px 4px;color:var(--vw-text);font-size:12px;";
       [50, 100, 250, 500, 1000].forEach(function(n) {
         var opt = document.createElement("option");
@@ -3393,6 +3401,7 @@
       // Minimap toggle (only show toggle when there are enough pages)
       if (totalPages >= 3 && totalFiltered >= 300) {
         var mmToggle = document.createElement("button");
+        mmToggle.className = "vw-pg-wide";
         mmToggle.textContent = showMinimap ? "Hide Map" : "Map";
         mmToggle.title = "Toggle row density minimap";
         mmToggle.style.cssText = "background:" + (showMinimap ? "var(--vw-accent)" : "var(--vw-tab-bg)") + ";border:1px solid var(--vw-border);border-radius:4px;padding:3px 8px;color:var(--vw-text);cursor:pointer;font-size:12px;margin-left:8px;";
@@ -3406,10 +3415,12 @@
       // Jump to page input
       if (totalPages > 10) {
         var jumpLabel = document.createElement("span");
+        jumpLabel.className = "vw-pg-wide";
         jumpLabel.textContent = "Go:";
         jumpLabel.style.marginLeft = "8px";
         pagBar.appendChild(jumpLabel);
         var jumpInput = document.createElement("input");
+        jumpInput.className = "vw-pg-wide";
         jumpInput.type = "number";
         jumpInput.min = 1;
         jumpInput.max = totalPages;
@@ -10020,6 +10031,7 @@
     if (!pagBar) return;
 
     var gotoLabel = document.createElement("span");
+    gotoLabel.className = "vw-pg-wide";
     gotoLabel.textContent = "Row:";
     gotoLabel.style.cssText = "margin-left:12px;color:var(--vw-text-dim);font-size:12px;";
     pagBar.appendChild(gotoLabel);
@@ -11453,6 +11465,99 @@
       return renderViewBefore.apply(this, arguments);
     };
     showControlsForView();
+  })();
+
+  // ── The toolbar on a phone ────────────────────────────────────────
+  // Two rows: the open files, then the views with Search and More. Search
+  // opens the search boxes below; More opens the other actions as a sheet.
+  // The same controls are used at every width; views.css lays them out, and
+  // hides these two buttons on a wider screen.
+  (function() {
+    var toolbar = document.getElementById("vw-toolbar");
+    var actions = document.querySelector("#vw-toolbar > div:last-child");
+    var views = document.getElementById("vw-view-table").parentNode;
+    if (!toolbar || !actions) return;
+    actions.id = "vw-actions";
+    views.classList.add("vw-views");
+    function icon(paths) {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' + paths + "</svg>";
+    }
+    function button(id, label, paths) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.id = id;
+      b.className = "vw-tbtn vw-phone-btn";
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      b.setAttribute("aria-expanded", "false");
+      b.innerHTML = icon(paths);
+      toolbar.insertBefore(b, actions);
+      return b;
+    }
+    var find = button("vw-find-btn", "Search", '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/>');
+    var more = button("vw-more-btn", "More actions", '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/>');
+    more.setAttribute("aria-controls", "vw-actions");
+
+    function boxes() {
+      return Array.from(toolbar.querySelectorAll(":scope > input")).filter(function(i) { return i.style.display !== "none" && !i.classList.contains("vw-off-view"); });
+    }
+    function open(which, on) {
+      toolbar.classList.toggle("vw-" + which + "-open", on);
+      (which === "find" ? find : more).setAttribute("aria-expanded", on ? "true" : "false");
+    }
+    function isOpen(which) { return toolbar.classList.contains("vw-" + which + "-open"); }
+    // What the search boxes hold still filters the table when they are closed
+    function sync() {
+      var shown = boxes();
+      find.classList.toggle("vw-off-view", !shown.length);
+      find.classList.toggle("active", shown.some(function(i) { return i.value.trim() !== ""; }));
+      var regex = document.getElementById("vw-regex-toggle");
+      if (regex) regex.classList.toggle("vw-off-view", searchInput.style.display === "none");
+      if (!shown.length) open("find", false);
+      var current = views.querySelector(".vw-tbtn.active");
+      if (current && views.scrollWidth > views.clientWidth) {
+        views.scrollLeft += current.getBoundingClientRect().left - views.getBoundingClientRect().left - (views.clientWidth - current.offsetWidth) / 2;
+      }
+      // The open file's tab, between the name and Help, which stay in place
+      var tab = tabsEl.querySelector(".vw-tab.active"), brand = tabsEl.querySelector(".vw-brand"), end = tabsEl.querySelector(".vw-tabs-end");
+      if (tab && tabsEl.scrollWidth > tabsEl.clientWidth) {
+        var box = tabsEl.getBoundingClientRect(), t = tab.getBoundingClientRect();
+        var from = box.left + (brand ? brand.offsetWidth : 0), to = box.right - (end ? end.offsetWidth : 0);
+        if (t.left < from || t.right > to) tabsEl.scrollLeft += t.width > to - from ? t.left - from : t.right > to ? t.right - to : t.left - from;
+      }
+    }
+    find.addEventListener("click", function() {
+      var on = !isOpen("find");
+      open("more", false);
+      open("find", on);
+      if (on && boxes()[0]) boxes()[0].focus();
+    });
+    toolbar.addEventListener("input", sync);
+    more.addEventListener("click", function(e) {
+      e.stopPropagation();
+      open("more", !isOpen("more"));
+    });
+    // An action closes the sheet; Display opens its list inside it
+    actions.addEventListener("click", function(e) {
+      var b = e.target.closest("button");
+      if (b && b.id !== "vw-view-menu-btn" && !b.closest("#vw-view-menu")) open("more", false);
+    });
+    document.addEventListener("click", function(e) {
+      if (isOpen("more") && !actions.contains(e.target)) open("more", false);
+    });
+    document.addEventListener("keydown", function(e) {
+      if (e.key !== "Escape" || !isOpen("more")) return;
+      e.stopPropagation();
+      open("more", false);
+      more.focus();
+    }, true);
+    var renderViewBefore = renderView;
+    renderView = function() {
+      var result = renderViewBefore.apply(this, arguments);
+      sync();
+      return result;
+    };
+    sync();
   })();
 
 })();

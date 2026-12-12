@@ -77,3 +77,67 @@ html.dark .vw-tk-bar { color-scheme: dark; }
 .vw-sc-ends { display: flex; justify-content: space-between; gap: 6px; margin-top: 4px; }
 .vw-sc-more { margin-top: 8px; color: var(--vw-text-dim); line-height: 1.4; }
 @media (max-width: 640px) { .vw-sc-body { flex-direction: column; } .vw-sc-legend { flex: 0 0 auto; max-height: 120px; border-left: 0; border-top: 1px solid var(--vw-border); } }
+
+/* The toolbar on a phone (the buttons are made in viewer.js) */
+.vw-phone-btn { display: none; }
+.vw-phone-btn svg { display: block; width: 20px; height: 20px; }
+@media (max-width: 640px) {
+  .vw-tabs { padding: 0; }
+  .vw-tabs > .vw-brand { font-size: 0; gap: 0; padding: 0 10px; }
+  .vw-tabs-end { padding-right: 6px; gap: 4px; }
+  .vw-toolbar { position: relative; gap: 6px; padding: 5px 6px; }
+  .vw-toolbar .vw-tbtn { min-height: 40px; }
+  .vw-phone-btn { display: inline-flex; align-items: center; justify-content: center; }
+  .vw-toolbar > .vw-phone-btn { order: 2; width: 44px; padding: 0; }
+  .vw-toolbar-sep { display: none; }
+
+  /* The views, which scroll sideways when there are many */
+  .vw-toolbar > .vw-views { order: 1; flex: 1 1 calc(100% - 100px); min-width: 0; gap: 4px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .vw-views::-webkit-scrollbar { display: none; }
+  .vw-views .vw-tbtn { flex-shrink: 0; padding: 4px 11px; font-size: 13px; }
+  .vw-views .vw-tbtn:not(.active) { border-color: transparent; }
+  .vw-views .vw-summary-toggle { display: none; } /* there is no room beside the table */
+
+  /* Search */
+  .vw-toolbar > input, .vw-toolbar > #vw-regex-toggle, .vw-toolbar > #vw-replace-toggle { display: none; order: 4; }
+  .vw-toolbar.vw-find-open > input { display: block; flex: 1 1 60%; width: auto; min-width: 0; min-height: 40px; box-sizing: border-box; font-size: 16px !important; } /* iOS zooms in on smaller text */
+  .vw-toolbar.vw-find-open > #vw-search { flex-basis: 50%; }
+  .vw-toolbar.vw-find-open > #vw-regex-toggle { display: block; width: 44px; }
+  .vw-toolbar.vw-find-open > #vw-replace-toggle { display: block; order: 5; min-height: 40px; }
+
+  /* More */
+  .vw-toolbar > .vw-toolbar-group:first-child { display: none; }
+  .vw-toolbar.vw-more-open > .vw-toolbar-group:first-child { display: flex; order: 3; width: 100%; }
+  .vw-toolbar > #vw-actions { display: none !important; }
+  .vw-toolbar.vw-more-open > #vw-actions {
+    display: grid !important; grid-template-columns: 1fr 1fr; gap: 8px !important;
+    position: absolute; z-index: 150; top: 100%; left: 0; right: 0; margin: 0 !important; padding: 10px;
+    max-height: calc(100dvh - 170px); overflow-y: auto; box-sizing: border-box;
+    background: var(--vw-panel); border-bottom: 1px solid var(--vw-border); box-shadow: 0 12px 24px rgba(0,0,0,0.35);
+  }
+  #vw-actions .vw-tbtn { width: 100%; min-height: 44px; font-size: 14px; }
+  #vw-actions > div { grid-column: 1 / -1; }
+  #vw-actions #vw-screenshot-btn::after { content: " Screenshot"; }
+  #vw-actions #vw-share-btn::after { content: " Share"; }
+  #vw-actions #vw-export-btn { grid-column: 1 / -1; order: -1; }
+  #vw-actions #vw-view-menu { position: static !important; box-shadow: none !important; max-height: none !important; }
+  #vw-actions .vw-view-item { min-height: 40px; font-size: 14px; }
+
+  /* The pages, the last line and the plots' own controls */
+  .vw-pagination .vw-pg-wide { display: none; }
+  .vw-pagination { white-space: nowrap; }
+  .vw-pagination button { min-height: 40px; min-width: 76px; font-size: 14px !important; }
+  .vw-pagination input { min-height: 40px; box-sizing: border-box; font-size: 16px !important; width: 116px !important; }
+  .vw-footer { white-space: nowrap; overflow: hidden; }
+  .vw-footer-right { display: none; }
+  .vw-tk-bar { padding: 6px; }
+  .vw-tk-bar .vw-tbtn, .vw-tk-bar select, .vw-tk-go { min-height: 40px; box-sizing: border-box; }
+  .vw-tk-bar > .vw-extra { display: none; }
+  .vw-tk-bar.vw-bar-open > .vw-extra { display: revert; }
+  .vw-tk-place { order: 1; flex-basis: 100%; }
+  .vw-tk-bar > .vw-tk-seq { max-width: 40%; }
+  .vw-tk-gowrap { flex: 1 1 50%; min-width: 0; }
+  .vw-tk-gowrap .vw-tk-go { width: 100%; }
+  .vw-tk-bar > .vw-3d-choice:has(select) { flex: 1 1 40%; min-width: 0; display: flex; align-items: center; gap: 6px; }
+  .vw-tk-bar > .vw-3d-choice select { flex: 1; min-width: 0; width: 100%; }
+}
