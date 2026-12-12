@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cp, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -29,11 +30,19 @@ await copyFile(path.join(src, "extension", "common", "help.html"), path.join(web
 await copyTree(path.join(src, "extension", "common", "screenshots"), path.join(web, "screenshots"));
 await copyTree(path.join(src, "extension", "common", "wasm"), path.join(web, "wasm"));
 
-// The offline worker's cache is named after the release, so an update
-// replaces the old copy instead of mixing files from two releases.
+// Browsers may keep the site's files for hours, so the page asks for its
+// scripts and styles by the build they are from (?v=): an update shows at
+// once, and files of two builds are never mixed. The offline worker's cache is
+// named after the release and the build, and replaces the old copy.
 const { version } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
-const sw = path.join(web, "sw.js");
-await writeFile(sw, (await readFile(sw, "utf8")).replaceAll("__BIOPEEK_VERSION__", version));
+const hash = createHash("sha256");
+const STAMPED = [...VIEWER, "zoom-controls.js", "move-from-biolang-dev.js", "receive-file.js", "assets/styles.css", "index.html", "sw.js"];
+for (const name of STAMPED) hash.update(await readFile(path.join(web, name)));
+const build = hash.digest("hex").slice(0, 10);
+for (const name of ["index.html", "sw.js"]) {
+  const file = path.join(web, name);
+  await writeFile(file, (await readFile(file, "utf8")).replaceAll("__BIOPEEK_VERSION__", version).replaceAll("__BIOPEEK_BUILD__", build));
+}
 
 for (const browser of ["chrome", "firefox", "edge"]) {
   const platform = browser === "edge" ? "chrome" : browser;

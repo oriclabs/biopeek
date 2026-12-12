@@ -11467,11 +11467,11 @@
     showControlsForView();
   })();
 
-  // ── The toolbar on a phone ────────────────────────────────────────
+  // ── The toolbar in a narrow window, a tablet or a phone ───────────
   // Two rows: the open files, then the views with Search and More. Search
   // opens the search boxes below; More opens the other actions as a sheet.
   // The same controls are used at every width; views.css lays them out, and
-  // hides these two buttons on a wider screen.
+  // hides these two buttons in a window wider than 1100 px.
   (function() {
     var toolbar = document.getElementById("vw-toolbar");
     var actions = document.querySelector("#vw-toolbar > div:last-child");
@@ -11546,6 +11546,9 @@
       if (isOpen("more") && !actions.contains(e.target)) open("more", false);
     });
     document.addEventListener("keydown", function(e) {
+      // Ctrl+K and Ctrl+E reach the search box and Export, so show them first
+      if ((e.ctrlKey || e.metaKey) && find.offsetParent && e.key === "k" && !isOpen("find")) open("find", true);
+      if ((e.ctrlKey || e.metaKey) && more.offsetParent && e.key === "e") open("more", true);
       if (e.key !== "Escape" || !isOpen("more")) return;
       e.stopPropagation();
       open("more", false);

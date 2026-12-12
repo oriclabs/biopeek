@@ -176,8 +176,10 @@ test('the tab row starts with the name and ends with help and the theme switch, 
 async function slowStart(page) {
   let release;
   const wait = new Promise((resolve) => { release = resolve; });
-  await page.route('**/viewer.js', async (route) => { await wait; await route.continue(); });
+  await page.route('**/viewer.js?*', async (route) => { await wait; await route.continue(); });
+  const asked = page.waitForRequest('**/viewer.js?*'); // by then the page is all there
   await page.goto(WEB_URL, { waitUntil: 'commit' });
+  await asked;
   await expect(page.locator('#vw-drop-zone')).toBeVisible();
   return release;
 }
