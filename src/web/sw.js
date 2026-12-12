@@ -13,6 +13,8 @@ const SHELL = [
   "viewer-core.js",
   "bam.js",
   "tracks.js",
+  "structure.js",
+  "3dmol.js",
   "viewer.js",
   "views.css",
   "manifest.webmanifest",

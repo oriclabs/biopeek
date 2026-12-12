@@ -163,7 +163,8 @@
       fastq: "fastq", fq: "fastq",
       vcf: "vcf", bed: "bed", bedgraph: "bed", bdg: "bed", narrowpeak: "bed", broadpeak: "bed",
       gff: "gff", gff3: "gff", gtf: "gff",
-      sam: "sam", bam: "sam", csv: "csv", tsv: "tsv",
+      sam: "sam", bam: "sam",
+      pdb: "structure", ent: "structure", cif: "structure", mmcif: "structure", csv: "csv", tsv: "tsv",
       gb: "genbank", gbk: "genbank", gbff: "genbank", genbank: "genbank", embl: "genbank"
     };
     return map[ext] || ext;

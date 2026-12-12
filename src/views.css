@@ -36,3 +36,19 @@
 .vw-tk-detail span { color: var(--vw-text); overflow-wrap: anywhere; }
 .vw-tk-tip { position: absolute; z-index: 20; max-width: 420px; padding: 4px 8px; border: 1px solid var(--vw-border); border-radius: 5px; background: var(--vw-panel); color: var(--vw-text); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
 @media (max-width: 640px) { .vw-tk-label { flex-basis: 112px; } .vw-tk-go { width: 160px; } }
+
+/* 3D structures */
+.vw-3d { flex: 1; min-height: 0; display: flex; flex-direction: column; font-family: var(--vw-sans); }
+.vw-3d-choice { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--vw-text-dim); }
+.vw-3d-find { width: 170px; }
+.vw-3d-stage { flex: 1; min-height: 220px; position: relative; background: var(--vw-bg); }
+.vw-3d-stage:focus-visible { outline: 2px solid var(--vw-accent); outline-offset: -2px; }
+.vw-3d-canvas { position: absolute; inset: 0; }
+.vw-3d-message { padding: 24px 16px; font-size: 14px; line-height: 1.5; color: var(--vw-text); }
+.vw-3d-message p { margin: 0 0 10px; }
+.vw-3d-message a { display: inline-block; text-decoration: none; }
+.vw-3d-note { position: absolute; left: 12px; bottom: 10px; padding: 5px 10px; border: 1px solid var(--vw-border); border-radius: 5px; background: var(--vw-panel); font-size: 12px; }
+.vw-3d-message[hidden] { display: none; }
+.vw-3d-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 14px; border-top: 1px solid var(--vw-border); background: var(--vw-tab-bg); font-size: 12px; color: var(--vw-text); }
+.vw-3d-key { display: inline-flex; align-items: center; gap: 5px; }
+.vw-3d-key i { width: 12px; height: 12px; border-radius: 2px; border: 1px solid var(--vw-text-dim); }

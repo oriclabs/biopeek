@@ -1,0 +1,114 @@
+// PDB and mmCIF against gemmi, an independent reader:
+// tests/fixtures/make-structures.py wrote down what it finds in each file.
+// Run with: node --test tests/unit/structure.test.js
+
+const { test } = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const structure = require("../../src/structure.js");
+const core = require("../../src/viewer-core.js");
+
+const DIR = path.join(__dirname, "..", "fixtures", "structures");
+const text = (name) => fs.readFileSync(path.join(DIR, name), "utf8").replace(/\r/g, "");
+const truth = JSON.parse(text("gemmi.json"));
+const table = (p) => p.rows.map((r) => Object.fromEntries(p.columns.map((c, i) => [c, r[i]])));
+
+for (const [name, want] of Object.entries(truth.files)) {
+  test(`${name}: every residue is as gemmi reads it`, () => {
+    const p = structure.parse(name, text(name)), rows = table(p);
+    assert.equal(p.structure.atoms, want.atoms);
+    assert.equal(p.structure.resolution, want.resolution);
+    assert.equal(rows.length, want.residues.length);
+    rows.forEach((r, i) => {
+      const [model, chain, num, ins, residue, atoms, b, occ, x, y, z] = want.residues[i];
+      assert.deepEqual([r.model ?? 1, r.chain, r.number, r.insertion ?? "", r.residue, r.atoms], [model, chain, num, ins, residue, atoms], `row ${i}`);
+      const near = (a, v, by) => assert.ok(Math.abs(a - v) <= by, `row ${i}: ${a} is not ${v}`);
+      near(r[p.structure.predicted || "B-factor"], b, 0.0101); // rounded from a half either way
+      near(r.occupancy, occ, 1e-9);
+      near(r.x, x, 0.0011); near(r.y, y, 0.0011); near(r.z, z, 0.0011);
+      const ss = want.ss.find((s) => s[1] === chain && num >= s[2] && num <= s[3]);
+      assert.equal(r.structure, ss && r.type === "protein" ? ss[0] : "", `row ${i}`);
+    });
+  });
+}
+
+test("models, insertion codes, alternate places, modified residues and waters", () => {
+  const atom = (kind, serial, name, alt, res, chain, num, ins, x, occ, b) =>
+    `${kind.padEnd(6)}${String(serial).padStart(5)} ${name.padEnd(4)}${alt}${res.padStart(3)} ${chain}${String(num).padStart(4)}${ins}   ` +
+    `${x.toFixed(3).padStart(8)}${"0.000".padStart(8)}${"0.000".padStart(8)}${occ.toFixed(2).padStart(6)}${b.toFixed(2).padStart(6)}`;
+  const one = [
+    atom("ATOM", 1, " N", " ", "GLY", "A", -1, " ", 1, 1, 10), atom("ATOM", 2, " CA", "A", "GLY", "A", -1, " ", 2, 0.6, 20), atom("ATOM", 3, " CA", "B", "GLY", "A", -1, " ", 9, 0.4, 30),
+    atom("ATOM", 4, " CA", " ", "SER", "A", 52, " ", 3, 1, 5), atom("ATOM", 5, " CA", " ", "SER", "A", 52, "A", 4, 1, 5),
+    atom("HETATM", 6, " N", " ", "MSE", "A", 53, " ", 5, 1, 5), atom("HETATM", 7, " CA", " ", "MSE", "A", 53, " ", 6, 1, 5), atom("HETATM", 8, " C", " ", "MSE", "A", 53, " ", 7, 1, 5),
+    atom("HETATM", 9, "ZN", " ", " ZN", "A", 99, " ", 8, 1, 5), atom("HETATM", 10, " O", " ", "HOH", "A", 100, " ", 8, 1, 5), atom("HETATM", 11, " C1", " ", "LIG", "B", 1, " ", 8, 1, 5), atom("HETATM", 12, " C2", " ", "LIG", "B", 1, " ", 10, 1, 5),
+  ];
+  const p = structure.parse("x.pdb", ["MODEL        1", ...one, "ENDMDL", "MODEL        2", ...one, "ENDMDL", "END"].join("\n"));
+  const rows = table(p);
+  assert.equal(rows.length, 14);
+  assert.deepEqual(rows.slice(0, 7).map((r) => [r.model, r.chain, r.number, r.insertion, r.residue, r.type, r.atoms, r.x]), [
+    [1, "A", -1, "", "GLY", "protein", 3, 2], [1, "A", 52, "", "SER", "protein", 1, 3], [1, "A", 52, "A", "SER", "protein", 1, 4], [1, "A", 53, "", "MSE", "protein", 3, 6],
+    [1, "A", 99, "", "ZN", "ion", 1, 8], [1, "A", 100, "", "HOH", "water", 1, 8], [1, "B", 1, "", "LIG", "ligand", 2, 9],
+  ]);
+  assert.equal(rows[0].occupancy, 0.4);
+  assert.equal(p.stats.Models, 2);
+  assert.equal(p.stats["Amino acids"], 4); // in one model
+});
+
+test("mmCIF: quotes, text over lines, unknown values and other blocks", () => {
+  const p = structure.parse("x.cif", `# a comment
+data_TEST
+_struct.title
+;A title over
+two lines
+;
+_exptl.method 'SOLUTION NMR'
+loop_
+_citation.title
+"loop_ in a 'quoted' title"
+loop_
+_atom_site.group_PDB
+_atom_site.label_atom_id
+_atom_site.auth_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+ATOM "C1'" DA A 1 1.0 2.0 3.0 1.00 ?
+ATOM N9 DA A 1 2.0 2.0 3.0 1.00 12.5
+HETATM C1 ATP . 7 2.0 bad 3.0 1.00 1
+#
+data_SECOND
+_struct.title no
+`);
+  assert.equal(p.structure.title, "A title over two lines");
+  assert.equal(p.stats.Method, "Solution NMR");
+  assert.deepEqual(table(p), [{ chain: "A", number: 1, residue: "DA", type: "DNA", structure: "", atoms: 2, "B-factor": 12.5, occupancy: 1, x: 1, y: 2, z: 3 }]);
+  assert.equal(p.structure.skipped, 1);
+});
+
+test("a predicted model says pLDDT in place of B-factor", () => {
+  const line = "ATOM      1  CA  MET A   1      27.340  24.430   2.614  1.00 93.20           C";
+  const p = structure.parse("AF.pdb", "TITLE     ALPHAFOLD MONOMER V2.0 PREDICTION FOR X\n" + line + "\n");
+  assert.ok(p.columns.includes("pLDDT") && !p.columns.includes("B-factor"));
+  assert.ok(structure.parse("y.pdb", line).columns.includes("B-factor"));
+  assert.deepEqual([95, 90, 70.1, 70, 50, 12].map(structure.plddtColour), ["#0053d6", "#65cbf3", "#65cbf3", "#ffdb13", "#ff7d45", "#ff7d45"]);
+});
+
+test("files cut short or with no atoms still open", () => {
+  const whole = text("1CRN.pdb");
+  assert.ok(structure.parse("1CRN.pdb", whole.slice(0, 30000)).rows.length > 5);
+  assert.equal(structure.parse("e.pdb", "HEADER    NOTHING\n").rows.length, 0);
+  assert.equal(structure.parse("e.cif", "data_X\nloop_\n_atom_site.id\n").rows.length, 0);
+  assert.ok(structure.parse("1CRN.cif", text("1CRN.cif").slice(0, 55000)).rows.length > 5);
+});
+
+test("structures are known by their content", () => {
+  assert.equal(core.detectFormat("download", text("1CRN.pdb")), "structure");
+  assert.equal(core.detectFormat("download", text("1CRN.cif")), "structure");
+  assert.equal(core.detectFormat("x.txt", "data_set one\n1,2,3\n"), "txt");
+  assert.equal(core.detectFormat("x.csv", "ATOM,b,c\n1,2,3\n"), "csv");
+});

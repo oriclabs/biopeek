@@ -11,6 +11,7 @@ const BIO_EXTENSIONS = [
   ".bed", ".bedgraph", ".bedGraph", ".bdg", ".narrowPeak", ".narrowpeak", ".broadPeak", ".broadpeak",
   ".gff", ".gff3", ".gtf",
   ".sam", ".bam",
+  ".pdb", ".cif", ".mmcif",
   ".gb", ".gbk", ".gbff", ".genbank", ".embl",
   ".csv", ".tsv"
 ];

@@ -22,6 +22,7 @@
   var parseAccessions = core.parseAccessions;
   var BamReader = window.BioPeekBam; // bam.js and tracks.js are loaded before this file
   var Tracks = window.BioPeekTracks;
+  var Structure = window.BioPeekStructure; // structure.js
 
   // Saved settings. A browser can refuse storage outright (private windows,
   // blocked site data) and what is stored can be damaged; neither may stop
@@ -1086,6 +1087,7 @@
       case "tsv":   result = parseCsv(text, "\t"); break;
       case "sam":   result = parseSam(text); break;
       case "genbank": result = parseGenbank(text); break;
+      case "structure": result = Structure.parse(name, text); break;
       default:
         // Auto-detect delimiter for plain text files
         var autoDelim = detectDelimiter(text);
@@ -1740,7 +1742,8 @@
     // Chunked preview: for large files, only parse first N lines
     var fullText = null;
     var linePreview = null;
-    if (text.length > MAX_PREVIEW_BYTES) {
+    // A structure is read whole: half a molecule is no use
+    if (text.length > MAX_PREVIEW_BYTES && detectFormat(name, text) !== "structure") {
       linePreview = previewText(text, MAX_PREVIEW_LINES);
       if (linePreview.truncated) {
         fullText = text; // keep reference for "Load Full File"
@@ -1757,6 +1760,7 @@
     // Keep raw text only for raw view and browser bridge — for files >10MB, discard to save memory
     var keepText = size <= 10 * 1024 * 1024 ? text : null;
     var rawPreview = text.substring(0, 500000); // keep first 500K chars for raw view
+    if (parsed.structure) parsed.structure.text = text; // for the 3D view
 
     openTab({ name: name, size: size, text: keepText, rawPreview: rawPreview, parsed: parsed, truncated: truncated, fileRef: fileRef || null,
       _fullText: fullText, _previewLines: linePreview ? Math.min(MAX_PREVIEW_LINES, linePreview.totalLines) : null, _totalLines: linePreview ? linePreview.totalLines : null },
@@ -1841,7 +1845,7 @@
   // Feature 1: Tab color map by format
   var TAB_FORMAT_COLORS = {
     vcf: "#60a5fa", fasta: "#34d399", fastq: "#2dd4bf", bed: "#fbbf24",
-    gff: "#a78bfa", sam: "#f87171", csv: "#fb923c", tsv: "#94a3b8"
+    gff: "#a78bfa", sam: "#f87171", csv: "#fb923c", tsv: "#94a3b8", structure: "#2dd4bf"
   };
 
   function renderTabs() {
@@ -2052,6 +2056,7 @@
     if (motifInput) motifInput.style.display = hasSeq ? "" : "none";
 
     document.getElementById("vw-view-tracks").style.display = hasTracks(f) ? "" : "none";
+    document.getElementById("vw-view-structure").style.display = f.parsed.structure ? "" : "none";
 
     // Show diff button when 2+ same-format files are open
     var diffBtn = document.getElementById("vw-diff-btn");
@@ -2103,6 +2108,19 @@
     });
   }
 
+  // ── 3D structures ──────────────────────────────────────────────
+  // structure.js reads PDB and mmCIF and draws them; in the extension its
+  // view points to the web app, which has the 3D library.
+  function renderStructureView(f) {
+    var info = f.parsed.structure, start = f._show3D;
+    f._show3D = null;
+    liveView = Structure.mount(contentEl, {
+      parsed: f.parsed, text: info.text, name: f.displayName || f.name, state: (f._view3D = f._view3D || {}), row: start,
+      inExtension: /^(chrome|moz)-extension:$/.test(location.protocol) || document.documentElement.hasAttribute("data-extension"),
+      showRow: function(row) { openAtRow(activeTab, row); }, save: downloadBlob
+    });
+  }
+
   function showInTable(id) {
     if (id !== activeTab) switchTab(id);
     applyView("table");
@@ -2125,7 +2143,7 @@
   function applyView(v) {
     currentView = v;
     document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.toggle("active", b.getAttribute("data-view") === v); });
-    searchInput.style.display = v === "console" || v === "tracks" ? "none" : "";
+    searchInput.style.display = v === "console" || v === "tracks" || v === "structure" ? "none" : "";
   }
   function syncModeButtons() {
     var tb = document.getElementById("vw-transpose-btn");
@@ -2316,6 +2334,7 @@
         case "raw": renderRawView(f); break;
         case "console": renderConsoleView(f); break;
         case "tracks": renderTracksView(f); break;
+        case "structure": renderStructureView(f); break;
       }
     }
     updateFooter(f);
@@ -5075,7 +5094,7 @@
       '<tr><td>Enter</td><td>Open row detail (if enabled)</td></tr>' +
       '<tr><td>/</td><td>Focus search box</td></tr>' +
       '<tr><td>Esc</td><td>Close panel / overlay</td></tr>' +
-      '<tr><td>1-5</td><td>Switch view (Table/Stats/Raw/BioLang/Tracks)</td></tr>' +
+      '<tr><td>1-6</td><td>Switch view (Table/Stats/Raw/BioLang/Tracks/3D)</td></tr>' +
       '</table>' +
       '<h3 style="margin-top:14px">Mouse</h3>' +
       '<table>' +
@@ -7785,7 +7804,7 @@
   });
 
   // View mode buttons (with transition animation - Feature 9)
-  ["table", "stats", "raw", "console", "tracks"].forEach(function(v) {
+  ["table", "stats", "raw", "console", "tracks", "structure"].forEach(function(v) {
     document.getElementById("vw-view-" + v).addEventListener("click", function() {
       if (currentView === v && !diffMode) return;
       applyView(v);
@@ -7957,7 +7976,7 @@
   // Number keys to switch views
   document.addEventListener("keydown", function(e) {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks" };
+    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure" };
     if (viewMap[e.key] && activeTab >= 0 && document.getElementById("vw-view-" + viewMap[e.key]).style.display !== "none") {
       var v = viewMap[e.key];
       if (currentView === v && !diffMode) return;
@@ -8835,7 +8854,7 @@
       '<tr><td>Enter</td><td>Copy cell value / confirm</td></tr>' +
       '<tr><td>/</td><td>Focus search box</td></tr>' +
       '<tr><td>Esc</td><td>Close panel / overlay</td></tr>' +
-      '<tr><td>1-5</td><td>Switch view (Table/Stats/Raw/BioLang/Tracks)</td></tr>' +
+      '<tr><td>1-6</td><td>Switch view (Table/Stats/Raw/BioLang/Tracks/3D)</td></tr>' +
       '<tr><td>Space</td><td>Toggle row selection (with focus)</td></tr>' +
       '<tr><td>Tab</td><td>Next tab (in table navigation)</td></tr>' +
       '</table>' +

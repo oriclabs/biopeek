@@ -58,6 +58,7 @@
 <nav class="toc">
   <a href="#getting-started">Getting Started</a>
   <a href="#tracks">Tracks</a>
+  <a href="#structures">3D structures</a>
   <a href="#views">Views</a>
   <a href="#table">Table View</a>
   <a href="#features">Features</a>
@@ -89,6 +90,7 @@
         <tr><td><code>SAM</code></td><td>.sam</td><td>@HD/@SQ headers</td></tr>
         <tr><td><code>BAM</code></td><td>.bam, with or without its .bai index</td><td>The name, or BAM's own marker inside the file</td></tr>
         <tr><td><code>GenBank / EMBL</code></td><td>.gb, .gbk, .gbff, .embl</td><td>A LOCUS line (GenBank) or ID line (EMBL); a row per feature, with a feature map in Stats</td></tr>
+        <tr><td><code>PDB / mmCIF</code></td><td>.pdb, .ent, .cif, .mmcif</td><td>ATOM and HETATM lines, or a <code>data_</code> block with atoms</td></tr>
         <tr><td><code>CSV/TSV</code></td><td>.csv, .tsv</td><td>Comma or tab delimited</td></tr>
       </tbody>
     </table>
@@ -120,6 +122,25 @@
     </ul>
     <p>A large BAM needs its <code>.bai</code> index to show reads anywhere in the file; without it, only the loaded reads are drawn.</p>
     <div class="note"><strong>Check the assembly.</strong> Positions from different genome versions do not match, even when the names do. BioPeek shows the assembly each file names, or says it is not stated, and warns when two files give the same sequence different lengths. It does not convert positions. <code>chr1</code> and <code>1</code> are treated as the same name only when nothing else in the file fits; <code>chrM</code> and <code>MT</code> are not, as they can be different sequences.</div>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
+<h2 id="structures">3D Structures</h2>
+
+<details>
+  <summary>PDB and mmCIF files as a table and in three dimensions</summary>
+  <div class="detail-body">
+    <p>Open a <code>.pdb</code> or <code>.cif</code> file. The table has a row for each residue: its chain, number, name, type (protein, DNA, RNA, ligand, ion or water), secondary structure as the file gives it, number of atoms, mean B-factor, lowest occupancy, and the place of its alpha carbon (C1&prime; for nucleotides, the middle for anything else). A file that says it is a prediction shows <strong>pLDDT</strong> in place of B-factor. Numbers and chain names are the authors' own.</p>
+    <p>In the web app, press <strong>3D</strong> (or <span class="kbd">6</span>) to see the structure:</p>
+    <ul>
+      <li>Drag to turn it, and use the wheel to zoom. With the keyboard: the arrow keys, <span class="kbd">+</span> and <span class="kbd">&minus;</span>.</li>
+      <li><strong>Show as</strong> cartoon, sticks, spheres or surface. A surface of a large structure can take a while.</li>
+      <li><strong>Colour by</strong> chain, kind of residue, B-factor, or AlphaFold's pLDDT bands. Some prediction tools do not say that the B-factor column holds pLDDT; choose the bands yourself for those.</li>
+      <li>Click a residue, or type one such as <code>B:92</code>, to see what it is. <strong>Show in table</strong> opens its row.</li>
+      <li>With several models (NMR), choose which to draw.</li>
+    </ul>
+    <p>The picture shows the atoms in the file, which for a crystal may be a part of the working molecule. The extension leaves the 3D part out to stay small: its 3D button opens the web app, where you choose the file again. The file is not uploaded in either. The 3D view uses <a href="https://3dmol.org">3Dmol.js</a> (BSD-3-Clause).</p>
   </div>
 </details>
 

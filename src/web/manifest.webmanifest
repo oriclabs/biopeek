@@ -28,6 +28,8 @@
         "text/x-gff": [".gff", ".gff3", ".gtf"],
         "text/x-sam": [".sam"],
         "application/x-bam": [".bam", ".bai"],
+        "chemical/x-pdb": [".pdb", ".ent"],
+        "chemical/x-mmcif": [".cif", ".mmcif"],
         "chemical/x-genbank": [".gb", ".gbk", ".gbff", ".embl"],
         "text/csv": [".csv"],
         "text/tab-separated-values": [".tsv"],

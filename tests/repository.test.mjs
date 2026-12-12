@@ -186,6 +186,18 @@ test("the web build works offline: the worker caches files that exist, under thi
   }
 });
 
+test("the 3D library is in the web build only, with its licences", async () => {
+  const library = await readFile(new URL("../dist/web/3dmol.js", import.meta.url), "utf8");
+  assert.match(library.slice(0, 2000), /3Dmol/i);
+  const licences = await readFile(new URL("../dist/web/3dmol-licences.txt", import.meta.url), "utf8");
+  assert.match(licences, /3Dmol\.js/);
+  assert.match(licences, /Redistribution and use in source and binary forms/);
+  for (const browser of ["chrome", "firefox", "edge"]) {
+    await exists(`../dist/extension/${browser}/structure.js`);
+    await assert.rejects(exists(`../dist/extension/${browser}/3dmol.js`));
+  }
+});
+
 test("the web page brings data over from biolang.dev before the viewer starts", async () => {
   const html = await readFile(new URL("../dist/web/index.html", import.meta.url), "utf8");
   const mover = html.indexOf('src="move-from-biolang-dev.js"');

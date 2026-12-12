@@ -35,6 +35,7 @@
     tsv:   { icon: "📋", color: "#22d3ee" },
     sam:   { icon: "🗂️", color: "#fb923c" },
     genbank: { icon: "📜", color: "#4ade80" },
+    structure: { icon: "🧊", color: "#2dd4bf" },
     txt:   { icon: "📄", color: "#94a3b8" }
   };
 
@@ -51,6 +52,7 @@
     if (ext === "tsv") return "tsv";
     if (ext === "sam") return "sam";
     if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") return "genbank";
+    if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif") return "structure";
     return null;
   }
 
@@ -62,6 +64,7 @@
     // bedGraph and ENCODE peak files are BED with more columns.
     if (ext === "bedgraph" || ext === "bdg" || ext === "narrowpeak" || ext === "broadpeak") ext = "bed";
     if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") ext = "genbank";
+    if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif") ext = "structure";
 
     // Content sniff first (overrides wrong extensions)
     var head = text.substring(0, 2000);
@@ -71,6 +74,9 @@
     // GenBank starts with LOCUS; EMBL with ID and two-letter line codes.
     if (/^LOCUS\s/.test(head.replace(/^\s+/, ""))) return "genbank";
     if (/^ID {3}\S/.test(head.replace(/^\s+/, "")) && /^(AC|DE|FT|SQ|XX)(\s|$)/m.test(head)) return "genbank";
+    // PDB's fixed columns or record names; mmCIF's data block
+    if (/^(ATOM  |HETATM)[ \w]{5} .{4}.[ \w]{3} .[ \d-]{4}.{4}[ \d.-]{24}/m.test(head) || /^HEADER {4}.{40}\d\d-[A-Z]{3}-\d\d {3}\w{4}/m.test(head)) return "structure";
+    if (/^\s*(#[^\n]*\n\s*)*data_\S*\s/i.test(head) && /^_(atom_site|entry|audit_conform|struct|cell|exptl|citation|entity|ma_\w+|pdbx_\w+)\./m.test(head)) return "structure";
     if (head.indexOf("##fileformat=VCF") !== -1) return "vcf";
     if (head.indexOf("##gff-version") !== -1) return "gff";
 
@@ -167,7 +173,8 @@
     }
 
     // Check for very low parse rate (might be wrong format)
-    if (result.format !== "txt" && result.rows.length > 0) {
+    // (a structure has a row per residue, of many atom lines)
+    if (result.format !== "txt" && result.format !== "structure" && result.rows.length > 0) {
       var approxLines = (result._rawLineCount || 0);
       if (approxLines > 10 && result.rows.length < approxLines * 0.1) {
         var hint = "Only " + result.rows.length + " records parsed from ~" + approxLines.toLocaleString() + " lines.";
