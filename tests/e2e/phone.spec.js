@@ -16,16 +16,18 @@ async function openFiles(page, files) {
   await expect(page.locator('.vw-tab')).toHaveCount(files.length);
   await expect(page.locator('#vw-count-chip')).toContainText('5,000');
 }
+// Nearly all of it: scrolling stops at whole pixels, and text widths differ between systems
+const SEEN = { ratio: 0.98 };
 const bottom = (page, selector) => page.locator(selector).evaluate((e) => e.getBoundingClientRect().bottom);
 
 test('the header is two rows, and the open file and view are in sight', async ({ page }) => {
   await openFiles(page, [BAM, VCF]);
   expect(await bottom(page, '#vw-toolbar')).toBeLessThan(100);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  await expect(page.locator('.vw-tab.active')).toBeInViewport({ ratio: 0.95 });
+  await expect(page.locator('.vw-tab.active')).toBeInViewport(SEEN);
   await page.locator('#vw-view-tracks').tap();
   await expect(page.locator('.vw-tk-area')).toBeVisible();
-  await expect(page.locator('#vw-view-tracks')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#vw-view-tracks')).toBeInViewport(SEEN);
   await expect(page.locator('.vw-tk-go')).toBeVisible();
   expect((await page.locator('.vw-tk-go').boundingBox()).width).toBeGreaterThan(140);
 });
@@ -46,14 +48,14 @@ test('More opens the other actions, and closes after one, outside it and with Es
   await expect(actions).toBeHidden();
   await more.tap();
   await expect(more).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('#vw-export-btn')).toBeInViewport({ ratio: 1 });
-  await expect(page.locator('#vw-share-btn')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#vw-export-btn')).toBeInViewport(SEEN);
+  await expect(page.locator('#vw-share-btn')).toBeInViewport(SEEN);
   await page.locator('#vw-view-menu-btn').tap();
   await expect(page.locator('#vw-heatmap-toggle')).toBeVisible();
   await expect(actions).toBeVisible();
   await page.locator('#vw-export-btn').tap();
   await expect(actions).toBeHidden();
-  await expect(page.locator('#vw-export-menu')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#vw-export-menu')).toBeInViewport(SEEN);
   await more.tap();
   await page.keyboard.press('Escape');
   await expect(actions).toBeHidden();
