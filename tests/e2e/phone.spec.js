@@ -145,3 +145,52 @@ test('the start screen begins below the name, and is in the middle when there is
   expect(large.first).toBeGreaterThan(400);
   expect(large.below).toBeGreaterThan(400);
 });
+
+test('stats fit a phone: figures in two columns, and a block for each column', async ({ page }) => {
+  await openFiles(page, [VCF]);
+  await page.locator('[data-view="stats"]').first().tap();
+  await expect(page.locator('.vw-column-stats')).toBeVisible();
+  expect(await page.evaluate(() => [...document.querySelectorAll('.vw-stats *')].filter((e) => !e.closest('svg') && e.getBoundingClientRect().right > innerWidth + 1).length)).toBe(0);
+  const pos = page.locator('.vw-column-stats tbody tr', { hasText: 'POS' });
+  await expect(pos.locator('[data-label="Median"]')).toBeVisible();
+  expect(await pos.locator('[data-label="Median"]').evaluate((e) => getComputedStyle(e, '::before').content)).toBe('"Median"');
+});
+
+test('one column\u2019s stats come up from below, and a tap on the table closes them', async ({ page }) => {
+  await openFiles(page, [VCF]);
+  await page.locator('#vw-content th .col-filter-icon').nth(1).tap();
+  await page.getByText('Column stats', { exact: true }).first().tap();
+  const sheet = page.locator('#vw-col-sidebar.open');
+  await expect(sheet).toBeVisible();
+  const box = await sheet.evaluate((e) => new Promise((r) => setTimeout(() => { const b = e.getBoundingClientRect(); r([b.left, Math.round(b.right) === innerWidth, b.top > innerHeight * 0.35]); }, 500)));
+  expect(box).toEqual([0, true, true]);
+  await page.touchscreen.tap(150, 250);
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator('#vw-content tr.selected')).toHaveCount(0);
+});
+
+for (const name of ['sample.vcf', 'sample.narrowPeak', 'sample.gb', 'sample.fastq', 'sample.sam', 'sample.csv']) {
+  test(`chart text can be read on a phone: ${name}`, async ({ page }) => {
+    await page.goto(WEB_URL);
+    await page.locator('#vw-file-input').setInputFiles(path.resolve(__dirname, '..', 'fixtures', name));
+    await expect(page.locator('.vw-tab')).toHaveCount(1);
+    await page.locator('[data-view="stats"]').first().tap();
+    await expect(page.locator('.vw-chart-save').first()).toBeVisible();
+    const sizes = await page.evaluate(() => [...document.querySelectorAll('.vw-stats svg[viewBox] text')].map((t) => {
+      const svg = t.ownerSVGElement;
+      return parseFloat(getComputedStyle(t).fontSize) * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    }));
+    expect(sizes.length).toBeGreaterThan(2);
+    expect(Math.min(...sizes)).toBeGreaterThanOrEqual(10);
+  });
+}
+
+test('scrolled to its right end, the table has room there and keeps the # heading', async ({ page }) => {
+  await openFiles(page, [VCF]);
+  await page.locator('.vw-table-wrap').evaluate((e) => { e.scrollLeft = 99999; });
+  expect(await page.evaluate(() => {
+    const corner = document.querySelector('.vw-table thead th').getBoundingClientRect();
+    const last = document.querySelector('.vw-table tbody tr td:last-child');
+    return [document.elementFromPoint(corner.left + 8, corner.top + 12).textContent.trim(), getComputedStyle(last).paddingRight, Math.round(corner.left)];
+  })).toEqual(['#', '24px', 0]);
+});

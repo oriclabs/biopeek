@@ -420,7 +420,7 @@
     tell();
 
     function tell() {
-      detail.textContent = (info.title ? info.title + ". " : "") + "Drag to turn, use the wheel to zoom, and click a residue to see what it is.";
+      detail.textContent = (info.title ? info.title + ". " : "") + (window.matchMedia("(pointer: coarse)").matches ? "Drag to turn, pinch to zoom, and tap a residue to see what it is." : "Drag to turn, use the wheel to zoom, and click a residue to see what it is.");
     }
     function rowText(i) {
       var r = o.parsed.rows[i], b = r[col(info.predicted || "B-factor")];

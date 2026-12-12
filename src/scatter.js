@@ -546,7 +546,12 @@
     function ticks(lo, hi, most) {
       var raw = (hi - lo) / most, p = Math.pow(10, Math.floor(Math.log10(raw))), s = raw <= p ? p : raw <= 2 * p ? 2 * p : raw <= 5 * p ? 5 * p : 10 * p, out = [];
       for (var t = Math.ceil(lo / s) * s; t <= hi; t += s) out.push(Math.abs(t) < s / 1e6 ? 0 : t);
-      return out.map(function(t) { return [t, Math.abs(t) >= 1e5 || s < 1e-4 ? short(t) : t.toFixed(Math.max(0, Math.min(6, -Math.floor(Math.log10(s)))))]; });
+      return out.map(function(t) {
+        var a = Math.abs(t);
+        // Positions: 50M, with as many digits as tell the steps apart
+        if (a >= 1e6 && a < 1e12) return [t, (t / 1e6).toFixed(Math.max(0, Math.min(6, -Math.floor(Math.log10(s / 1e6) + 1e-9)))) + "M"];
+        return [t, Math.abs(t) >= 1e5 || s < 1e-4 ? short(t) : t.toFixed(Math.max(0, Math.min(6, -Math.floor(Math.log10(s)))))];
+      });
     }
     var drag = null;
     function fit(canvas, w, h, dpr) {
