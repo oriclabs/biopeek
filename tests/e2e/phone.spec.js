@@ -1,6 +1,7 @@
 // BioPeek on a phone: a header of two rows, whose other controls are behind
 // Search and More, and nothing that runs off the side.
 const { test, expect } = require('@playwright/test');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const WEB_URL = 'file:///' + path.resolve(__dirname, '..', '..', 'dist', 'web', 'index.html').replace(/\\/g, '/');
@@ -116,4 +117,31 @@ test('Ctrl+K and Ctrl+E open what they reach', async ({ page }) => {
   await expect(page.locator('#vw-search')).toBeFocused();
   await page.keyboard.press('Control+e');
   await expect(page.locator('#vw-export-menu')).toBeInViewport(SEEN);
+});
+
+test('the page is as high as the window in sight, so the title row cannot slide under the address bar', async ({ page }) => {
+  await openFiles(page, [VCF]);
+  // This browser has no address bar that comes and goes, so look at the rule too
+  expect(fs.readFileSync(path.resolve(__dirname, '..', '..', 'dist', 'web', 'views.css'), 'utf8')).toMatch(/^body \{ height: 100dvh !important; \}/m);
+  await page.evaluate(() => window.scrollTo(0, 50));
+  await page.locator('#vw-find-btn').tap();
+  await page.locator('#vw-search').fill('chr1');
+  expect(await page.locator('.vw-tabs').evaluate((e) => e.getBoundingClientRect().top)).toBe(0);
+  expect(await page.evaluate(() => [document.body.offsetHeight === innerHeight, scrollY])).toEqual([true, 0]);
+});
+
+test('the start screen begins below the name, and is in the middle when there is room', async ({ page }) => {
+  const places = () => page.evaluate(() => {
+    const box = (s) => document.querySelector(s).getBoundingClientRect(), zone = document.getElementById('vw-drop-zone');
+    const shown = [...zone.children].filter((e) => e.offsetHeight && getComputedStyle(e).position !== 'absolute').map((e) => e.getBoundingClientRect());
+    return { name: box('.vw-start-brand').bottom, first: shown[0].top, below: zone.getBoundingClientRect().bottom - shown[shown.length - 1].bottom, scroll: zone.scrollTop };
+  });
+  await page.goto(WEB_URL);
+  const small = await places();
+  expect(small.scroll).toBe(0);
+  expect(small.first).toBeGreaterThan(small.name);
+  await page.setViewportSize({ width: 1280, height: 2000 });
+  const large = await places();
+  expect(large.first).toBeGreaterThan(400);
+  expect(large.below).toBeGreaterThan(400);
 });

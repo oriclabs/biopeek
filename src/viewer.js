@@ -9337,7 +9337,7 @@
     fsStyle.textContent =
       ".vw-fullscreen { position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;z-index:10000!important;margin:0!important;border-radius:0!important; }" +
       ".vw-fullscreen #vw-toolbar,.vw-fullscreen .vw-footer { display:none!important; }" +
-      ".vw-fullscreen #vw-content { height:calc(100vh - 40px)!important; }";
+      ".vw-fullscreen #vw-content { height:calc(100dvh - 40px)!important; }";
     document.head.appendChild(fsStyle);
   })();
 
@@ -11518,6 +11518,12 @@
       if (on && boxes()[0]) boxes()[0].focus();
     });
     toolbar.addEventListener("input", sync);
+    // A phone moves the page up for its keyboard, and can leave it there
+    document.addEventListener("focusout", function() {
+      setTimeout(function() {
+        if (!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) window.scrollTo(0, 0);
+      }, 100);
+    });
     more.addEventListener("click", function(e) {
       e.stopPropagation();
       open("more", !isOpen("more"));

@@ -154,3 +154,15 @@ html.dark .vw-tk-bar { color-scheme: dark; }
 .vw-problem { max-width: 500px; width: 100%; box-sizing: border-box; padding: 2px 2px 4px; font: 13px/1.45 var(--vw-sans); color: var(--vw-red); text-align: left; overflow-wrap: anywhere; }
 .vw-problem[hidden] { display: none; }
 input[aria-invalid="true"] { border-color: var(--vw-red) !important; }
+
+/* The page is as high as the part of the window that is in sight. A phone's
+   100vh counts the space under its address bar, so the title row slid there. */
+html { height: 100%; overflow: hidden; }
+body { height: 100dvh !important; }
+
+/* The start screen in the middle when there is room, and from the top when it
+   is longer than the window ("safe center" hides the top in older browsers) */
+.vw-drop-zone { justify-content: flex-start !important; }
+.vw-drop-zone::before { content: ""; margin: auto 0 -24px; }
+.vw-drop-zone::after { content: ""; margin: -24px 0 auto; }
+@media (max-width: 640px) { .vw-drop-zone { padding-top: 64px !important; } } /* below the name and Help */
