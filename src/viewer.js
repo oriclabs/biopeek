@@ -917,8 +917,15 @@
 
   // One record as a line: forward-strand features above the axis, reverse
   // below, each an arrow pointing its way.
+  // How wide to draw a chart: as usual, or on a phone as wide as its card, so
+  // that its text is not scaled down until it cannot be read.
+  function chartWidth(usual) {
+    var room = contentEl.clientWidth;
+    return room && room <= 640 ? Math.min(usual, Math.max(240, room - 46)) : usual;
+  }
+
   function svgLinearFeatureMap(rec, features) {
-    var W = 960, left = 10, plotW = W - 2 * left, laneH = 14, maxLanes = 8;
+    var W = chartWidth(960), left = 10, plotW = W - 2 * left, laneH = 14, maxLanes = 8;
     var L = Math.max(1, rec.length || Math.max.apply(null, features.map(function(ft) { return ft.end; }).concat([1])));
     var px = function(pos) { return left + plotW * (pos - 1) / L; };
     var pieces = [];
@@ -941,7 +948,7 @@
     svg.setAttribute("viewBox", "0 0 " + W + " " + H);
     svg.style.maxWidth = "100%";
     svg.appendChild(svgEl("line", { x1: px(1), x2: px(L), y1: axisY, y2: axisY, stroke: "#94a3b8", "stroke-width": 2 }));
-    var step = niceStep(L, 8);
+    var step = niceStep(L, Math.min(8, Math.round(W / 90)));
     for (var t = 0; t <= L; t += step) {
       var tx = px(Math.max(1, t));
       svg.appendChild(svgEl("line", { x1: tx, x2: tx, y1: axisY - 3, y2: axisY + 3, stroke: "#94a3b8" }));
@@ -973,7 +980,7 @@
   // feature) when there are up to 40 names, with labels spread so they
   // don't overlap and a line back to the feature.
   function svgCircularFeatureMap(rec, features) {
-    var W = 760, R = 150, laneW = 13, maxLanes = 4;
+    var W = chartWidth(760), R = Math.min(150, Math.round(W * 0.2)), laneW = W < 500 ? 9 : 13, maxLanes = 4;
     var L = Math.max(1, rec.length);
     var svg = svgEl("svg", { class: "vw-feature-map vw-circular-map" });
     var legendBottom = featureLegend(svg, features, 10, 14, W - 20);
@@ -989,12 +996,12 @@
     assignLanes(fwd, sOf, eOf, L / 360, maxLanes);
     assignLanes(rev, sOf, eOf, L / 360, maxLanes);
     svg.appendChild(svgEl("circle", { cx: cx, cy: cy, r: R, fill: "none", stroke: "#94a3b8", "stroke-width": 2 }));
-    var step = niceStep(L, 12);
+    var step = niceStep(L, R < 100 ? 5 : 12);
     for (var t = 0; t < L; t += step) {
       var a = ang(t + 1);
       svg.appendChild(svgEl("line", { x1: cx + (R - 4) * Math.cos(a), y1: cy + (R - 4) * Math.sin(a), x2: cx + (R + 4) * Math.cos(a), y2: cy + (R + 4) * Math.sin(a), stroke: "#94a3b8" }));
       if (t > 0) {
-        var tl = svgEl("text", { x: cx + (R - 18) * Math.cos(a), y: cy + (R - 18) * Math.sin(a) + 4, "text-anchor": "middle", "font-size": 10, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text-dim)" });
+        var tl = svgEl("text", { x: cx + (R - (R < 100 ? 28 : 18)) * Math.cos(a), y: cy + (R - 18) * Math.sin(a) + 4, "text-anchor": "middle", "font-size": 10, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text-dim)" });
         tl.textContent = formatBp(t);
         svg.appendChild(tl);
       }
@@ -1009,8 +1016,8 @@
       path.innerHTML = "<title>" + escapeHtml(featureTitle(ft, rec.name)) + "</title>";
       svg.appendChild(path);
     }
-    fwd.forEach(function(ft) { var r0 = R + 6 + ft.lane * laneW; arc(ft, r0, r0 + 10); });
-    rev.forEach(function(ft) { var r1 = R - 26 - ft.lane * laneW; arc(ft, r1 - 10, r1); });
+    fwd.forEach(function(ft) { var r0 = R + 6 + ft.lane * laneW; arc(ft, r0, r0 + laneW - 3); });
+    rev.forEach(function(ft) { var r1 = R - 26 - ft.lane * laneW; arc(ft, r1 - laneW + 3, r1); });
 
     // Labels: one per name, at the middle of its longest feature
     var byName = {};
@@ -1021,7 +1028,7 @@
     });
     var names = Object.keys(byName);
     if (names.length && names.length <= 40) {
-      var rOut = R + 6 + maxLanes * laneW + 4, rLab = rOut + 26;
+      var rOut = R + 6 + maxLanes * laneW + 4, rLab = rOut + (W < 500 ? 8 : 26);
       var labels = names.map(function(n) {
         var ft = byName[n].ft;
         var a = ang(ft.wraps ? (ft.start + ft.end + L) / 2 : (ft.start + ft.end) / 2);
@@ -1888,7 +1895,7 @@
       var displayName = f.displayName || f.name;
       tab.innerHTML = '<span class="vw-tab-icon">' + info.icon + '</span>' +
         '<span class="vw-tab-label">' + escapeHtml(displayName) + ' <span style="color:var(--vw-text-muted);font-size:12px">(' + rcLabel + ')</span></span>' +
-        '<span class="vw-tab-close" data-idx="' + i + '">&times;</span>';
+        '<span class="vw-tab-close" title="Close" data-idx="' + i + '">&times;</span>';
       // Feature 2: Tab tooltip with file info
       var colCount = f.parsed.columns ? f.parsed.columns.length : 0;
       var parseTime = f.parsed.parseTime || "?";
@@ -3574,7 +3581,7 @@
   // Histogram: values → SVG bar chart
   function svgHistogram(values, opts) {
     opts = opts || {};
-    var w = opts.width || 460, h = opts.height || 160;
+    var w = opts.width || chartWidth(460), h = opts.height || 160;
     var pad = { top: 16, right: 12, bottom: 32, left: 48 };
     var bins = opts.bins || 25;
     var barColor = opts.color || "#7c3aed";
@@ -3653,7 +3660,7 @@
   // Bar chart: [{label, value, color?}] → SVG horizontal bar chart
   function svgBarChart(items, opts) {
     opts = opts || {};
-    var w = opts.width || 460, barH = 22, gap = 4;
+    var w = opts.width || chartWidth(460), barH = 22, gap = 4;
     var maxV = safeMax(items.map(function(d) { return d.value; })) || 1;
     // Room on the right for the longest value, so the largest bar's number shows
     var valueChars = Math.max.apply(null, items.map(function(d) { return d.value.toLocaleString().length; }).concat([1]));
@@ -3690,7 +3697,7 @@
   // Per-base quality heatmap (FASTQ): compute mean quality at each position
   function svgPerBaseQuality(rows, opts) {
     opts = opts || {};
-    var w = opts.width || 460, h = opts.height || 130;
+    var w = opts.width || chartWidth(460), h = opts.height || 130;
     var pad = { top: 16, right: 12, bottom: 28, left: 40 };
     var maxPos = 0;
     var sampleN = Math.min(rows.length, 5000);
@@ -3811,7 +3818,7 @@
   // GC% sliding window line chart for a single sequence
   function svgGcSlidingWindow(seq, windowSize) {
     if (!seq || seq.length < windowSize * 2) return null;
-    var w = 400, h = 120, pad = 30;
+    var w = chartWidth(400), h = 120, pad = 30;
     var points = gcWindowPoints(seq, windowSize);
     if (points.length < 2) return null;
 
@@ -3951,7 +3958,7 @@
       grid[c] = cells;
     });
 
-    var labelW = 64, plotW = 900, rowH = 12, gap = 5, axisH = 22;
+    var labelW = 64, plotW = chartWidth(972) - 72, rowH = 12, gap = 5, axisH = 22;
     var w = labelW + plotW + 8, h = chroms.length * (rowH + gap) + axisH;
     var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, class: "vw-position-track" });
     svg.style.maxWidth = "100%";
@@ -3974,7 +3981,7 @@
       });
     });
     var ay = chroms.length * (rowH + gap) + 4;
-    [0, 0.25, 0.5, 0.75, 1].forEach(function(t) {
+    (plotW < 400 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).forEach(function(t) {
       var x = labelW + plotW * t;
       svg.appendChild(svgEl("line", { x1: x, x2: x, y1: ay, y2: ay + 4, stroke: "#94a3b8" }));
       var tl = svgEl("text", { x: x, y: ay + 15, "text-anchor": t === 0 ? "start" : t === 1 ? "end" : "middle", "font-size": 11, "font-family": "var(--vw-mono)", style: "fill: var(--vw-text-dim)" });
@@ -4700,7 +4707,8 @@
     table.style.cssText = "width:100%;border-collapse:collapse;font-family:var(--vw-mono);font-size:12px;";
     var thead = document.createElement("thead");
     var htr = document.createElement("tr");
-    ["Column", "Type", "Count", "Unique", "Min", "Max", "Mean", "Median", "Stdev"].forEach(function(h) {
+    var heads = ["Column", "Type", "Count", "Unique", "Min", "Max", "Mean", "Median", "Stdev"];
+    heads.forEach(function(h) {
       var th = document.createElement("th");
       th.textContent = h;
       th.style.cssText = "text-align:left;padding:4px 8px;border-bottom:2px solid var(--vw-border);color:var(--vw-text-dim);font-size:12px;";
@@ -4724,9 +4732,11 @@
         col.median !== undefined ? formatStatNum(col.median) + (exact ? "" : " ~") : "-",
         col.stdev !== undefined ? formatStatNum(col.stdev) : "-"
       ];
-      vals.forEach(function(v) {
+      vals.forEach(function(v, i) {
         var td = document.createElement("td");
         td.textContent = v;
+        td.setAttribute("data-label", heads[i]); // shown beside it on a phone
+        if (v === "-") td.className = "vw-none";
         td.style.cssText = "padding:3px 8px;color:var(--vw-text);";
         tr.appendChild(td);
       });
@@ -6333,6 +6343,57 @@
     if (seqPopup && !seqPopup.contains(e.target)) closeSeqPopup();
   });
 
+  // ── Tooltips of icon buttons ─────────────────────────────────
+  // The browser shows a title late, and never for the keyboard. For a control
+  // without words it is shown here instead: the title is emptied while the tip
+  // is up, and put back when it goes.
+  (function() {
+    var ICONS = "button[title], a[title], [role=button][title], .vw-tab-close[title], .col-filter-icon[title]";
+    var tip = document.createElement("div"), owner = null, used = null, title = "", timer = null;
+    tip.className = "vw-tip";
+    tip.setAttribute("aria-hidden", "true");
+    document.body.appendChild(tip);
+
+    function hide() {
+      clearTimeout(timer);
+      tip.classList.remove("open");
+      if (owner && owner.getAttribute("title") === "") owner.title = title;
+      owner = null;
+    }
+    function show(el, wait) {
+      if (el === owner) return;
+      hide();
+      if (!el || !el.title || el.textContent.replace(/[^\p{L}\p{N}]/gu, "").length > 1) return;
+      owner = el;
+      title = el.title;
+      if (!el.hasAttribute("aria-label") && el.matches("button, a")) el.setAttribute("aria-label", title);
+      el.title = "";
+      timer = setTimeout(function() {
+        if (!el.isConnected) return hide();
+        tip.textContent = title;
+        var at = el.getBoundingClientRect(), size = tip.getBoundingClientRect();
+        var below = at.bottom + 6 + size.height <= window.innerHeight;
+        tip.style.left = Math.max(6, Math.min(at.left + at.width / 2 - size.width / 2, window.innerWidth - size.width - 6)) + "px";
+        tip.style.top = (below ? at.bottom + 6 : at.top - size.height - 6) + "px";
+        tip.classList.add("open");
+      }, wait);
+    }
+    var icon = function(e) { return e.target.closest ? e.target.closest(ICONS) : null; };
+    document.addEventListener("pointerover", function(e) {
+      if (e.pointerType !== "mouse" || (used && used.contains(e.target))) return;
+      used = null;
+      show(icon(e), 250);
+    });
+    document.documentElement.addEventListener("pointerleave", hide);
+    document.addEventListener("focusin", function(e) { if (e.target.matches(":focus-visible")) show(icon(e), 0); });
+    document.addEventListener("focusout", hide);
+    // Before the click, which may change the title
+    // and no tip again until the mouse has left the button
+    document.addEventListener("pointerdown", function(e) { hide(); used = icon(e); }, true);
+    document.addEventListener("keydown", hide, true);
+    document.addEventListener("scroll", hide, true);
+  })();
+
   // ── Feature: Column Histogram Sidebar (3) ────────────────────
   var colSidebar = document.getElementById("vw-col-sidebar");
   var colSidebarClose = document.getElementById("vw-col-sidebar-close");
@@ -6350,7 +6411,7 @@
     var isNumeric = nums.length > nonNull.length * 0.7;
 
     // Basic stats
-    var statsHtml = '<div style="margin-bottom:12px">';
+    var statsHtml = '<div class="vw-col-figures" style="margin-bottom:12px">';
     statsHtml += '<div class="vw-col-stat-row"><span class="vw-col-stat-label">Total rows</span><span class="vw-col-stat-value">' + values.length + '</span></div>';
     statsHtml += '<div class="vw-col-stat-row"><span class="vw-col-stat-label">Non-empty</span><span class="vw-col-stat-value">' + nonNull.length + '</span></div>';
     statsHtml += '<div class="vw-col-stat-row"><span class="vw-col-stat-label">Empty/null</span><span class="vw-col-stat-value">' + (values.length - nonNull.length) + '</span></div>';
@@ -6380,13 +6441,13 @@
       });
       var maxCount = safeMax(counts);
       var svgW = 280, svgH = 120, barW = svgW / bins;
-      var svg = '<svg width="' + svgW + '" height="' + svgH + '" xmlns="http://www.w3.org/2000/svg">';
+      var svg = '<svg width="100%" viewBox="0 0 ' + svgW + ' ' + svgH + '" style="display:block;max-width:480px" xmlns="http://www.w3.org/2000/svg">';
       counts.forEach(function(c, i) {
         var h = maxCount > 0 ? (c / maxCount) * (svgH - 20) : 0;
         svg += '<rect x="' + (i * barW) + '" y="' + (svgH - 16 - h) + '" width="' + (barW - 1) + '" height="' + h + '" fill="#7c3aed" opacity="0.7" rx="1"/>';
       });
-      svg += '<text x="0" y="' + (svgH - 2) + '" fill="#64748b" font-size="9" font-family="system-ui">' + min.toFixed(1) + '</text>';
-      svg += '<text x="' + (svgW - 40) + '" y="' + (svgH - 2) + '" fill="#64748b" font-size="9" font-family="system-ui">' + max.toFixed(1) + '</text>';
+      svg += '<text x="0" y="' + (svgH - 2) + '" fill="#64748b" font-size="9" font-family="system-ui">' + formatStatNum(min) + '</text>';
+      svg += '<text x="' + svgW + '" y="' + (svgH - 2) + '" text-anchor="end" fill="#64748b" font-size="9" font-family="system-ui">' + formatStatNum(max) + '</text>';
       svg += '</svg>';
       body.innerHTML = statsHtml + svg;
     } else {
@@ -6413,8 +6474,19 @@
   }
 
   if (colSidebarClose) {
+    colSidebarClose.setAttribute("aria-label", "Close");
+    colSidebarClose.title = "Close";
     colSidebarClose.addEventListener("click", function() { colSidebar.classList.remove("open"); });
   }
+  // On a phone the panel is a sheet over the lower part of the table: a tap
+  // outside it closes it, and does nothing else.
+  document.addEventListener("click", function(e) {
+    if (!colSidebar || !colSidebar.classList.contains("open") || colSidebar.contains(e.target)) return;
+    if (!e.isTrusted || !window.matchMedia("(max-width: 640px)").matches) return;
+    e.preventDefault();
+    e.stopPropagation();
+    colSidebar.classList.remove("open");
+  }, true);
   document.addEventListener("keydown", function(e) {
     if (e.key === "Escape" && colSidebar && colSidebar.classList.contains("open")) colSidebar.classList.remove("open");
   });

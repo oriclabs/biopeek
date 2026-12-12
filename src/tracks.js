@@ -473,7 +473,8 @@
     }
 
     function showHelp() {
-      detail.textContent = "Drag to move, Ctrl and the mouse wheel to zoom, double-click to zoom in. Click a read, gene or variant for its details.";
+      detail.textContent = window.matchMedia("(pointer: coarse)").matches ? "Drag to move, + and \u2212 to zoom. Tap a read, gene or variant for its details."
+        : "Drag to move, Ctrl and the mouse wheel to zoom, double-click to zoom in. Click a read, gene or variant for its details.";
     }
 
     // ── Where we are ──

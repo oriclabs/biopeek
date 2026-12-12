@@ -309,3 +309,27 @@ test('the web version has its own theme switch on the start screen and the toolb
   await expect(page.locator('#vw-theme-toggle')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('icon buttons show a tooltip, and keep their title', async ({ page }) => {
+  await openViewer(page);
+  await loadFixture(page, 'sample.vcf');
+  const tip = page.locator('.vw-tip.open'), shot = page.locator('#vw-screenshot-btn');
+  await shot.hover();
+  await expect(tip).toHaveText('Save a picture of this view');
+  await expect(shot).toHaveAttribute('title', ''); // not the browser's own as well
+  await page.locator('.vw-tab-close').hover();
+  await expect(tip).toHaveText('Close');
+  await expect(shot).toHaveAttribute('title', 'Save a picture of this view');
+  await page.locator('#vw-theme-toggle').hover();
+  await expect(tip).toHaveText('Switch to light theme');
+  await page.locator('#vw-theme-toggle').click();
+  await expect(tip).toHaveCount(0);
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('title', 'Switch to dark theme');
+  // Words on the button already say it
+  await page.locator('#vw-view-stats').hover();
+  await page.waitForTimeout(400);
+  await expect(tip).toHaveCount(0);
+  await page.locator('#vw-screenshot-btn').focus();
+  await page.keyboard.press('Tab');
+  await expect(tip).toHaveText('Copy a link to share this file');
+});

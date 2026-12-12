@@ -166,3 +166,57 @@ body { height: 100dvh !important; }
 .vw-drop-zone::before { content: ""; margin: auto 0 -24px; }
 .vw-drop-zone::after { content: ""; margin: -24px 0 auto; }
 @media (max-width: 640px) { .vw-drop-zone { padding-top: 64px !important; } } /* below the name and Help */
+
+/* Stats on a phone: figures in two columns, charts as wide as the page, and
+   the table of columns as one block for each column */
+@media (max-width: 640px) {
+  .vw-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px; padding: 10px; }
+  .vw-stat-card { padding: 10px 12px; min-width: 0; overflow-wrap: anywhere; }
+  .vw-stat-card[style*="grid-column"] { grid-column: 1 / -1 !important; }
+  .vw-stat-card:has(> .vw-chart-save) > .vw-stat-label { padding-right: 96px; min-height: 32px; }
+  .vw-chart-save { min-height: 36px; }
+  .vw-stats svg text:is([font-size="8"], [font-size="9"], [font-size="10"]) { font-size: 11px; }
+  .vw-stats-bar { flex-wrap: wrap; padding: 8px 10px; }
+  .vw-stats-bar-label { flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vw-stats-btn { flex: 1; min-height: 40px; }
+
+  .vw-stats td[data-label] { display: block; padding: 0 !important; font-size: 14px; overflow-wrap: anywhere; }
+  .vw-stats table:has(td[data-label]), .vw-stats table:has(td[data-label]) tbody { display: block; }
+  .vw-stats table:has(td[data-label]) thead { display: none; }
+  .vw-stats tr:has(> td[data-label]) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; padding: 12px 0; }
+  .vw-stats td[data-label]::before { content: attr(data-label); display: block; font: 12px/1.4 var(--vw-sans); color: var(--vw-text-dim); }
+  .vw-stats td[data-label="Column"] { grid-column: 1 / 3; font-weight: 700; }
+  .vw-stats td[data-label="Type"] { text-align: right; color: var(--vw-text-dim) !important; }
+  .vw-stats td[data-label="Column"]::before, .vw-stats td[data-label="Type"]::before { display: none; }
+  .vw-stats td.vw-none { display: none; }
+
+  /* One column's stats: a sheet from below, so the table stays in sight */
+  #vw-col-sidebar {
+    display: flex; top: auto; left: 0; width: auto; height: auto; max-height: 62dvh; transform: translateY(100%); visibility: hidden;
+    border-left: 0; border-top: 2px solid var(--vw-accent); border-radius: 14px 14px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,0.45);
+  }
+  #vw-col-sidebar.open { transform: none; visibility: visible; }
+  #vw-col-sidebar > :first-child { border-radius: 12px 12px 0 0; padding: 4px 4px 4px 16px !important; }
+  #vw-col-sidebar-title { font-size: 16px !important; overflow-wrap: anywhere; }
+  #vw-col-sidebar-close { width: 44px; height: 44px; font-size: 24px !important; flex-shrink: 0; }
+  #vw-col-sidebar-body { min-height: 0; }
+  .vw-col-figures { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; }
+  .vw-col-stat-row { padding: 7px 0; font-size: 13px; gap: 8px; }
+  .vw-col-top-val { padding: 7px 0 !important; font-size: 13px !important; }
+}
+
+/* Icon buttons: line icons that stand out, and a tooltip */
+.vw-tool-icon svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; }
+#vw-actions .vw-tool-icon { color: var(--vw-text); }
+#vw-actions .vw-tool-icon:hover { color: var(--vw-accent); border-color: var(--vw-accent); }
+.vw-tip {
+  position: fixed; left: 0; top: 0; z-index: 2000; max-width: 260px; padding: 5px 9px; border-radius: 5px; pointer-events: none; visibility: hidden;
+  background: var(--vw-text); color: var(--vw-bg); font: 600 12px/1.4 var(--vw-sans); box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+}
+.vw-tip.open { visibility: visible; }
+@media print { .vw-tip { display: none; } }
+
+/* The table: room after its last column, and the corner stays above the other
+   headings when the table is scrolled sideways */
+.vw-table tr > :last-child:not(:first-child) { padding-right: 24px; }
+.vw-table thead tr:first-child > th:first-child { z-index: 6; left: 0; }
