@@ -18,6 +18,7 @@
 - **The last visible column can't be hidden.**
 - **A copy the browser blocks says so** instead of failing silently.
 - **The start page lists every format** with its extensions and the charts drawn for it, instead of nine tags. The file picker accepts .gz (and .faa in the web app), the start screen scrolls on a short window instead of cutting off, and the Load button's text is readable (white on light purple was 2.7:1).
+- **Web app: the name, help and the theme switch are in the tab row.** BioPeek's name starts the row and Help and the light/dark switch end it, so the toolbar below keeps only the file's controls and no extra bar is needed. With many tabs only the tabs scroll. The start screen shows the name too.
 - **Larger text.** The table, raw view and sequences are 13px (were 12px), and labels, notes and small table text are 12px (were 10–11px). The toolbar and tabs stay at 12px. A+ in the Display menu makes it larger still.
 - **No more bars across the top.** The update message, the offer to install and the offer to reopen your last file are now small notices in the bottom-right corner, one at a time, so they no longer push the page down. The update notice links to what's new and closes by itself after 15 seconds.
 - **Diff is an on/off button.** Clicking it again goes back to the table, and it shows when it's on. Selecting rows no longer makes the toolbar's Diff button disappear (the Diff Rows button used the same id and removed it).

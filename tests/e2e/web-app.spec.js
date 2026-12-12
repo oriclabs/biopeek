@@ -150,3 +150,24 @@ test('the web app has text size controls that are remembered', async ({ page }) 
   await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /);
   expect(await page.evaluate(() => document.body.style.zoom)).toBe('1.1');
 });
+
+test('the tab row starts with the name and ends with help and the theme switch, however many tabs', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.goto(WEB_URL);
+  await expect(page.locator('.vw-start-brand')).toHaveText('BioPeek');
+  const files = Array.from({ length: 15 }, (_, i) => ({ ...FASTA, name: `sequences_${i + 1}.fa` }));
+  await page.locator('#vw-file-input').setInputFiles(files);
+  await expect(page.locator('.vw-tab')).toHaveCount(15);
+  const row = page.locator('#vw-tabs');
+  await expect(row.locator('.vw-brand')).toHaveText('BioPeek');
+  const ids = await row.locator('.vw-tabs-end button').evaluateAll((bs) => bs.map((b) => b.id));
+  expect(ids).toEqual(['vw-help-btn', 'vw-theme-toggle']);
+  await expect(page.locator('#vw-toolbar #vw-help-btn')).toHaveCount(0);
+  // Scrolled to the far end of the tabs: name and buttons are still in view
+  await row.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  for (const sel of ['.vw-brand', '#vw-help-btn', '#vw-theme-toggle']) await expect(row.locator(sel)).toBeInViewport({ ratio: 1 });
+  const brand = await row.locator('.vw-brand').boundingBox();
+  expect(brand.x).toBeLessThan(10);
+  const theme = await page.locator('#vw-theme-toggle').boundingBox();
+  expect(800 - (theme.x + theme.width)).toBeLessThan(16);
+});
