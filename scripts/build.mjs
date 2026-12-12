@@ -15,8 +15,18 @@ await rm(dist, { recursive: true, force: true });
 
 const web = path.join(dist, "web");
 await copyTree(path.join(src, "web"), web);
-await copyFile(path.join(src, "viewer.js"), path.join(web, "viewer.js"));
-await copyFile(path.join(src, "viewer-core.js"), path.join(web, "viewer-core.js"));
+// The viewer's own files, the same in the web app and every extension.
+const VIEWER = ["viewer.js", "viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "views.css"];
+const copyViewer = (to) => Promise.all(VIEWER.map((name) => copyFile(path.join(src, name), path.join(to, name))));
+await copyViewer(web);
+// The 3D library, in the web app only: the extensions stay small, and their
+// 3D button opens the web app. Its licences go with it.
+await copyFile(path.join(root, "node_modules", "3dmol", "build", "3Dmol-min.js"), path.join(web, "3dmol.js"));
+await copyFile(path.join(src, "third-party", "3dmol-licences.txt"), path.join(web, "3dmol-licences.txt"));
+await copyFile(path.join(src, "extension", "common", "zoom-controls.js"), path.join(web, "zoom-controls.js"));
+// The guide, with its screenshots: the web app links to its own copy.
+await copyFile(path.join(src, "extension", "common", "help.html"), path.join(web, "help.html"));
+await copyTree(path.join(src, "extension", "common", "screenshots"), path.join(web, "screenshots"));
 await copyTree(path.join(src, "extension", "common", "wasm"), path.join(web, "wasm"));
 
 // The offline worker's cache is named after the release, so an update
@@ -29,8 +39,7 @@ for (const browser of ["chrome", "firefox", "edge"]) {
   const platform = browser === "edge" ? "chrome" : browser;
   const out = path.join(dist, "extension", browser);
   await copyTree(path.join(src, "extension", "common"), out);
-  await copyFile(path.join(src, "viewer.js"), path.join(out, "viewer.js"));
-  await copyFile(path.join(src, "viewer-core.js"), path.join(out, "viewer-core.js"));
+  await copyViewer(out);
   await copyTree(path.join(src, "extension", "platform", platform), out);
 }
 

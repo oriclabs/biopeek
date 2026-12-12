@@ -1,0 +1,6 @@
+track type=bedGraph name="coverage" description="test signal"
+chr1	0	1000	2.5
+chr1	1000	3000	10
+chr1	5000	5500	-1.5
+chr2	100	600	4
+chrX	200	400	0

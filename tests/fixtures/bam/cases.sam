@@ -1,0 +1,26 @@
+@HD	VN:1.6	SO:coordinate
+@SQ	SN:chr1	LN:60000	AS:toy1
+@SQ	SN:chr2	LN:40000	AS:toy1
+@SQ	SN:HLA-A*01:01:01:01	LN:5000	AS:toy1
+@RG	ID:rg1	SM:sample one
+@PG	PN:make-bam.py	ID:make-bam
+@CO	Made-up reads for BioPeek's tests
+every_tag	0	chr1	100	60	20M	*	0	0	GCTAAAGACAATTACATAAC	H&GH<&1%F+5=,E*G6F.)	XA:A:Q	Xc:i:-100	XC:i:200	Xs:i:-30000	XS:i:60000	Xi:i:-2000000000	XI:i:4000000000	Xf:f:3.14159	Xg:f:1e-07	Xh:f:2.5e+06	Xz:f:0	Xn:f:-0.5	XZ:Z:words with spaces, and: colons	YZ:Z:	XH:H:1AE301	Ba:B:c,-1,0,1	Bb:B:C,0,255	Bc:B:s,-300,300	Bd:B:S,65535	Be:B:i,-70000,70000	Bf:B:I,4294967295	Bg:B:f,0.1,1e+10,-2.5
+every_cigar_op	16	chr1	150	60	3H4S10M2I5M3D6M50N8M1P4=2X5S2H	*	0	0	CGAAACTTGTTGGCCCAGTGTGAATCGCTTAAGGGTTAAGTAAGTG	;9$@9-J*B&05+2<<B(-?<F4+>F4=9;1,(.,11#BH.35#,=	NM:i:7
+no_qualities	0	chr1	200	60	10M	*	0	0	GGCATTTTTA	*
+odd_length	0	chr1	210	0	7M	*	0	0	ACGTNRY	A<&/'0?
+iupac	0	chr1	220	60	16M	*	0	0	=ACMGRSVTWYHKDBN	-*8I&)#G,E):J$'0
+no_sequence	256	chr1	230	60	12M	*	0	0	*	*
+pair1	99	chr1	300	60	10M	=	400	110	TCGGGTAATT	AA6(,)83A-
+pair1	147	chr1	400	60	10M	=	300	-110	ACGCAGAGGC	91EEC81J/2
+mate_elsewhere	65	chr1	500	3	10M	chr2	10	0	TCCTGAAGTG	/I9?9:(1)1
+duplicate	1024	chr1	600	60	10M	*	0	0	TCGCTATGAA	;/A.>8(<@<
+qc_failed	512	chr1	600	60	10M	*	0	0	ACCCACTCTG	,FF+$#)D+>
+supplementary	2048	chr1	700	60	5H10M	*	0	0	CCAGCGCGGT	+&9@HD=C+E	SA:Z:chr2,1,+,5M,60,0;
+mapped_with_lost_mate	73	chr1	800	60	10M	=	800	0	CATCACCCTA	F&7DDFA)F&
+lost_mate	133	chr1	800	0	*	=	800	0	CCGAATAATG	JCIC/4?CEA
+long_jump	0	chr1	1000	60	10M20000N10M	*	0	0	CGCTCTATTGACTACGACGC	3+@1)<B-1->C<8=/97(:
+mate_elsewhere	129	chr2	10	60	10M	chr1	500	0	AGTTATGGAA	1)(34%.4+>
+colon_reference	0	HLA-A*01:01:01:01	51	60	10M	*	0	0	GTCTGAGACT	'4$(3(I1'3
+unplaced	4	*	0	0	*	*	0	0	ATAGTGCACACG	&./66D05?C.4	RG:Z:rg1
+*	4	*	0	0	*	*	0	0	*	*

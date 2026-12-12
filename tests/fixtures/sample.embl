@@ -1,0 +1,24 @@
+ID   TESTE1; SV 1; linear; genomic DNA; STD; SYN; 240 BP.
+XX
+AC   TESTE1;
+XX
+DE   Test EMBL record
+XX
+OS   synthetic construct
+XX
+FH   Key             Location/Qualifiers
+FH
+FT   source          1..240
+FT                   /organism="synthetic construct"
+FT   gene            20..150
+FT                   /gene="testA"
+FT   CDS             complement(160..230)
+FT                   /gene="testB"
+FT                   /product="test protein B"
+XX
+SQ   Sequence 240 BP; 65 A; 61 C; 52 G; 62 T; 0 other;
+     gctaaagaca attacataac atacacgtca gcacgaaact tgttggccca gtgtgaatcg 60
+     cttaagggtt aagtaagtgt gatgcatacg cctttacttg ctgtgtccac cccatcggac 120
+     tggcattttt attacactca gaaacagaac tcgggtaatt ttgacaggtc acgcagaggc 180
+     gcgccctcct gaagtgcgtg gacactcgct atgaatctct gatttaccca ctctgccaaa 240
+//

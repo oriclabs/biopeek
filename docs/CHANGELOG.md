@@ -2,12 +2,58 @@
 
 ## Unreleased
 
+### Fixed
+- **Files compressed with bgzip** (most .vcf.gz files from variant callers) open whatever their size. Chrome refused any longer than one block (64 KB), with "Could not decompress .gz file".
+- **The coordinate box** takes the names each file uses (1 or chr1, HLA and accession names), commas, and 1k or 1.5M, as its hint said. A region shows every row that overlaps it, not only rows that start in it, and emptying the box shows all rows again.
+- **Compressed files opened from a link** are decompressed; they showed as garbled text.
+- **Merging SAM files** gave a first row made of the column names, and lost the header.
+
 ### Changed
+- **Each tab keeps its own view, and a new file opens on Table.** Opening a file after looking at another tab's Stats showed the new file's Stats straight away.
+- **Menus fit their content and stay on screen.** Export, Views, Help, the column and cell menus and the sequence and JSON popups size to what they hold (up to a limit) and flip left or up near an edge. The Export menu was squeezed to the width of its button.
+- **The HTML export follows the reader's light or dark setting**, and prints light. It was always dark, with notes at low contrast; it also keeps the colour-blind bases when they are on.
+- **The Stats screenshot includes the charts**, not only the value cards.
+- **Charts fit.** The largest bar's value was cut off (1 for 17), long labels are shortened with the full name on hover, histogram axis numbers stay inside the chart, and charts fill their cards. The Stats heading keeps the file name's case.
+- **The share dialog** opened twice gave an empty link; it now shows one at a time and closes with Escape.
+- **The last visible column can't be hidden.**
+- **A copy the browser blocks says so** instead of failing silently.
+- **The start page lists every format** with its extensions and the charts drawn for it, instead of nine tags. The file picker accepts .gz (and .faa in the web app), the start screen scrolls on a short window instead of cutting off, and the Load button's text is readable (white on light purple was 2.7:1).
+- **Web app: the name, help and the theme switch are in the tab row.** BioPeek's name starts the row and Help and the light/dark switch end it, so the toolbar below keeps only the file's controls and no extra bar is needed. With many tabs only the tabs scroll. The start screen shows the name too.
+- **Larger text.** The table, raw view and sequences are 13px (were 12px), and labels, notes and small table text are 12px (were 10–11px). The toolbar and tabs stay at 12px. A+ in the Display menu makes it larger still.
+- **No more bars across the top.** The update message, the offer to install and the offer to reopen your last file are now small notices in the bottom-right corner, one at a time, so they no longer push the page down. The update notice links to what's new and closes by itself after 15 seconds.
+- **Diff is an on/off button.** Clicking it again goes back to the table, and it shows when it's on. Selecting rows no longer makes the toolbar's Diff button disappear (the Diff Rows button used the same id and removed it).
+- **Display menu toggles show when they're on**: Transpose, Wrap, # Rows, 1,234, Fullscreen and Highlight (while a rule is set). Transpose stays right after Ctrl+T or undo.
+- **Table (or key 1) leaves Diff.** It did nothing while the Diff showed, as Table still counted as the current view.
+- **Double-clicking in the Diff table no longer edits the open file.** The cell editor took the Diff cell's position and changed a different cell of the file.
+- **Column stats** is in each column's menu (the filter icon). The side panel opened only on double-clicking a header, which never happened because the first click sorts and redraws the table; it would also have shown the next column. In the extension it failed outright (a missing element).
+- **Escape closes the FASTQ QC, VCF density and VCF filter panels.**
+- **The web app's Help links to its own guide** (peek.biolang.dev/help.html), the same one the extension ships, so "What's new" opens the changes for the version you're running. It linked to the biolang.dev page, whose version history stopped at 1.3.0.
+- **No feedback bar** at the top of the web app. Its link, to report a problem or suggest a feature, is in the Help menu and now also in About.
+- **Install BioPeek** is in the Help menu whenever the browser can install the web app, so dismissing the install bar no longer hides it for good.
 - **Amber in the light theme is darker** (#92400e, was #b45309), for warnings, the large-file banners and the letter G. It was 4.07:1 against the light grey used for hovers and highlights, under WCAG AA's 4.5:1; it is now at least 5.75:1 on every light background.
 - **Chart labels follow the theme.** Axis labels, values and the donut's centre were fixed colours chosen for a dark background, so in the light theme they were 1.23:1 to 2.56:1. They now use the theme's text colours, and change with it. A saved chart PNG takes the current theme's background and label colours, instead of always being dark.
 - **Screenshots**: the summary line, sequence lengths, "…" and the page line were faint grey (2.45:1 in light, under 3:1 in dark); they now use the theme's dim text colour, as does the letter N in light.
 - **Compute Full-File Stats and NCBI Fetch buttons**: white on the dark theme's light purple was 2.72:1; the text is now the page's background colour (7:1 or more in both themes).
 - Contrast tests now cover the Stats, Raw and BioLang views, a large file's banner and Stats card, the Display, Export and Help menus, About and the NCBI dialog, and chart text, in both themes.
+
+### Added
+- **BAM** (.bam, with or without its .bai index) opens in the same table, charts and raw view as SAM, read in the browser with nothing sent anywhere. Up to 100,000 reads load at once; a longer file says it is partly loaded and can be read up to 1,000,000. With the index, typing a region goes straight to its place in the file, and the totals come from the index. Damaged or cut-short files show what could be read and say where it stops. The values are the same as samtools gives, checked on its own output.
+- **Genome tracks** (the Tracks button, or key 5, for BAM, SAM, VCF, BED, bedGraph, peak, GFF and GTF files): every open file with positions on one axis. Reads show their depth (the same as `samtools depth`) and, closer in, each read with its gaps, insertions and mismatches; genes show their transcripts, exons and coding parts; bedGraph shows its values. Drag, the arrow keys, Ctrl and the wheel or + and − move and zoom; the box takes a region or a gene name. Clicking something shows its details and takes you to its row. Each track says which assembly its file names, or that it names none, and a warning appears when files give the same sequence different lengths. chr1 and 1 are matched only when one name fits. Save PNG saves the picture.
+- **3D structures** (.pdb, .ent, .cif, .mmcif): a row per residue with its chain, number, type, secondary structure, atoms, mean B-factor (or pLDDT, when the file says it is a prediction) and place. In the web app, the 3D button (or key 6) draws it as cartoon, sticks, spheres or a surface, coloured by chain, kind of residue, B-factor or AlphaFold's pLDDT bands. Click a residue to see what it is and go to its row, or type one, such as B:92. The extension does not carry the 3D part, to stay small; its 3D button opens the web app. The drawing is 3Dmol.js 3.0.0 (BSD-3-Clause), served with the app and loaded only when a structure is first drawn.
+- **Scatter plots** (the Scatter button, or key 7, for CSV and TSV files with two or more columns of numbers): UMAP, t-SNE, PCA and tissue coordinates are found by their names, or choose any two columns. Colour by a category or a number, hide categories in the legend, and point at one to pick it out. Draw a box or a lasso around points and the table, its filters and its exports show only those rows. Save the plot with its axes and legend as a PNG. It is drawn with WebGL and stays smooth at 500,000 points; without WebGL it uses a plain canvas.
+- **Files from BioLang Studio**: Studio can open a result in the BioPeek web app. The file goes from one browser window to the other and is not uploaded. BioPeek takes one file, only from the Studio window that opened it, and treats it as a file you dropped.
+- **Read counts** for a BAM, the same as `samtools flagstat`, in the Stats view.
+- **TAGS column** for SAM and BAM: the optional fields of each read (NM, MD, RG and so on). They were left out before.
+- **Export as SAM** for SAM and BAM, with the header and the reads shown.
+- **Alignments along chromosomes** in the Stats view of SAM and BAM.
+- **Excel report** (Export menu): an .xlsx with an About sheet, a Stats sheet (the summary, statistics for each column and the common values of text columns) and a sheet for each open tab (the current one as shown, filters applied), with a frozen header and filters on every sheet.
+- **GenBank and EMBL** (.gb, .gbk, .gbff, .embl, or a LOCUS/ID line): a row per feature with its record, type, start, end, strand, length, name, product, location and qualifiers (and the translation for CDS); joined and split locations, complement(), partial ends and features across the origin of a circular sequence. Stats give records, length, features, genes, CDS, GC % and topology. The **feature map** shows a circular record (a plasmid) as a ring with labelled features, and others as a line with features as arrows on each strand. Export the sequence as FASTA or the features as GFF3.
+- **bedGraph** (.bedgraph, .bdg, or a `track type=bedGraph` line): chrom, start, end and value columns; intervals, bases covered, length-weighted mean, min and max; a signal track along each chromosome (negative values in red) and the value distribution.
+- **narrowPeak and broadPeak** (ENCODE peak calls; also known by their columns under another name): named columns, peak count, median width, mean signal and how many peaks pass q < 0.05; peak, width, signal and q-value charts.
+- **Position track** in the Stats view for BED, GFF and VCF too: where records fall along each chromosome, shaded by how many there are.
+- **Text size in the web app**: A− / A+ / Reset in the Display menu, as in the extension, remembered between visits.
+- **Colour-blind safe bases** (Display menu): A, C, G and T in Okabe-Ito colours, told apart by hue and lightness rather than red against green. At least 5.1:1 contrast in both themes.
+- **Column stats for files that load whole.** The per-column table (count, unique, min, max, mean, median, standard deviation) was only offered for large files, under Full-File Stats. A file that loads whole now shows it in the Stats view straight away, worked out exactly from every row.
 
 ## v1.4.1
 

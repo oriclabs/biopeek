@@ -205,3 +205,23 @@ test("bedCoveredBases — overlapping regions count their shared bases once", ()
   assert.strictEqual(core.bedCoveredBases(rows), 320);
   assert.strictEqual(core.bedCoveredBases([]), 0);
 });
+
+// ── Distinct values ─────────────────────────────────────────────────────
+
+test("distinct values: long sequences count like any other value", () => {
+  const n = core.distinctCounter(Infinity);
+  ["A".repeat(150), "A".repeat(149) + "C", "A".repeat(150), 5, "5"].forEach(n.add);
+  assert.strictEqual(n.result(), 3);
+});
+
+test("distinct values: a bound, said as one, when there are too many to keep", () => {
+  const many = core.distinctCounter(Infinity);
+  for (let i = 0; i < 10000; i++) many.add(i);
+  assert.strictEqual(many.result(), 10000);
+  many.add("one more");
+  assert.strictEqual(many.result(), ">10,000");
+  const long = core.distinctCounter(250);
+  ["A", "C", "G"].forEach((b) => long.add(b.repeat(100)));
+  long.add("T");
+  assert.strictEqual(long.result(), "\u22653");
+});

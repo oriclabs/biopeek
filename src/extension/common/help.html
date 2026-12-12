@@ -57,6 +57,9 @@
 
 <nav class="toc">
   <a href="#getting-started">Getting Started</a>
+  <a href="#tracks">Tracks</a>
+  <a href="#structures">3D structures</a>
+  <a href="#scatter">Scatter plots</a>
   <a href="#views">Views</a>
   <a href="#table">Table View</a>
   <a href="#features">Features</a>
@@ -82,8 +85,13 @@
         <tr><td><code>FASTQ</code></td><td>.fastq, .fq</td><td>"@" header + quality lines</td></tr>
         <tr><td><code>VCF</code></td><td>.vcf</td><td>##fileformat=VCF header</td></tr>
         <tr><td><code>BED</code></td><td>.bed</td><td>Tab-separated, 3+ cols, chrom/start/end</td></tr>
+        <tr><td><code>bedGraph</code></td><td>.bedgraph, .bdg</td><td>The name, or a <code>track type=bedGraph</code> line</td></tr>
+        <tr><td><code>narrowPeak / broadPeak</code></td><td>.narrowPeak, .broadPeak</td><td>The name, a <code>track type=</code> line, or ENCODE's 10 (or 9) peak columns</td></tr>
         <tr><td><code>GFF/GTF</code></td><td>.gff, .gff3, .gtf</td><td>"##gff" or 9 tab columns</td></tr>
         <tr><td><code>SAM</code></td><td>.sam</td><td>@HD/@SQ headers</td></tr>
+        <tr><td><code>BAM</code></td><td>.bam, with or without its .bai index</td><td>The name, or BAM's own marker inside the file</td></tr>
+        <tr><td><code>GenBank / EMBL</code></td><td>.gb, .gbk, .gbff, .embl</td><td>A LOCUS line (GenBank) or ID line (EMBL); a row per feature, with a feature map in Stats</td></tr>
+        <tr><td><code>PDB / mmCIF</code></td><td>.pdb, .ent, .cif, .mmcif</td><td>ATOM and HETATM lines, or a <code>data_</code> block with atoms</td></tr>
         <tr><td><code>CSV/TSV</code></td><td>.csv, .tsv</td><td>Comma or tab delimited</td></tr>
       </tbody>
     </table>
@@ -94,7 +102,65 @@
     </div>
     <p><strong>GZ decompression:</strong> <code>.gz</code> files are transparently decompressed using the browser's native <code>DecompressionStream</code> API. Drop a <code>.vcf.gz</code>, <code>.fastq.gz</code>, or any gzipped file and it is decompressed on the fly.</p>
     <p><strong>Smart paste:</strong> Pasted content is auto-detected &mdash; raw sequences become FASTA, tab-delimited genomic rows become BED, comma-separated data becomes CSV. No manual format selection needed.</p>
-    <div class="note"><strong>Binary files:</strong> BAM, BCF, and CRAM are detected and cannot be viewed directly. Convert to text formats first.</div>
+    <p><strong>BAM files</strong> open in the same table as SAM, with the same charts. BioPeek reads the first 100,000 reads of a large file and says so above the table; <strong>Read all</strong> loads up to 1,000,000. To go to any region of a large file, open the <code>.bam</code> and its <code>.bai</code> index together (choose or drop both), then type a region such as <code>chr21:10,000,000-10,050,000</code> in the box beside the search and press <span class="kbd">Enter</span>. Empty the box and press <span class="kbd">Enter</span> to go back. If you have no index, make one with <code>samtools index file.bam</code>. The optional fields of each read are in the TAGS column, and Stats has the same read counts as <code>samtools flagstat</code>. Export saves the reads shown as SAM.</p>
+    <div class="note"><strong>Other binary files:</strong> BCF and CRAM are recognised but can't be shown. BioPeek says how to convert them. The <code>.csi</code> and <code>.tbi</code> indexes are not used.</div>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
+<h2 id="tracks">Genome Tracks</h2>
+
+<details>
+  <summary>Several files on one axis: reads, variants, regions, signal and genes</summary>
+  <div class="detail-body">
+    <p>Open the files you want to compare, then press <strong>Tracks</strong> (or <span class="kbd">5</span>). Each open file with positions gets a row: BAM and SAM, VCF, BED, bedGraph, narrowPeak, broadPeak, GFF and GTF. All rows show the same place.</p>
+    <ul>
+      <li><strong>Move</strong>: drag left or right, or use the <span class="kbd">&larr;</span> <span class="kbd">&rarr;</span> keys. <strong>Zoom</strong>: the &minus; and + buttons or keys, <span class="kbd">Ctrl</span> with the mouse wheel, or double-click. <span class="kbd">Home</span> shows the whole sequence.</li>
+      <li><strong>Go to</strong>: type a region such as <code>chr21:10,000,000-10,050,000</code> or <code>1:1.2M-1.3M</code>, or the name of a gene, variant or BED record.</li>
+      <li><strong>Reads</strong>: the grey area is the depth, counted as <code>samtools depth</code> counts it (duplicates, secondary and failed reads are left out). Closer in, each read is a bar: blue forward, orange reverse. A thin line is a skipped part (an intron), a thick dark line a deletion, an I mark an insertion, and a letter or coloured mark a base that differs from the reference. Differences come from the read's MD tag or = and X in its CIGAR; without those, the row says they are unknown.</li>
+      <li><strong>Genes</strong>: tall blocks are coding, low blocks are the rest of the exons, and arrows show the strand. From far away only genes are drawn, and from further still only how many there are.</li>
+      <li><strong>Details</strong>: click a read, gene, variant or region to see what it is. <strong>Show in table</strong> opens its row.</li>
+    </ul>
+    <p>A large BAM needs its <code>.bai</code> index to show reads anywhere in the file; without it, only the loaded reads are drawn.</p>
+    <div class="note"><strong>Check the assembly.</strong> Positions from different genome versions do not match, even when the names do. BioPeek shows the assembly each file names, or says it is not stated, and warns when two files give the same sequence different lengths. It does not convert positions. <code>chr1</code> and <code>1</code> are treated as the same name only when nothing else in the file fits; <code>chrM</code> and <code>MT</code> are not, as they can be different sequences.</div>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
+<h2 id="structures">3D Structures</h2>
+
+<details>
+  <summary>PDB and mmCIF files as a table and in three dimensions</summary>
+  <div class="detail-body">
+    <p>Open a <code>.pdb</code> or <code>.cif</code> file. The table has a row for each residue: its chain, number, name, type (protein, DNA, RNA, ligand, ion or water), secondary structure as the file gives it, number of atoms, mean B-factor, lowest occupancy, and the place of its alpha carbon (C1&prime; for nucleotides, the middle for anything else). A file that says it is a prediction shows <strong>pLDDT</strong> in place of B-factor. Numbers and chain names are the authors' own.</p>
+    <p>In the web app, press <strong>3D</strong> (or <span class="kbd">6</span>) to see the structure:</p>
+    <ul>
+      <li>Drag to turn it, and use the wheel to zoom. With the keyboard: the arrow keys, <span class="kbd">+</span> and <span class="kbd">&minus;</span>.</li>
+      <li><strong>Show as</strong> cartoon, sticks, spheres or surface. A surface of a large structure can take a while.</li>
+      <li><strong>Colour by</strong> chain, kind of residue, B-factor, or AlphaFold's pLDDT bands. Some prediction tools do not say that the B-factor column holds pLDDT; choose the bands yourself for those.</li>
+      <li>Click a residue, or type one such as <code>B:92</code>, to see what it is. <strong>Show in table</strong> opens its row.</li>
+      <li>With several models (NMR), choose which to draw.</li>
+    </ul>
+    <p>The picture shows the atoms in the file, which for a crystal may be a part of the working molecule. The extension leaves the 3D part out to stay small: its 3D button opens the web app, where you choose the file again. The file is not uploaded in either. The 3D view uses <a href="https://3dmol.org">3Dmol.js</a> (BSD-3-Clause).</p>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
+<h2 id="scatter">Scatter Plots</h2>
+
+<details>
+  <summary>UMAP, t-SNE, PCA and other x and y columns as points</summary>
+  <div class="detail-body">
+    <p>Open a CSV or TSV file with at least two columns of numbers and press <strong>Scatter</strong> (or <span class="kbd">7</span>). Columns named for a UMAP, t-SNE, PCA or places on a slide are chosen for you; choose any others with <strong>X</strong> and <strong>Y</strong>. Places on a slide are drawn with Y downwards, as in the picture they come from.</p>
+    <ul>
+      <li><strong>Colour by</strong> any column, as categories or as numbers. The 24 largest categories have a colour each and the rest are grey; a number scale stops at the 99th percentile, so a few extreme values do not hide the rest.</li>
+      <li>In the legend, click a category to hide or show it, and point at it to fade the others.</li>
+      <li><strong>Box</strong> and <strong>Lasso</strong> select points. The table then shows only those rows, and so do its exports, until you press <strong>Show every row</strong> or <strong>Clear selection</strong>.</li>
+      <li>Click a point to see which row it is, and <strong>Show in table</strong> to go there.</li>
+      <li>With the keyboard: the arrow keys move, <span class="kbd">+</span> and <span class="kbd">&minus;</span> zoom, <span class="kbd">0</span> shows everything and <span class="kbd">Esc</span> clears the selection. <strong>Select what is in view</strong> selects without a mouse.</li>
+      <li><strong>Save PNG</strong> keeps the axes and the legend.</li>
+    </ul>
+    <p>A filter or search in the table also applies to the plot. A large file opens as a preview; press <strong>Load All Records</strong> to plot every row.</p>
   </div>
 </details>
 
@@ -328,6 +394,13 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
   <summary>Open files from BioGist</summary>
   <div class="detail-body">
     <p>The BioGist extension finds links to data files on a page. Its <strong>Open in BioPeek</strong> button sends the link (not the file) to the BioPeek extension, which opens it in a new viewer tab and loads it like any URL you give it. BioPeek accepts these requests only from BioGist, and only for http(s) links. Without the BioPeek extension, BioGist opens the web viewer instead, with the link after the <code>#</code> in its address (<code>/viewer#url=...</code>), so it is not sent to the server.</p>
+  </div>
+</details>
+
+<details>
+  <summary>Open files from BioLang Studio</summary>
+  <div class="detail-body">
+    <p>BioLang Studio can open a file in the BioPeek web app. Studio's window hands the file to the BioPeek window it opened, inside your browser; it is not uploaded. BioPeek takes one file, only from the window that opened it, and only when that window is <code>studio.biolang.dev</code> or <code>biolang.dev</code>. The file is then treated like one you dropped, up to 300 MB. If nothing arrives, open the file in BioPeek yourself.</p>
   </div>
 </details>
 

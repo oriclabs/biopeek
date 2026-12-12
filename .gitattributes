@@ -1,0 +1,2 @@
+# What samtools wrote, compared byte by byte
+tests/fixtures/bam/* -text

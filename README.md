@@ -1,6 +1,6 @@
 # BioPeek
 
-BioPeek is a private, local-first viewer for common bioinformatics files. It opens FASTA, FASTQ, VCF, BED, GFF/GTF, SAM, CSV, and TSV data in a browser, with table, raw, and summary views. BioLang WebAssembly powers optional analysis without uploading local files.
+BioPeek is a private, local-first viewer for common bioinformatics files. It opens FASTA, FASTQ, VCF, BED, GFF/GTF, SAM and BAM, PDB and mmCIF, CSV, and TSV data in a browser, with table, raw, and summary views, genome tracks for files with positions, and scatter plots of embeddings. The web app also draws structures in 3D. BioLang WebAssembly powers optional analysis without uploading local files.
 
 This repository is the source of truth for the BioPeek web app and its Chrome, Edge, and Firefox extensions. Generated browser packages and release ZIPs are intentionally excluded from Git.
 

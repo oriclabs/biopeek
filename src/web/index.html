@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#0f172a">
   <title>BioPeek — Bioinformatics File Viewer</title>
-  <meta name="description" content="View FASTA, FASTQ, VCF, BED, GFF, CSV files in your browser. No upload, no server. Runs entirely offline with BioLang WASM.">
+  <meta name="description" content="View FASTA, FASTQ, VCF, BED, bedGraph, peaks, GFF, GTF, GenBank, EMBL, SAM, CSV and TSV files in your browser, with charts. No upload, no server. Runs entirely offline with BioLang WASM.">
   <link rel="icon" href="assets/favicon.svg">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="assets/styles.css">
@@ -52,14 +52,20 @@
 
     /* Layout */
     .vw-app { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--vw-bg); overflow: hidden; }
-    .vw-drop-zone { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 40px; transition: background 0.2s; }
+    .vw-drop-zone { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; overflow-y: auto; gap: 24px; padding: 40px; transition: background 0.2s; }
     .vw-drop-zone.drag-over { background: rgba(124, 58, 237, 0.08); }
     .vw-drop-icon { width: 80px; height: 80px; color: var(--vw-text-muted); transition: color 0.2s, transform 0.2s; }
     .vw-drop-zone.drag-over .vw-drop-icon { color: var(--vw-accent); transform: scale(1.1); }
     .vw-drop-title { font-family: var(--vw-sans); font-size: 22px; font-weight: 700; color: var(--vw-text); }
     .vw-drop-sub { font-family: var(--vw-sans); font-size: 14px; color: var(--vw-text-dim); max-width: 500px; text-align: center; line-height: 1.6; }
-    .vw-drop-formats { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-    .vw-format-tag { font-family: var(--vw-mono); font-size: 11px; padding: 3px 10px; border-radius: 12px; border: 1px solid var(--vw-border); color: var(--vw-text-dim); background: var(--vw-panel); }
+    .vw-formats { width: 100%; max-width: 660px; border-collapse: collapse; font-family: var(--vw-sans); font-size: 12.5px; margin-top: 4px; }
+    .vw-formats caption { text-align: left; font-size: 13px; font-weight: 600; color: var(--vw-text); padding-bottom: 6px; }
+    .vw-formats th { text-align: left; vertical-align: top; font-weight: 600; color: var(--vw-text); padding: 6px 16px 6px 0; white-space: nowrap; }
+    .vw-formats td { color: var(--vw-text-dim); padding: 6px 0; line-height: 1.45; }
+    .vw-formats tr + tr th, .vw-formats tr + tr td { border-top: 1px solid var(--vw-border); }
+    .vw-formats-ext { display: block; font-family: var(--vw-mono); font-size: 11px; font-weight: 400; color: var(--vw-text-muted); white-space: normal; max-width: 200px; }
+    @media (max-width: 520px) { .vw-formats th { white-space: normal; padding-right: 10px; } .vw-drop-zone { padding: 24px 16px; } }
+    .vw-formats-note { max-width: 660px; font-family: var(--vw-sans); font-size: 12px; color: var(--vw-text-muted); line-height: 1.5; text-align: center; }
     .vw-drop-btn { font-family: var(--vw-sans); font-size: 14px; font-weight: 600; padding: 10px 28px; border-radius: 8px; border: none; background: linear-gradient(135deg, #7c3aed, #6d28d9); color: #fff; cursor: pointer; transition: transform 0.15s, box-shadow 0.15s; }
     .vw-examples { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; font-family:var(--vw-sans); font-size:12px; color:var(--vw-text-muted); }
     .vw-example-btn { font-family:var(--vw-sans); font-size:12px; padding:5px 12px; border-radius:6px; border:1px solid var(--vw-border); background:var(--vw-panel); color:var(--vw-text); cursor:pointer; }
@@ -78,6 +84,14 @@
     .vw-tab-icon { font-size: 14px; }
     .vw-tab-close { font-size: 14px; margin-left: 4px; opacity: 0.4; cursor: pointer; line-height: 1; padding: 2px; border-radius: 3px; }
     .vw-tab-close:hover { opacity: 1; background: rgba(248, 113, 113, 0.2); color: var(--vw-red); }
+    /* The name starts the tab row; help and the theme switch end it */
+    .vw-brand { display:flex; align-items:center; gap:7px; padding:0 14px 0 6px; font-family:var(--vw-sans); font-size:14px; font-weight:700; color:var(--vw-text); white-space:nowrap; flex-shrink:0; }
+    .vw-brand svg { width:18px; height:18px; }
+    /* With many tabs only the tabs scroll: the name and the buttons stay */
+    .vw-tabs > .vw-brand { position:sticky; left:0; z-index:1; align-self:stretch; background:var(--vw-tab-bg); }
+    .vw-tabs-end { z-index:1; align-self:stretch; }
+    .vw-start-brand { position:absolute; top:16px; left:18px; padding:0; }
+    .vw-tabs-end { margin-left:auto; display:flex; align-items:center; gap:6px; padding:4px 0 4px 10px; position:sticky; right:0; background:var(--vw-tab-bg); flex-shrink:0; }
     .vw-tab-add { padding: 8px 12px; font-size: 16px; color: var(--vw-text-muted); cursor: pointer; border: none; background: none; }
     .vw-tab-add:hover { color: var(--vw-accent); }
 
@@ -85,7 +99,7 @@
     .vw-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--vw-panel); border-bottom: 1px solid var(--vw-border); flex-shrink: 0; flex-wrap: wrap; }
     .vw-toolbar-group { display: flex; align-items: center; gap: 6px; }
     .vw-toolbar-sep { width: 1px; height: 20px; background: var(--vw-border); margin: 0 4px; }
-    .vw-chip { font-family: var(--vw-mono); font-size: 11px; padding: 2px 8px; border-radius: 4px; background: var(--vw-tab-bg); color: var(--vw-text-dim); border: 1px solid var(--vw-border); }
+    .vw-chip { font-family: var(--vw-mono); font-size: 12px; padding: 2px 8px; border-radius: 4px; background: var(--vw-tab-bg); color: var(--vw-text-dim); border: 1px solid var(--vw-border); }
     .vw-chip-format { color: var(--vw-cyan); border-color: rgba(34, 211, 238, 0.3); background: rgba(34, 211, 238, 0.08); }
     .vw-chip-count { color: var(--vw-green); border-color: rgba(52, 211, 153, 0.3); background: rgba(52, 211, 153, 0.08); }
     .vw-chip-size { color: var(--vw-amber); border-color: rgba(251, 191, 36, 0.3); background: rgba(251, 191, 36, 0.08); }
@@ -107,7 +121,7 @@
     .vw-help-menu { position: fixed; z-index: 450; min-width: 230px; padding: 4px; background: var(--vw-panel); border: 1px solid var(--vw-border); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,0.35); font-family: var(--vw-sans); }
     .vw-help-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 32px; padding: 6px 12px; border: 0; border-radius: 6px; background: none; color: var(--vw-text); font: inherit; font-size: 13px; text-align: left; text-decoration: none; cursor: pointer; box-sizing: border-box; }
     .vw-help-item:hover, .vw-help-item:focus-visible { background: var(--vw-tab-bg); outline: none; box-shadow: inset 0 0 0 1px var(--vw-accent); }
-    .vw-help-item kbd { font-family: var(--vw-mono); font-size: 11px; color: var(--vw-text-dim); border: 1px solid var(--vw-border); border-radius: 4px; padding: 0 6px; }
+    .vw-help-item kbd { font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text-dim); border: 1px solid var(--vw-border); border-radius: 4px; padding: 0 6px; }
     .vw-help-sep { height: 1px; margin: 4px 6px; background: var(--vw-border); }
     .vw-about { max-width: 440px; width: calc(100% - 32px); padding: 20px 24px; border: 1px solid var(--vw-border); border-radius: 12px; background: var(--vw-panel); color: var(--vw-text); font-family: var(--vw-sans); font-size: 13px; line-height: 1.55; }
     .vw-about::backdrop { background: rgba(0,0,0,0.5); }
@@ -137,10 +151,10 @@
 
     /* Table view */
     .vw-table-wrap { flex: 1; overflow: auto; min-height: 0; position: relative; }
-    .vw-table { width: 100%; border-collapse: collapse; font-family: var(--vw-mono); font-size: 12px; }
+    .vw-table { width: 100%; border-collapse: collapse; font-family: var(--vw-mono); font-size: 13px; }
     .vw-table th { position: sticky; top: 0; background: var(--vw-tab-bg); color: var(--vw-text-dim); font-weight: 600; text-align: left; padding: 8px 12px; border-bottom: 2px solid var(--vw-border); white-space: nowrap; z-index: 4; cursor: pointer; user-select: none; }
     .vw-table th:hover { color: var(--vw-accent); }
-    .vw-table th .sort-arrow { font-size: 10px; margin-left: 3px; opacity: 0.25; }
+    .vw-table th .sort-arrow { font-size: 12px; margin-left: 3px; opacity: 0.25; }
     .vw-table th:hover .sort-arrow { opacity: 0.6; }
     .vw-table th.sorted .sort-arrow { opacity: 1; color: var(--vw-accent); }
     .vw-table th.num-col { text-align: right; }
@@ -150,7 +164,7 @@
     .vw-table tr:nth-child(even) { background: var(--vw-row-alt); }
     .vw-table tr:hover { background: var(--vw-row-hover); }
     .vw-table .seq-cell { font-family: var(--vw-mono); letter-spacing: 0.5px; }
-    .vw-table .qual-cell { font-size: 10px; color: var(--vw-text-dim); }
+    .vw-table .qual-cell { font-size: 12px; color: var(--vw-text-dim); }
     .vw-table .num-cell { color: var(--vw-cyan); text-align: right; font-variant-numeric: tabular-nums; }
     /* Sticky row-number column */
     .vw-table td:first-child, .vw-table th:first-child { position: sticky; left: 0; z-index: 1; background: var(--vw-bg); }
@@ -205,22 +219,23 @@
     .vw-detail-row { display: flex; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--vw-border); min-width: 0; }
     .vw-detail-label { color: var(--vw-text-dim); width: 120px; flex-shrink: 0; font-weight: 600; }
     .vw-detail-value { color: var(--vw-text); word-break: break-all; white-space: pre-wrap; overflow-wrap: break-word; min-width: 0; }
-    .vw-detail-seq { font-size: 11px; max-height: 200px; overflow-y: auto; line-height: 1.6; letter-spacing: 0.3px; }
+    .vw-detail-seq { font-size: 12px; max-height: 200px; overflow-y: auto; line-height: 1.6; letter-spacing: 0.3px; }
 
     /* Stats panel */
     .vw-stats-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--vw-border); background: var(--vw-tab-bg); flex-shrink: 0; }
-    .vw-stats-bar-label { font-family: var(--vw-sans); font-size: 11px; font-weight: 600; color: var(--vw-text-dim); text-transform: uppercase; letter-spacing: 0.5px; margin-right: auto; }
-    .vw-stats-btn { font-family: var(--vw-sans); font-size: 11px; font-weight: 600; padding: 4px 12px; border-radius: 5px; border: 1px solid var(--vw-border); background: var(--vw-panel); color: var(--vw-text-dim); cursor: pointer; transition: all 0.15s; }
+    .vw-stats-bar-label { font-family: var(--vw-sans); font-size: 12px; font-weight: 600; color: var(--vw-text-dim); text-transform: uppercase; letter-spacing: 0.5px; margin-right: auto; }
+    .vw-stats-bar-file { text-transform: none; letter-spacing: 0; }
+    .vw-stats-btn { font-family: var(--vw-sans); font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 5px; border: 1px solid var(--vw-border); background: var(--vw-panel); color: var(--vw-text-dim); cursor: pointer; transition: all 0.15s; }
     .vw-stats-btn:hover { color: var(--vw-text); border-color: var(--vw-accent); }
     .vw-stats-btn.copied { color: var(--vw-green); border-color: var(--vw-green); }
     .vw-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; padding: 16px; overflow-y: auto; }
     .vw-stat-card { background: var(--vw-panel); border: 1px solid var(--vw-border); border-radius: 8px; padding: 12px 16px; }
     .vw-stat-card svg { max-width: 100%; height: auto; display: block; margin-top: 8px; }
-    .vw-stat-label { font-family: var(--vw-sans); font-size: 11px; color: var(--vw-text-dim); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
+    .vw-stat-label { font-family: var(--vw-sans); font-size: 12px; color: var(--vw-text-dim); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
     .vw-stat-value { font-family: var(--vw-mono); font-size: 20px; font-weight: 700; color: var(--vw-text); }
-    .vw-stat-sub { font-family: var(--vw-mono); font-size: 11px; color: var(--vw-text-muted); margin-top: 2px; }
+    .vw-stat-sub { font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text-muted); margin-top: 2px; }
     .vw-stat-card { position: relative; }
-    .vw-chart-save { position: absolute; top: 8px; right: 8px; background: rgba(124, 58, 237, 0.15); border: 1px solid rgba(124, 58, 237, 0.4); border-radius: 5px; padding: 4px 10px; cursor: pointer; color: var(--vw-accent); font-size: 11px; font-family: var(--vw-sans); font-weight: 600; transition: all 0.15s; z-index: 5; line-height: 1; }
+    .vw-chart-save { position: absolute; top: 8px; right: 8px; background: rgba(124, 58, 237, 0.15); border: 1px solid rgba(124, 58, 237, 0.4); border-radius: 5px; padding: 4px 10px; cursor: pointer; color: var(--vw-accent); font-size: 12px; font-family: var(--vw-sans); font-weight: 600; transition: all 0.15s; z-index: 5; line-height: 1; }
     /* On a heat-map colour, coloured digits drop to 2:1; plain text stays readable. */
     .vw-table td.heat-cell { color: var(--vw-text); }
     .vw-chart-save:hover { opacity: 1; background: rgba(124, 58, 237, 0.25); border-color: var(--vw-accent); }
@@ -242,7 +257,7 @@
     .vw-sparkline { display: inline-block; vertical-align: middle; margin-left: 8px; }
 
     /* QC verdict badge */
-    .vw-qc-badge { display: inline-block; font-family: var(--vw-sans); font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 12px; letter-spacing: 0.5px; text-transform: uppercase; }
+    .vw-qc-badge { display: inline-block; font-family: var(--vw-sans); font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 12px; letter-spacing: 0.5px; text-transform: uppercase; }
     .vw-qc-pass { background: rgba(52,211,153,0.15); color: #34d399; border: 1px solid rgba(52,211,153,0.3); }
     .vw-qc-warn { background: rgba(251,191,36,0.15); color: #fbbf24; border: 1px solid rgba(251,191,36,0.3); }
     .vw-qc-fail { background: rgba(248,113,113,0.15); color: #f87171; border: 1px solid rgba(248,113,113,0.3); }
@@ -261,19 +276,21 @@
     .vw-ctx-menu { position: fixed; z-index: 300; background: var(--vw-panel); border: 1px solid var(--vw-border); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); font-family: var(--vw-sans); font-size: 12px; min-width: 160px; }
     .vw-ctx-item { padding: 6px 14px; cursor: pointer; border-radius: 4px; color: var(--vw-text); display: flex; align-items: center; gap: 8px; }
     .vw-ctx-item:hover { background: var(--vw-row-hover); }
-    .vw-ctx-item .ctx-key { margin-left: auto; color: var(--vw-text-muted); font-size: 10px; font-family: var(--vw-mono); }
+    .vw-ctx-item .ctx-key { margin-left: auto; color: var(--vw-text-muted); font-size: 12px; font-family: var(--vw-mono); }
 
     /* Chrom distribution strip */
     .vw-chrom-strip { display: flex; align-items: center; gap: 6px; padding: 4px 12px; border-bottom: 1px solid var(--vw-border); background: var(--vw-tab-bg); flex-shrink: 0; overflow-x: auto; }
-    .vw-chrom-tag { font-family: var(--vw-mono); font-size: 10px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--vw-border); color: var(--vw-text-dim); background: var(--vw-panel); white-space: nowrap; cursor: pointer; transition: all 0.15s; }
+    .vw-chrom-tag { font-family: var(--vw-mono); font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--vw-border); color: var(--vw-text-dim); background: var(--vw-panel); white-space: nowrap; cursor: pointer; transition: all 0.15s; }
     .vw-chrom-tag:hover { border-color: var(--vw-accent); color: var(--vw-accent); }
     .vw-chrom-tag.vw-chrom-active { border-color: var(--vw-accent); color: var(--vw-accent); background: rgba(99,102,241,0.15); font-weight: 700; }
     .vw-tbtn-on { background: rgba(251, 191, 36, 0.15); color: var(--vw-amber); border-color: var(--vw-amber); }
     .vw-view-item { display:flex;align-items:center;gap:8px;width:100%;padding:6px 12px;border:none;background:none;color:var(--vw-text-dim);cursor:pointer;font-size:12px;font-family:var(--vw-sans);text-align:left; }
     .vw-view-item:hover { background:rgba(124,58,237,0.1);color:var(--vw-text); }
     .vw-vi-icon { width:18px;text-align:center;flex-shrink:0; }
-    .vw-vi-check { margin-left:auto;color:var(--vw-green);font-size:11px;opacity:0; }
+    .vw-vi-check { margin-left:auto;color:var(--vw-green);font-size:12px;opacity:0; }
     .vw-vi-check.on { opacity:1; }
+    /* A Display-menu toggle that is on (Transpose, Wrap, # Rows, 1,234, Fullscreen, Highlight). */
+    #vw-view-menu .vw-view-item.active { color:var(--vw-amber);background:rgba(251,191,36,0.1); }
     .vw-view-active { border-color:var(--vw-amber) !important;color:var(--vw-amber) !important;background:rgba(251,191,36,0.1) !important; }
     /* A control that does nothing in the current view (Stats, Raw, BioLang) is hidden. */
     .vw-off-view { display:none !important; }
@@ -284,7 +301,7 @@
 
     /* Stats comparison table */
     .vw-compare-table { width: 100%; border-collapse: collapse; font-family: var(--vw-mono); font-size: 12px; margin-top: 8px; }
-    .vw-compare-table th { text-align: left; padding: 6px 12px; color: var(--vw-text-dim); border-bottom: 2px solid var(--vw-border); font-weight: 600; font-family: var(--vw-sans); font-size: 11px; text-transform: uppercase; }
+    .vw-compare-table th { text-align: left; padding: 6px 12px; color: var(--vw-text-dim); border-bottom: 2px solid var(--vw-border); font-weight: 600; font-family: var(--vw-sans); font-size: 12px; text-transform: uppercase; }
     .vw-compare-table td { padding: 5px 12px; border-bottom: 1px solid var(--vw-border); color: var(--vw-text); }
     .vw-compare-table tr:nth-child(even) { background: var(--vw-row-alt); }
 
@@ -303,7 +320,7 @@
     .vw-sel-summary { color: var(--vw-cyan); font-weight: 500; }
 
     /* Raw view */
-    .vw-raw { flex: 1; overflow: auto; padding: 16px; font-family: var(--vw-mono); font-size: 12px; line-height: 1.7; color: var(--vw-text); white-space: pre; tab-size: 4; }
+    .vw-raw { flex: 1; overflow: auto; padding: 16px; font-family: var(--vw-mono); font-size: 13px; line-height: 1.7; color: var(--vw-text); white-space: pre; tab-size: 4; }
     .vw-raw .line-num { display: inline-block; width: 50px; text-align: right; padding-right: 16px; color: var(--vw-text-muted); user-select: none; }
 
     /* BioLang console */
@@ -315,43 +332,36 @@
     .vw-console-input button { font-family: var(--vw-sans); font-size: 12px; font-weight: 600; padding: 8px 16px; border-radius: 6px; border: none; background: #7c3aed; color: #fff; cursor: pointer; }
 
     /* Footer status */
-    .vw-footer { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; background: var(--vw-tab-bg); border-top: 1px solid var(--vw-border); font-family: var(--vw-mono); font-size: 11px; color: var(--vw-text-muted); flex-shrink: 0; }
+    .vw-footer { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; background: var(--vw-tab-bg); border-top: 1px solid var(--vw-border); font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text-muted); flex-shrink: 0; }
     .vw-footer-left, .vw-footer-right { display: flex; align-items: center; gap: 12px; }
 
     /* Experimental banner */
-    .vw-experimental-banner { display: flex; align-items: center; gap: 8px; padding: 6px 16px; background: linear-gradient(90deg, rgba(251, 191, 36, 0.15), rgba(251, 146, 60, 0.10)); border-bottom: 1px solid rgba(251, 191, 36, 0.25); font-family: var(--vw-sans); font-size: 12px; color: var(--vw-amber); flex-shrink: 0; }
-    .vw-experimental-badge { font-family: var(--vw-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.5px; padding: 2px 8px; border-radius: 4px; background: rgba(251, 191, 36, 0.2); border: 1px solid rgba(251, 191, 36, 0.3); text-transform: uppercase; }
-    .vw-experimental-banner a { color: var(--vw-amber); text-decoration: underline; text-underline-offset: 2px; }
-    .vw-experimental-dismiss { background: none; border: none; color: var(--vw-text-muted); cursor: pointer; font-size: 16px; padding: 0 4px; margin-left: auto; line-height: 1; }
-    .vw-experimental-dismiss:hover { color: var(--vw-text); }
 
     /* PWA install banner */
-    .vw-install-banner { display: none; align-items: center; gap: 12px; padding: 8px 16px; background: linear-gradient(90deg, rgba(124, 58, 237, 0.12), rgba(34, 211, 238, 0.08)); border-bottom: 1px solid var(--vw-border); font-family: var(--vw-sans); font-size: 13px; color: var(--vw-text); }
-    .vw-install-banner button { font-family: var(--vw-sans); font-size: 12px; font-weight: 600; padding: 4px 14px; border-radius: 6px; border: none; cursor: pointer; }
     .vw-install-btn { background: #7c3aed; color: #fff; }
     .vw-install-dismiss { background: transparent; color: var(--vw-text-dim); }
 
     /* Recent files panel */
     .vw-recent-panel { width: 100%; max-width: 600px; margin-top: 20px; }
     .vw-recent-header { font-family: var(--vw-sans); font-size: 13px; font-weight: 600; color: var(--vw-text-dim); margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; }
-    .vw-recent-clear { font-size: 11px; color: var(--vw-text-muted); background: none; border: none; cursor: pointer; font-family: var(--vw-sans); }
+    .vw-recent-clear { font-size: 12px; color: var(--vw-text-muted); background: none; border: none; cursor: pointer; font-family: var(--vw-sans); }
     .vw-recent-clear:hover { color: var(--vw-accent); }
     .vw-recent-list { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
     .vw-recent-item { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--vw-border); background: var(--vw-panel); cursor: pointer; transition: border-color 0.15s, background 0.15s; font-family: var(--vw-sans); }
     .vw-recent-item:hover { border-color: var(--vw-accent); background: rgba(124,58,237,0.06); }
-    .vw-recent-badge { font-family: var(--vw-mono); font-size: 10px; padding: 1px 6px; border-radius: 4px; background: rgba(124,58,237,0.15); color: var(--vw-accent); text-transform: uppercase; font-weight: 600; }
+    .vw-recent-badge { font-family: var(--vw-mono); font-size: 12px; padding: 1px 6px; border-radius: 4px; background: rgba(124,58,237,0.15); color: var(--vw-accent); text-transform: uppercase; font-weight: 600; }
     .vw-recent-name { font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-    .vw-recent-meta { font-family: var(--vw-mono); font-size: 11px; color: var(--vw-text-muted); white-space: nowrap; }
+    .vw-recent-meta { font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text-muted); white-space: nowrap; }
     .vw-recent-cached { width: 6px; height: 6px; border-radius: 50%; background: var(--vw-green); flex-shrink: 0; title: "Cached — instant restore"; }
     .vw-recent-remove { background: none; border: none; color: var(--vw-text-muted); cursor: pointer; font-size: 14px; padding: 0 2px; line-height: 1; opacity: 0; transition: opacity 0.15s; }
     .vw-recent-item:hover .vw-recent-remove { opacity: 1; }
     .vw-recent-remove:hover { color: var(--vw-red, #f87171); }
 
     /* Sequence tools popup (Feature 2) */
-    .vw-seq-popup { position: fixed; z-index: 350; background: var(--vw-panel); border: 1px solid var(--vw-accent); border-radius: 10px; padding: 10px 14px; box-shadow: 0 8px 30px rgba(0,0,0,0.4); font-family: var(--vw-mono); font-size: 11px; max-width: 420px; }
+    .vw-seq-popup { position: fixed; z-index: 350; background: var(--vw-panel); border: 1px solid var(--vw-accent); border-radius: 10px; padding: 10px 14px; box-shadow: 0 8px 30px rgba(0,0,0,0.4); font-family: var(--vw-mono); font-size: 12px; max-width: 420px; }
     .vw-seq-popup-row { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--vw-border); }
     .vw-seq-popup-row:last-child { border-bottom: none; }
-    .vw-seq-popup-label { color: var(--vw-text-dim); font-weight: 600; width: 80px; flex-shrink: 0; font-family: var(--vw-sans); font-size: 10px; text-transform: uppercase; }
+    .vw-seq-popup-label { color: var(--vw-text-dim); font-weight: 600; width: 80px; flex-shrink: 0; font-family: var(--vw-sans); font-size: 12px; text-transform: uppercase; }
     .vw-seq-popup-value { color: var(--vw-text); word-break: break-all; }
     .vw-seq-popup-copy { background: none; border: none; color: var(--vw-text-muted); cursor: pointer; font-size: 12px; margin-left: auto; padding: 0 4px; }
     .vw-seq-popup-copy:hover { color: var(--vw-accent); }
@@ -363,10 +373,10 @@
     .vw-col-sidebar-header h3 { font-family: var(--vw-sans); font-size: 14px; font-weight: 700; color: var(--vw-text); margin: 0; }
     .vw-col-sidebar-close { background: none; border: none; color: var(--vw-text-muted); cursor: pointer; font-size: 18px; }
     .vw-col-sidebar-body { flex: 1; overflow-y: auto; padding: 12px 16px; }
-    .vw-col-stat-row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--vw-border); font-family: var(--vw-mono); font-size: 11px; }
+    .vw-col-stat-row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--vw-border); font-family: var(--vw-mono); font-size: 12px; }
     .vw-col-stat-label { color: var(--vw-text-dim); }
     .vw-col-stat-value { color: var(--vw-text); font-weight: 600; }
-    .vw-col-top-val { display: flex; justify-content: space-between; padding: 3px 0; font-family: var(--vw-mono); font-size: 11px; }
+    .vw-col-top-val { display: flex; justify-content: space-between; padding: 3px 0; font-family: var(--vw-mono); font-size: 12px; }
     .vw-col-top-val span:first-child { color: var(--vw-text); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .vw-col-top-val span:last-child { color: var(--vw-text-muted); }
 
@@ -375,7 +385,7 @@
     .vw-split-left { flex: 2; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
     .vw-split-right { flex: 1; overflow-y: auto; display: flex; flex-direction: column; min-width: 0; }
     .vw-split-left { border-right: 2px solid var(--vw-border); }
-    .vw-split-label { font-family: var(--vw-sans); font-size: 10px; font-weight: 700; color: var(--vw-text-muted); text-transform: uppercase; letter-spacing: 0.5px; padding: 4px 12px; background: var(--vw-tab-bg); border-bottom: 1px solid var(--vw-border); }
+    .vw-split-label { font-family: var(--vw-sans); font-size: 12px; font-weight: 700; color: var(--vw-text-muted); text-transform: uppercase; letter-spacing: 0.5px; padding: 4px 12px; background: var(--vw-tab-bg); border-bottom: 1px solid var(--vw-border); }
 
     /* Anomaly highlight (Feature 7) */
     .vw-table tr.row-anomaly { background: rgba(251, 191, 36, 0.06) !important; }
@@ -389,21 +399,21 @@
     .vw-validation-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px; background: rgba(251,191,36,0.08); border-bottom: 1px solid var(--vw-border); flex-shrink: 0; }
     .vw-validation-header span { color: var(--vw-amber); font-weight: 600; font-family: var(--vw-sans); font-size: 12px; }
     .vw-validation-body { overflow-y: auto; padding: 8px 16px; }
-    .vw-validation-item { padding: 3px 0; color: var(--vw-text-dim); font-size: 11px; }
+    .vw-validation-item { padding: 3px 0; color: var(--vw-text-dim); font-size: 12px; }
     .vw-validation-item .v-warn { color: var(--vw-amber); }
     .vw-validation-item .v-err { color: var(--vw-red); }
 
     /* Share link overlay (Feature 10) */
     .vw-share-overlay { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 400; background: var(--vw-panel); border: 1px solid var(--vw-accent); border-radius: 10px; padding: 20px; box-shadow: 0 8px 30px rgba(0,0,0,0.4); font-family: var(--vw-sans); max-width: 500px; width: 90%; }
-    .vw-share-overlay textarea { width: 100%; height: 60px; font-family: var(--vw-mono); font-size: 11px; padding: 8px; border-radius: 6px; border: 1px solid var(--vw-border); background: var(--vw-tab-bg); color: var(--vw-text); resize: none; outline: none; }
+    .vw-share-overlay textarea { width: 100%; height: 60px; font-family: var(--vw-mono); font-size: 12px; padding: 8px; border-radius: 6px; border: 1px solid var(--vw-border); background: var(--vw-tab-bg); color: var(--vw-text); resize: none; outline: none; }
 
     /* Diff view (Feature 11) */
     .vw-diff-panel { padding: 16px; overflow-y: auto; flex: 1; }
     .vw-diff-summary { font-family: var(--vw-sans); font-size: 13px; color: var(--vw-text-dim); margin-bottom: 12px; }
     .vw-diff-added { background: rgba(52,211,153,0.08); }
     .vw-diff-removed { background: rgba(248,113,113,0.08); }
-    .vw-diff-badge-add { color: var(--vw-green); font-size: 10px; font-weight: 700; }
-    .vw-diff-badge-rm { color: var(--vw-red); font-size: 10px; font-weight: 700; }
+    .vw-diff-badge-add { color: var(--vw-green); font-size: 12px; font-weight: 700; }
+    .vw-diff-badge-rm { color: var(--vw-red); font-size: 12px; font-weight: 700; }
 
     /* Responsive */
     @media (max-width: 768px) {
@@ -415,9 +425,8 @@
     /* Print stylesheet */
     @media print {
       body { background: white !important; color: black !important; overflow: visible !important; height: auto !important; }
-      .vw-toolbar, .vw-footer, .vw-tabs, .vw-drop-zone, .vw-install-banner,
-      .vw-experimental-banner, .vw-pagination, .vw-split-right,
-      #vw-col-filter, #vw-export-menu, #vw-ctx-menu, #vw-colsearch,
+      .vw-toolbar, .vw-footer, .vw-tabs, .vw-drop-zone,
+        #vw-col-filter, #vw-export-menu, #vw-ctx-menu, #vw-colsearch,
       button { display: none !important; }
       .vw-workspace { margin: 0 !important; padding: 0 !important; overflow: visible !important; }
       .vw-content { overflow: visible !important; max-height: none !important; height: auto !important; }
@@ -431,33 +440,17 @@
       .vw-stat-card { border: 1px solid #ccc !important; break-inside: avoid; }
     }
   </style>
+  <link rel="stylesheet" href="views.css">
 </head>
 <body class="bg-slate-950 text-slate-300 components-loaded" style="margin:0;overflow:hidden;height:100vh;display:flex;flex-direction:column">
   <noscript><style>body>*{opacity:1!important}</style></noscript>
 
-  <!-- Feedback banner -->
-  <div class="vw-experimental-banner" id="vw-experimental-banner">
-    <span>BioPeek — bioinformatics file viewer. <a href="https://github.com/oriclabs/biopeek/issues" target="_blank">Report issues or suggest features</a></span>
-    <button class="vw-experimental-dismiss" id="vw-experimental-dismiss" title="Dismiss">&times;</button>
-  </div>
 
-  <!-- PWA install banner -->
-  <div class="vw-install-banner" id="vw-install-banner">
-    <span>Install BioPeek for offline use — view files without internet</span>
-    <button class="vw-install-btn" id="vw-install-btn">Install</button>
-    <button class="vw-install-dismiss" id="vw-install-dismiss">Dismiss</button>
-  </div>
-
-  <!-- Session restore banner -->
-  <div class="vw-install-banner" id="vw-restore-banner" style="display:none">
-    <span id="vw-restore-text">Restore previous session?</span>
-    <button class="vw-install-btn" id="vw-restore-btn">Restore</button>
-    <button class="vw-install-dismiss" id="vw-restore-dismiss">Dismiss</button>
-  </div>
 
   <!-- Drop zone (shown when no files open) -->
   <div class="vw-app" id="vw-app">
     <div class="vw-drop-zone" id="vw-drop-zone">
+      <span class="vw-brand vw-start-brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false"><rect x="2" y="4" width="28" height="24" rx="3" stroke="#7c3aed" stroke-width="1.5"/><path d="M8 12h16M8 16h12M8 20h14" stroke="#a78bfa" stroke-width="1.2" stroke-linecap="round"/></svg>BioPeek</span>
       <div class="vw-start-corner"><button type="button" class="vw-tbtn vw-icon-btn vw-help-btn" id="vw-help-btn-start" aria-label="Help" title="Help" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="12" cy="16.9" r="0.6" fill="currentColor"/></svg></button><button type="button" class="vw-tbtn vw-icon-btn vw-theme-btn" id="vw-theme-toggle-start" aria-label="Switch theme" title="Switch theme"><svg class="vw-ico-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg><svg class="vw-ico-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z" fill="currentColor"/></svg></button></div>
       <svg class="vw-drop-icon" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="1.5">
         <rect x="8" y="16" width="64" height="52" rx="4" stroke-dasharray="4 3"/>
@@ -466,19 +459,8 @@
       </svg>
       <div class="vw-drop-title">Drop bioinformatics files here</div>
       <div class="vw-drop-sub">
-        View FASTA, FASTQ, VCF, BED, GFF, CSV, and more — right in your browser.
+        Sequences, reads, variants, regions, annotations, alignments and tables, right in your browser.
         No uploads, no server. Your data never leaves your machine.
-      </div>
-      <div class="vw-drop-formats">
-        <span class="vw-format-tag">.fasta</span>
-        <span class="vw-format-tag">.fastq</span>
-        <span class="vw-format-tag">.vcf</span>
-        <span class="vw-format-tag">.bed</span>
-        <span class="vw-format-tag">.gff</span>
-        <span class="vw-format-tag">.csv</span>
-        <span class="vw-format-tag">.tsv</span>
-        <span class="vw-format-tag">.sam</span>
-        <span class="vw-format-tag">.txt</span>
       </div>
       <div style="display:flex;gap:12px;align-items:center">
         <button class="vw-drop-btn" id="vw-open-btn">Open Files</button>
@@ -494,14 +476,14 @@
       <div style="margin-top:16px;display:flex;gap:8px;max-width:500px;width:100%">
         <input id="vw-url-input" type="text" placeholder="Paste file URL (FASTA, VCF, CSV, ...)"
           style="flex:1;padding:8px 12px;border-radius:8px;border:1px solid var(--vw-border);background:var(--vw-panel);color:var(--vw-text);font-size:13px;font-family:var(--vw-sans);">
-        <button id="vw-url-load" style="padding:8px 16px;border-radius:8px;border:none;background:var(--vw-accent);color:#fff;font-weight:600;cursor:pointer;font-size:13px;">Load</button>
+        <button id="vw-url-load" class="vw-drop-btn" style="font-size:13px;padding:8px 16px">Load</button>
       </div>
       <div style="display:flex;gap:8px;max-width:500px;width:100%;align-items:center">
         <input type="text" id="vw-ncbi-input" placeholder="NCBI accession (NM_007294, NC_000017, NP_009225...)" style="flex:1;padding:8px 12px;border-radius:8px;border:1px solid var(--vw-border);background:var(--vw-panel);color:var(--vw-text);font-size:13px;font-family:var(--vw-mono);">
         <button class="vw-drop-btn" id="vw-ncbi-fetch-btn" style="font-size:13px;padding:8px 16px">Fetch NCBI</button>
       </div>
-      <div style="font-size:10px;color:var(--vw-text-muted);margin-top:2px">GenBank, RefSeq, UniProt accessions — fetches FASTA directly from NCBI/UniProt</div>
-      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.fastq,.fq,.vcf,.bed,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.bam" style="display:none">
+      <div style="font-size:12px;color:var(--vw-text-muted);margin-top:2px">GenBank, RefSeq, UniProt accessions — fetches FASTA directly from NCBI/UniProt</div>
+      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.pdb,.ent,.cif,.mmcif,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.gz,.bam,.bai" style="display:none">
       <!-- Recent files (populated from IndexedDB) -->
       <div class="vw-recent-panel" id="vw-recent-panel" style="display:none">
         <div class="vw-recent-header">
@@ -510,12 +492,27 @@
         </div>
         <div class="vw-recent-list" id="vw-recent-list"></div>
       </div>
+      <table class="vw-formats">
+        <caption>What BioPeek opens, and the charts it draws</caption>
+        <tr><th scope="row">FASTA<span class="vw-formats-ext">.fa .fasta .fna .faa</span></th><td>Sequences coloured by base or amino acid; length and GC distributions, GC along a sequence, top 4-mers</td></tr>
+        <tr><th scope="row">FASTQ<span class="vw-formats-ext">.fq .fastq</span></th><td>Per-base quality, mean quality, read lengths, GC content</td></tr>
+        <tr><th scope="row">VCF<span class="vw-formats-ext">.vcf</span></th><td>Variant types, Ti/Tv, variants by and along chromosomes</td></tr>
+        <tr><th scope="row">BED, bedGraph, peaks<span class="vw-formats-ext">.bed .bedgraph .bdg .narrowPeak .broadPeak</span></th><td>Region sizes and regions along chromosomes; signal along chromosomes; peak widths, signal and q-values</td></tr>
+        <tr><th scope="row">GFF3, GTF<span class="vw-formats-ext">.gff .gff3 .gtf</span></th><td>Feature types and lengths, features by and along chromosomes</td></tr>
+        <tr><th scope="row">GenBank, EMBL<span class="vw-formats-ext">.gb .gbk .gbff .embl</span></th><td>Feature map, circular or linear, and the features as a table</td></tr>
+        <tr><th scope="row">SAM, BAM<span class="vw-formats-ext">.sam .bam (and .bam.bai)</span></th><td>Mapping quality, read lengths, alignments by and along chromosomes, read counts; regions of a large BAM through its index</td></tr>
+        <tr><th scope="row">PDB, mmCIF<span class="vw-formats-ext">.pdb .ent .cif</span></th><td>A row per residue and a 3D view (cartoon, sticks, surface), coloured by chain, residue, B-factor or pLDDT</td></tr>
+        <tr><th scope="row">CSV, TSV, text<span class="vw-formats-ext">.csv .tsv .txt</span></th><td>A distribution for each numeric column</td></tr>
+      </table>
+      <div class="vw-formats-note">Every file opens as a table you can sort and filter, with Stats, Raw text and a BioLang console. Gzipped files (.gz) open too.</div>
     </div>
 
     <!-- Workspace (shown when files are open) -->
     <div class="vw-workspace" id="vw-workspace">
       <div class="vw-tabs" id="vw-tabs">
+        <span class="vw-brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false"><rect x="2" y="4" width="28" height="24" rx="3" stroke="#7c3aed" stroke-width="1.5"/><path d="M8 12h16M8 16h12M8 20h14" stroke="#a78bfa" stroke-width="1.2" stroke-linecap="round"/></svg>BioPeek</span>
         <button class="vw-tab-add" id="vw-add-tab" title="Open more files">+</button>
+        <div class="vw-tabs-end"><button type="button" class="vw-tbtn vw-icon-btn vw-help-btn" id="vw-help-btn" aria-label="Help" title="Help" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="12" cy="16.9" r="0.6" fill="currentColor"/></svg></button><button type="button" class="vw-tbtn vw-icon-btn vw-theme-btn" id="vw-theme-toggle" aria-label="Switch theme" title="Switch theme"><svg class="vw-ico-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg><svg class="vw-ico-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z" fill="currentColor"/></svg></button></div>
       </div>
       <div class="vw-toolbar" id="vw-toolbar">
         <div class="vw-toolbar-group">
@@ -529,6 +526,9 @@
           <button class="vw-tbtn" data-view="stats" id="vw-view-stats">Stats</button>
           <button class="vw-tbtn" data-view="raw" id="vw-view-raw">Raw</button>
           <button class="vw-tbtn" data-view="console" id="vw-view-console">BioLang</button>
+          <button class="vw-tbtn" data-view="tracks" id="vw-view-tracks" style="display:none" title="The open files with positions, on one axis">Tracks</button>
+          <button class="vw-tbtn" data-view="structure" id="vw-view-structure" style="display:none" title="The structure in three dimensions">3D</button>
+          <button class="vw-tbtn" data-view="scatter" id="vw-view-scatter" style="display:none" title="Two number columns as points, such as a UMAP">Scatter</button>
           <button type="button" class="vw-tbtn vw-summary-toggle" id="vw-split-toggle" aria-pressed="false" title="Show the summary beside the table (S)"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span>Summary</span></button>
         </div>
         <div class="vw-toolbar-sep"></div>
@@ -540,6 +540,7 @@
             <button class="vw-tbtn" id="vw-view-menu-btn" title="Display options">Display &#9662;</button>
             <div id="vw-view-menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:var(--vw-panel);border:1px solid var(--vw-border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.4);z-index:200;min-width:180px;padding:4px 0;font-family:var(--vw-sans);font-size:12px">
               <button class="vw-view-item" id="vw-color-toggle" title="Toggle sequence coloring"><span class="vw-vi-icon">&#127912;</span> Color <span class="vw-vi-check" id="vw-vi-color">&#10003;</span></button>
+              <button class="vw-view-item" id="vw-cb-bases-toggle" title="Bases in colours that colour-blind readers can tell apart"><span class="vw-vi-icon">&#9681;</span> Colour-blind safe bases <span class="vw-vi-check" id="vw-vi-cb-bases">&#10003;</span></button>
               <button class="vw-view-item" id="vw-heatmap-toggle" title="Toggle column heatmap"><span class="vw-vi-icon">&#127777;</span> Heatmap <span class="vw-vi-check" id="vw-vi-heatmap">&#10003;</span></button>
               <button class="vw-view-item vw-detail-toggle" id="vw-detail-toggle" title="Toggle row detail panel"><span class="vw-vi-icon">&#8597;</span> Detail Panel <span class="vw-vi-check" id="vw-vi-detail"></span></button>
               <button class="vw-view-item vw-bookmark-btn" id="vw-bookmark-toggle" title="Toggle bookmark column"><span class="vw-vi-icon">&#9734;</span> Bookmarks <span class="vw-vi-check" id="vw-vi-bookmark"></span></button>
@@ -547,6 +548,14 @@
               <div style="border-top:1px solid var(--vw-border);margin:4px 0"></div>
               <button class="vw-view-item" id="vw-transpose-btn" title="Transpose view"><span class="vw-vi-icon">&#8633;</span> Transpose</button>
               <button class="vw-view-item" id="vw-highlight-btn" title="Conditional highlighting"><span class="vw-vi-icon">&#9733;</span> Highlight</button>
+              <div style="border-top:1px solid var(--vw-border);margin:4px 0"></div>
+              <div style="display:flex;align-items:center;gap:4px;padding:4px 12px">
+                <span style="font-size:12px;color:var(--vw-text-muted)">Zoom:</span>
+                <button class="vw-view-item" id="zoom-out" style="padding:2px 8px;flex:none;min-width:0" title="Zoom out">A-</button>
+                <span id="zoom-label" style="font-size:12px;color:var(--vw-text-muted);min-width:30px;text-align:center;font-family:var(--vw-mono)">100%</span>
+                <button class="vw-view-item" id="zoom-in" style="padding:2px 8px;flex:none;min-width:0" title="Zoom in">A+</button>
+                <button class="vw-view-item" id="zoom-reset" style="padding:2px 8px;flex:none;min-width:0" title="Reset zoom">Reset</button>
+              </div>
             </div>
           </div>
           <!-- Primary actions (always visible) -->
@@ -557,8 +566,6 @@
           <button class="vw-tbtn" id="vw-screenshot-btn" title="Screenshot">&#128247;</button>
           <button class="vw-tbtn" id="vw-share-btn" title="Share link">&#128279;</button>
           <button class="vw-tbtn vw-export-btn" id="vw-export-btn">Export &#9662;</button>
-          <span class="vw-tb-divider" aria-hidden="true"></span>
-          <button type="button" class="vw-tbtn vw-icon-btn vw-help-btn" id="vw-help-btn" aria-label="Help" title="Help" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="12" cy="16.9" r="0.6" fill="currentColor"/></svg></button><button type="button" class="vw-tbtn vw-icon-btn vw-theme-btn" id="vw-theme-toggle" aria-label="Switch theme" title="Switch theme"><svg class="vw-ico-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg><svg class="vw-ico-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z" fill="currentColor"/></svg></button>
         </div>
       </div>
       <div class="vw-content" id="vw-content"></div>
@@ -585,6 +592,7 @@
     <div class="vw-col-sidebar-body" id="vw-col-sidebar-body"></div>
   </div>
 
+  <script src="zoom-controls.js"></script>
   <script src="move-from-biolang-dev.js"></script>
   <script>
     // On the first visit here, bring saved settings and recent files over from
@@ -599,7 +607,9 @@
           document.body.appendChild(s);
         });
       }
-      function start() { load("viewer-core.js").then(function () { return load("viewer.js"); }); }
+      function start() {
+        load("viewer-core.js").then(function () { return load("bam.js"); }).then(function () { return load("tracks.js"); }).then(function () { return load("structure.js"); }).then(function () { return load("scatter.js"); }).then(function () { return load("receive-file.js"); }).then(function () { return load("viewer.js"); });
+      }
       var move = window.BiolangMove ? window.BiolangMove.run() : Promise.resolve();
       move.then(start, start);
     })();

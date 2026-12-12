@@ -224,16 +224,99 @@ test.describe('Feature tests', () => {
     expect(format2.toLowerCase()).toBe('csv');
   });
 
-  test('experimental banner can be dismissed', async ({ page }) => {
+  test('no feedback bar; About links to the issue tracker', async ({ page }) => {
     await openViewer(page);
+    await expect(page.locator('#vw-experimental-banner')).toHaveCount(0);
+    await page.locator('.vw-help-btn:visible').first().click();
+    await page.getByRole('menuitem', { name: 'About BioPeek' }).click();
+    await expect(page.locator('dialog.vw-about a', { hasText: 'Report a problem' }))
+      .toHaveAttribute('href', 'https://github.com/oriclabs/biopeek/issues');
+  });
 
-    const banner = page.locator('#vw-experimental-banner');
-    // Banner may or may not be visible depending on localStorage
-    if (await banner.isVisible()) {
-      await page.locator('#vw-experimental-dismiss').click();
-      await page.waitForTimeout(200);
-      await expect(banner).not.toBeVisible();
+  test('colour-blind safe bases switch the base colours and are remembered', async ({ page }) => {
+    await loadFixture(page, 'sample.fasta');
+    const base = page.locator('.nt-A').first();
+    const before = await base.evaluate((el) => getComputedStyle(el).color);
+    await openDisplayMenu(page);
+    await page.locator('#vw-cb-bases-toggle').click();
+    await expect(page.locator('#vw-vi-cb-bases')).toHaveClass(/\bon\b/);
+    const after = await base.evaluate((el) => getComputedStyle(el).color);
+    expect(after).not.toBe(before);
+    await page.reload();
+    await expect(page.locator('html')).toHaveClass(/vw-cb-bases/);
+  });
+
+  test('Diff turns on and off, and selecting rows keeps it', async ({ page }) => {
+    await loadFixture(page, 'sample.csv');
+    await page.locator('#vw-file-input').setInputFiles(require('path').join(__dirname, '..', 'fixtures', 'sample.csv'));
+    await expect(page.locator('.vw-tab')).toHaveCount(2);
+    const diff = page.locator('#vw-diff-btn');
+    await expect(diff).toBeVisible();
+    await expect(diff).toHaveAttribute('aria-pressed', 'false');
+    await diff.click();
+    await expect(page.locator('.vw-diff-panel')).toBeVisible();
+    await expect(diff).toHaveAttribute('aria-pressed', 'true');
+    await diff.click();
+    await expect(page.locator('.vw-diff-panel')).toHaveCount(0);
+    await expect(diff).toHaveAttribute('aria-pressed', 'false');
+    // Selecting two rows adds "Diff Rows" in the footer; the toolbar's Diff stays.
+    const rows = page.locator('#vw-content tbody tr');
+    await rows.nth(0).click({ modifiers: ['Control'] });
+    await rows.nth(1).click({ modifiers: ['Control'] });
+    await expect(page.locator('#vw-row-diff-btn')).toBeVisible();
+    await rows.nth(1).click({ modifiers: ['Control'] });
+    await expect(page.locator('#vw-row-diff-btn')).toHaveCount(0);
+    await expect(diff).toBeVisible();
+  });
+
+  test('Transpose shows when it is on, also after Ctrl+T', async ({ page }) => {
+    await loadFixture(page, 'sample.csv');
+    await openDisplayMenu(page);
+    const tb = page.locator('#vw-transpose-btn');
+    await tb.click();
+    await expect(tb).toHaveAttribute('aria-pressed', 'true');
+    await expect(tb).toHaveClass(/\bactive\b/);
+    expect(await tb.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+    await page.locator('#vw-content').click({ position: { x: 5, y: 5 } }).catch(() => {});
+    await page.keyboard.press('Control+t');
+    await expect(tb).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('Table leaves Diff, and double-clicks in Diff leave the file alone', async ({ page }) => {
+    await loadFixture(page, 'sample.csv');
+    await page.locator('#vw-file-input').setInputFiles(require('path').join(__dirname, '..', 'fixtures', 'sample.vcf'));
+    await page.locator('#vw-file-input').setInputFiles(require('path').join(__dirname, '..', 'fixtures', 'sample.csv'));
+    await expect(page.locator('.vw-tab')).toHaveCount(3);
+    const diff = page.locator('#vw-diff-btn');
+    await diff.click();
+    const panel = page.locator('.vw-diff-panel');
+    await expect(panel).toBeVisible();
+    const cell = panel.locator('td').nth(2);
+    if (await cell.count()) {
+      await cell.dblclick();
+      await expect(panel.locator('input, textarea')).toHaveCount(0);
     }
+    await page.locator('#vw-view-table').click();
+    await expect(panel).toHaveCount(0);
+    await expect(diff).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('the column menu opens the column stats panel', async ({ page }) => {
+    await loadFixture(page, 'sample.csv');
+    await page.locator('.vw-table th', { hasText: 'expression' }).first().locator('.col-filter-icon').click();
+    await page.getByRole('button', { name: 'Column stats' }).click();
+    await expect(page.locator('#vw-col-sidebar')).toHaveClass(/\bopen\b/);
+    await expect(page.locator('#vw-col-sidebar-title')).toHaveText('expression');
+  });
+
+  test('Escape closes the FASTQ QC panel', async ({ page }) => {
+    await loadFixture(page, 'sample.fastq');
+    const qc = page.locator('#vw-fastq-qc-btn');
+    if (!(await qc.isVisible())) await openDisplayMenu(page);
+    await qc.click();
+    await expect(page.locator('#vw-fastq-qc-panel')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#vw-fastq-qc-panel')).toHaveCount(0);
   });
 
 });

@@ -4,9 +4,11 @@
   var DEFAULT = 100;
   var KEY = 'biopeek_zoom';
 
-  function getZoom() { return parseInt(localStorage.getItem(KEY)) || DEFAULT; }
+  // Storage can be refused (private windows, blocked cookies): zoom then
+  // works for this visit only.
+  function getZoom() { try { return parseInt(localStorage.getItem(KEY)) || DEFAULT; } catch (e) { return DEFAULT; } }
   function applyZoom(z) {
-    localStorage.setItem(KEY, z);
+    try { localStorage.setItem(KEY, z); } catch (e) {}
     document.body.style.zoom = (z / 100).toString();
     var label = document.getElementById('zoom-label');
     if (label) label.textContent = z + '%';

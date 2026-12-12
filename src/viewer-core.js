@@ -34,6 +34,8 @@
     csv:   { icon: "📋", color: "#22d3ee" },
     tsv:   { icon: "📋", color: "#22d3ee" },
     sam:   { icon: "🗂️", color: "#fb923c" },
+    genbank: { icon: "📜", color: "#4ade80" },
+    structure: { icon: "🧊", color: "#2dd4bf" },
     txt:   { icon: "📄", color: "#94a3b8" }
   };
 
@@ -44,11 +46,13 @@
     if (ext === "fa" || ext === "fna" || ext === "faa" || ext === "fasta") return "fasta";
     if (ext === "fq" || ext === "fastq") return "fastq";
     if (ext === "vcf") return "vcf";
-    if (ext === "bed") return "bed";
+    if (ext === "bed" || ext === "bedgraph" || ext === "bdg" || ext === "narrowpeak" || ext === "broadpeak") return "bed";
     if (ext === "gff" || ext === "gff3" || ext === "gtf") return "gff";
     if (ext === "csv") return "csv";
     if (ext === "tsv") return "tsv";
     if (ext === "sam") return "sam";
+    if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") return "genbank";
+    if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif") return "structure";
     return null;
   }
 
@@ -57,12 +61,22 @@
     if (ext === "fa" || ext === "fna" || ext === "faa") ext = "fasta";
     if (ext === "fq") ext = "fastq";
     if (ext === "gff3" || ext === "gtf") ext = "gff";
+    // bedGraph and ENCODE peak files are BED with more columns.
+    if (ext === "bedgraph" || ext === "bdg" || ext === "narrowpeak" || ext === "broadpeak") ext = "bed";
+    if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") ext = "genbank";
+    if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif") ext = "structure";
 
     // Content sniff first (overrides wrong extensions)
     var head = text.substring(0, 2000);
     var firstLine = head.split("\n")[0] || "";
 
     // Strong signatures (unique first chars / headers)
+    // GenBank starts with LOCUS; EMBL with ID and two-letter line codes.
+    if (/^LOCUS\s/.test(head.replace(/^\s+/, ""))) return "genbank";
+    if (/^ID {3}\S/.test(head.replace(/^\s+/, "")) && /^(AC|DE|FT|SQ|XX)(\s|$)/m.test(head)) return "genbank";
+    // PDB's fixed columns or record names; mmCIF's data block
+    if (/^(ATOM  |HETATM)[ \w]{5} .{4}.[ \w]{3} .[ \d-]{4}.{4}[ \d.-]{24}/m.test(head) || /^HEADER {4}.{40}\d\d-[A-Z]{3}-\d\d {3}\w{4}/m.test(head)) return "structure";
+    if (/^\s*(#[^\n]*\n\s*)*data_\S*\s/i.test(head) && /^_(atom_site|entry|audit_conform|struct|cell|exptl|citation|entity|ma_\w+|pdbx_\w+)\./m.test(head)) return "structure";
     if (head.indexOf("##fileformat=VCF") !== -1) return "vcf";
     if (head.indexOf("##gff-version") !== -1) return "gff";
 
@@ -159,7 +173,8 @@
     }
 
     // Check for very low parse rate (might be wrong format)
-    if (result.format !== "txt" && result.rows.length > 0) {
+    // (a structure has a row per residue, of many atom lines)
+    if (result.format !== "txt" && result.format !== "structure" && result.rows.length > 0) {
       var approxLines = (result._rawLineCount || 0);
       if (approxLines > 10 && result.rows.length < approxLines * 0.1) {
         var hint = "Only " + result.rows.length + " records parsed from ~" + approxLines.toLocaleString() + " lines.";
@@ -419,7 +434,103 @@
     return total;
   }
 
+  // Counts different values, whatever their length: a number when exact, or
+  // text saying how many there are at least, from 10,000 on or once the
+  // values kept for comparison pass maxChars characters.
+  function distinctCounter(maxChars) {
+    var seen = new Set(), chars = 0, atLeast = "";
+    return {
+      add: function(v) {
+        if (atLeast) return;
+        v = String(v);
+        if (seen.has(v)) return;
+        seen.add(v);
+        chars += v.length;
+        if (seen.size > 10000) atLeast = ">10,000";
+        else if (chars > maxChars) atLeast = "\u2265" + seen.size.toLocaleString();
+        if (atLeast) seen = null;
+      },
+      result: function() { return atLeast || seen.size; }
+    };
+  }
+
+  // ── Genome positions ────────────────────────────────────────────────
+
+  // Which of `names` a typed or foreign sequence name means, or null. The
+  // same name wins; then the same ignoring case; then the same but for a
+  // leading "chr" (1 and chr1), if exactly one name fits. M and MT are not
+  // matched to each other: hg19's chrM and GRCh37's MT are different
+  // sequences.
+  function matchSequenceName(name, names) { return sequenceMatcher(names)(name); }
+
+  // The same for many names against one list, which is looked through once.
+  function sequenceMatcher(names) {
+    var same = new Set(names), low = new Map(), bare = new Map();
+    var add = function(map, key, n) { var a = map.get(key); if (a) a.push(n); else map.set(key, [n]); };
+    same.forEach(function(n) {
+      var l = String(n).toLowerCase();
+      add(low, l, n);
+      add(bare, l.replace(/^chr/, ""), n);
+    });
+    return function(name) {
+      name = String(name);
+      if (same.has(name)) return name;
+      var l = name.toLowerCase(), b = l.replace(/^chr/, "");
+      var hits = low.get(l) || (b && bare.get(b)) || [];
+      return hits.length === 1 ? hits[0] : null;
+    };
+  }
+
+  // "chr1", "chr1:12,345" or "chr1:1k-5k" as { name, start, end }: 1-based,
+  // both ends included; end is null for a single place, and both are null for
+  // a whole sequence. `names`, when given, settles names that have a colon of
+  // their own (HLA-A*01:01). null when it is not a region.
+  function parseRegion(text, names) {
+    var t = String(text || "").trim();
+    if (!t) return null;
+    if (names && matchSequenceName(t, names)) return { name: matchSequenceName(t, names), start: null, end: null };
+    var m = t.match(/^(.+):(\d[\d,]*(?:\.\d+)?[kmKM]?)(?:\s*(?:-|\u2013|\.\.)\s*(\d[\d,]*(?:\.\d+)?[kmKM]?))?$/);
+    var place = function(v) {
+      var u = v.match(/^([\d,.]+)([kmKM]?)$/), n = Number(u[1].replace(/,/g, ""));
+      if (u[2]) n *= u[2].toLowerCase() === "k" ? 1e3 : 1e6;
+      return isFinite(n) && n === Math.floor(n) ? n : NaN;
+    };
+    if (!m) return /\s/.test(t) || /:/.test(t) ? null : { name: t, start: null, end: null };
+    var start = place(m[2]), end = m[3] === undefined ? null : place(m[3]);
+    if (isNaN(start) || (end !== null && (isNaN(end) || end < start))) return null;
+    var name = m[1].trim();
+    return { name: (names && matchSequenceName(name, names)) || name, start: Math.max(1, start), end: end };
+  }
+
+  // Bases of the reference a CIGAR covers (M, D, N, = and X).
+  function cigarSpan(cigar) {
+    var len = 0, re = /(\d+)([MIDNSHP=X])/g, m;
+    while ((m = re.exec(String(cigar)))) if ("MDN=X".indexOf(m[2]) !== -1) len += Number(m[1]);
+    return len;
+  }
+
+  // The place of a table row, 1-based with both ends included, whatever the
+  // format counts in: { name, start, end }, or null for a row without one.
+  function rowSpan(format, row) {
+    var name, start, end;
+    if (format === "vcf") { name = row[0]; start = Number(row[1]); end = start + Math.max(1, String(row[3] || "").length) - 1; }
+    else if (format === "bed") { name = row[0]; start = Number(row[1]) + 1; end = Math.max(start, Number(row[2])); }
+    else if (format === "gff") { name = row[0]; start = Number(row[3]); end = Number(row[4]); }
+    else if (format === "sam") {
+      name = row[2]; start = Number(row[3]);
+      end = start + Math.max(1, (row[1] & 4) ? 0 : cigarSpan(row[5])) - 1;
+      if (name === "*" || start < 1) return null;
+    } else return null;
+    return isFinite(start) && isFinite(end) ? { name: String(name), start: start, end: end } : null;
+  }
+
   var core = {
+    matchSequenceName: matchSequenceName,
+    sequenceMatcher: sequenceMatcher,
+    parseRegion: parseRegion,
+    cigarSpan: cigarSpan,
+    rowSpan: rowSpan,
+    distinctCounter: distinctCounter,
     vcfVariantStats: vcfVariantStats,
     bedCoveredBases: bedCoveredBases,
     proxyUrl: proxyUrl,

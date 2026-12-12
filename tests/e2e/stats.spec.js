@@ -82,6 +82,26 @@ test.describe('Statistics view tests', () => {
     expect(cardCount).toBeGreaterThan(0);
   });
 
+  test('a file that loads whole gets exact column stats', async ({ page }) => {
+    await loadFixture(page, 'sample.csv');
+    await switchView(page, 'stats');
+    const card = page.locator('.vw-column-stats');
+    await expect(card).toContainText('Column stats — 5 total rows');
+    await expect(card).toContainText('All values are exact');
+    // expression: 8.5, 12.3, 3.2, 6.7, 25.1 → min 3.2, max 25.1, median 8.5
+    const row = card.locator('tr', { hasText: 'expression' });
+    await expect(row.locator('td')).toHaveText(['expression', 'num', '5', '5', '3.200', '25.1', '11.2', '8.500', '7.562']);
+    await expect(card).not.toContainText('~');
+    // No streaming button for a file that is already whole
+    await expect(page.getByRole('button', { name: 'Compute Full-File Stats' })).toHaveCount(0);
+  });
+
+  test('VCF that loads whole gets column stats too', async ({ page }) => {
+    await loadFixture(page, 'sample.vcf');
+    await switchView(page, 'stats');
+    await expect(page.locator('.vw-column-stats')).toContainText('Column stats — 5 total rows');
+  });
+
   test('stats view with key 2 shortcut', async ({ page }) => {
     await loadFixture(page, 'sample.csv');
 
