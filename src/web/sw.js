@@ -12,6 +12,7 @@ const SHELL = [
   "zoom-controls.js",
   "viewer-core.js",
   "bam.js",
+  "tracks.js",
   "viewer.js",
   "views.css",
   "manifest.webmanifest",

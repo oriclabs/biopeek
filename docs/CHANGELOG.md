@@ -37,6 +37,7 @@
 
 ### Added
 - **BAM** (.bam, with or without its .bai index) opens in the same table, charts and raw view as SAM, read in the browser with nothing sent anywhere. Up to 100,000 reads load at once; a longer file says it is partly loaded and can be read up to 1,000,000. With the index, typing a region goes straight to its place in the file, and the totals come from the index. Damaged or cut-short files show what could be read and say where it stops. The values are the same as samtools gives, checked on its own output.
+- **Genome tracks** (the Tracks button, or key 5, for BAM, SAM, VCF, BED, bedGraph, peak, GFF and GTF files): every open file with positions on one axis. Reads show their depth (the same as `samtools depth`) and, closer in, each read with its gaps, insertions and mismatches; genes show their transcripts, exons and coding parts; bedGraph shows its values. Drag, the arrow keys, Ctrl and the wheel or + and − move and zoom; the box takes a region or a gene name. Clicking something shows its details and takes you to its row. Each track says which assembly its file names, or that it names none, and a warning appears when files give the same sequence different lengths. chr1 and 1 are matched only when one name fits. Save PNG saves the picture.
 - **Read counts** for a BAM, the same as `samtools flagstat`, in the Stats view.
 - **TAGS column** for SAM and BAM: the optional fields of each read (NM, MD, RG and so on). They were left out before.
 - **Export as SAM** for SAM and BAM, with the header and the reads shown.

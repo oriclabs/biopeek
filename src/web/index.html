@@ -514,6 +514,7 @@
           <button class="vw-tbtn" data-view="stats" id="vw-view-stats">Stats</button>
           <button class="vw-tbtn" data-view="raw" id="vw-view-raw">Raw</button>
           <button class="vw-tbtn" data-view="console" id="vw-view-console">BioLang</button>
+          <button class="vw-tbtn" data-view="tracks" id="vw-view-tracks" style="display:none" title="The open files with positions, on one axis">Tracks</button>
           <button type="button" class="vw-tbtn vw-summary-toggle" id="vw-split-toggle" aria-pressed="false" title="Show the summary beside the table (S)"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span>Summary</span></button>
         </div>
         <div class="vw-toolbar-sep"></div>
@@ -595,7 +596,7 @@
         });
       }
       function start() {
-        load("viewer-core.js").then(function () { return load("bam.js"); }).then(function () { return load("viewer.js"); });
+        load("viewer-core.js").then(function () { return load("bam.js"); }).then(function () { return load("tracks.js"); }).then(function () { return load("viewer.js"); });
       }
       var move = window.BiolangMove ? window.BiolangMove.run() : Promise.resolve();
       move.then(start, start);

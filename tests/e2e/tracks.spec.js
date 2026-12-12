@@ -1,0 +1,130 @@
+// Genome tracks: the open files with positions, on one axis. What is worked
+// out from the files is checked in tests/unit/tracks.test.js.
+const { test, expect } = require('@playwright/test');
+const fs = require('node:fs');
+const path = require('node:path');
+const { openViewer, loadFixture, lowContrastText, setTheme } = require('./helpers');
+
+const BAM = path.join(__dirname, '..', 'fixtures', 'bam', 'many.bam');
+const text = (name, body) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(body) });
+const vcf = (header = '') => text('v.vcf', `##fileformat=VCFv4.2\n${header}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n` +
+  '1\t30020\trs1\tA\tG\t5\tPASS\t.\n1\t30050\trs2\tAC\tA\t5\tPASS\t.\n1\t30090\t.\tA\tATTT\t5\tq10\t.\n');
+const gff = text('g.gff3', '##gff-version 3\n#!genome-build toy1\n##sequence-region chr1 1 60000\n' +
+  'chr1\tt\tgene\t30001\t31000\t.\t+\t.\tID=g1;Name=ABC1\nchr1\tt\tmRNA\t30001\t31000\t.\t+\t.\tID=t1;Parent=g1;Name=ABC1-201\n' +
+  'chr1\tt\texon\t30001\t30200\t.\t+\t.\tParent=t1\nchr1\tt\texon\t30801\t31000\t.\t+\t.\tParent=t1\nchr2\tt\tgene\t500\t900\t.\t-\t.\tID=g2;Name=XYZ9\n');
+
+async function openAll(page, list) {
+  for (const [i, files] of list.entries()) {
+    await page.locator('#vw-file-input').setInputFiles(files);
+    await expect(page.locator('.vw-tab')).toHaveCount(i + 1);
+  }
+  await page.locator('#vw-view-tracks').click();
+  await expect(page.locator('.vw-tk-place')).not.toBeEmpty();
+}
+const info = (page, name) => page.locator('.vw-tk-row').filter({ has: page.getByText(name, { exact: true }) }).locator('.vw-tk-info');
+const place = (page) => page.locator('.vw-tk-place');
+async function goTo(page, where) {
+  await page.locator('.vw-tk-go').fill(where);
+  await page.locator('.vw-tk-go').press('Enter');
+}
+/** Clicks a base's middle on a track, `y` pixels down. */
+async function clickAt(page, name, share, y) {
+  const canvas = page.locator('.vw-tk-row').filter({ has: page.getByText(name, { exact: true }) }).locator('canvas');
+  const box = await canvas.boundingBox();
+  await canvas.click({ position: { x: box.width * share, y } });
+}
+
+test.beforeEach(async ({ page }) => { await openViewer(page); });
+
+test('files share one axis, each under its own name for the sequence', async ({ page }) => {
+  await openAll(page, [[BAM], vcf('##reference=file:///d/hg19.fa\n##contig=<ID=1,length=61000>\n'), text('r.bed', 'chr1\t30010\t30150\tpeakA\n'), gff]);
+  await goTo(page, '1:30,000-30.1k');
+  await expect(place(page)).toContainText('chr1:30,000-30,100 (101 bp)');
+  await expect(info(page, 'many.bam')).toContainText(/^Depth up to 5, \d+ reads$/); // samtools depth: 5 at most here
+  await expect(info(page, 'v.vcf')).toContainText('Named 1 here. 3 variants');
+  await expect(info(page, 'r.bed')).toContainText('1 record');
+  await expect(page.locator('.vw-tk-asm')).toHaveText(['Assembly: toy1', 'Assembly: hg19.fa', 'Assembly not stated', 'Assembly: toy1']);
+  await expect(page.locator('.vw-tk-notice')).toContainText('60,000 in many.bam, g.gff3; 61,000 in v.vcf');
+  await goTo(page, 'chr2');
+  await expect(info(page, 'v.vcf')).toHaveText('No chr2 in this file');
+  await expect(page.locator('.vw-tk-notice')).toBeHidden();
+});
+
+test('a gene is found by name, and a click leads to its row', async ({ page }) => {
+  await openAll(page, [text('r.bed', 'chr1\t1\t50\ta\n'), gff]);
+  await page.locator('.vw-tk-go').pressSequentially('xy');
+  await page.getByRole('option', { name: /XYZ9/ }).click();
+  await expect(place(page)).toContainText('chr2:');
+  await goTo(page, 'abc1');
+  await expect(place(page)).toContainText('chr1:29,701-31,300');
+  await expect(page.locator('.vw-tk-detail')).toContainText('ABC1 (gene), chr1:30,001-31,000, from g.gff3');
+  await expect(info(page, 'g.gff3')).toHaveText('1 record'); // the transcript, with its exons
+  await clickAt(page, 'g.gff3', 0.3, 6);
+  await expect(page.locator('.vw-tk-detail')).toContainText('ABC1-201 (mRNA)');
+  await page.getByRole('button', { name: 'Show in table' }).click();
+  await expect(page.locator('#vw-view-table')).toHaveClass(/active/);
+  await expect(page.locator('.vw-detail-panel')).toContainText('Record #2');
+  await page.locator('#vw-view-tracks').click();
+  await goTo(page, 'no-such-gene');
+  await expect(page.getByText('No region, gene or record called no-such-gene')).toBeVisible();
+});
+
+test('reads come through the index, and one can be opened in the table', async ({ page }) => {
+  await openAll(page, [[BAM, BAM + '.bai']]);
+  await goTo(page, 'chr2:20,000-20,050');
+  await expect(info(page, 'many.bam')).toContainText(/^Depth up to \d+, \d+ reads?$/);
+  await clickAt(page, 'many.bam', 0.5, 60);
+  const what = await page.locator('.vw-tk-detail span').textContent();
+  const name = what.split(',')[0];
+  await page.getByRole('button', { name: 'Show in table' }).click();
+  await expect(page.locator('.vw-detail-panel')).toContainText(name);
+  await expect(page.locator('.vw-bam-bar')).toContainText('overlap chr2:');
+});
+
+test('the keyboard and the mouse move and zoom', async ({ page }) => {
+  await openAll(page, [vcf('##contig=<ID=1,length=61000>\n')]);
+  await goTo(page, '1:30,001-30,100');
+  await page.locator('.vw-tk-area').focus();
+  await page.keyboard.press('-');
+  await expect(place(page)).toContainText('(200 bp)');
+  await page.keyboard.press('+');
+  await expect(place(page)).toContainText('(100 bp)');
+  await page.keyboard.press('ArrowLeft');
+  await expect(place(page)).toContainText('1:29,981-30,080');
+  const canvas = page.locator('.vw-tk-row canvas').nth(1), box = await canvas.boundingBox();
+  await page.mouse.move(box.x + 100, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 100 + box.width / 2, box.y + 5, { steps: 3 });
+  await page.mouse.up();
+  await expect(place(page)).toContainText('1:29,931-30,030');
+  await page.mouse.move(box.x + box.width / 2, box.y + 5);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, 100);
+  await page.keyboard.up('Control');
+  await expect(place(page)).not.toContainText('(100 bp)');
+  await page.keyboard.press('Home');
+});
+
+test('signal, the picture, and files with no positions', async ({ page }) => {
+  const rows = Array.from({ length: 40 }, (_, i) => `chr1\t${i * 10}\t${i * 10 + 10}\t${i - 20}`).join('\n');
+  await openAll(page, [text('s.bedgraph', rows + '\n')]);
+  await expect(info(page, 's.bedgraph')).toContainText('40 intervals, -20 to 19');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save the tracks as a picture' }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^chr1.*\.png$/);
+  expect(fs.readFileSync(await download.path()).subarray(1, 4).toString()).toBe('PNG');
+  await loadFixture(page, 'sample.csv');
+  await expect(page.locator('#vw-view-tracks')).toBeHidden();
+  await page.keyboard.press('5');
+  await expect(page.locator('.vw-tk')).toHaveCount(0);
+});
+
+for (const dark of [true, false]) {
+  test(`text contrast, ${dark ? 'dark' : 'light'} theme`, async ({ page }) => {
+    await setTheme(page, dark);
+    await openAll(page, [[BAM], vcf('##contig=<ID=1,length=61000>\n'), gff]);
+    await page.locator('.vw-tk-go').pressSequentially('abc');
+    await expect(page.locator('.vw-tk-option').first()).toBeVisible();
+    await page.keyboard.press('ArrowDown');
+    expect(await page.evaluate(lowContrastText)).toEqual([]);
+  });
+}

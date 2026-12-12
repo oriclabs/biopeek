@@ -454,15 +454,24 @@
   // leading "chr" (1 and chr1), if exactly one name fits. M and MT are not
   // matched to each other: hg19's chrM and GRCh37's MT are different
   // sequences.
-  function matchSequenceName(name, names) {
-    name = String(name);
-    if (names.indexOf(name) !== -1) return name;
-    var only = function(fits) { var hits = names.filter(fits); return hits.length === 1 ? hits[0] : null; };
-    var low = name.toLowerCase(), bare = low.replace(/^chr/, "");
-    var ci = names.filter(function(n) { return String(n).toLowerCase() === low; });
-    if (ci.length) return ci.length === 1 ? ci[0] : null;
-    if (!bare) return null;
-    return only(function(n) { return String(n).toLowerCase().replace(/^chr/, "") === bare; });
+  function matchSequenceName(name, names) { return sequenceMatcher(names)(name); }
+
+  // The same for many names against one list, which is looked through once.
+  function sequenceMatcher(names) {
+    var same = new Set(names), low = new Map(), bare = new Map();
+    var add = function(map, key, n) { var a = map.get(key); if (a) a.push(n); else map.set(key, [n]); };
+    same.forEach(function(n) {
+      var l = String(n).toLowerCase();
+      add(low, l, n);
+      add(bare, l.replace(/^chr/, ""), n);
+    });
+    return function(name) {
+      name = String(name);
+      if (same.has(name)) return name;
+      var l = name.toLowerCase(), b = l.replace(/^chr/, "");
+      var hits = low.get(l) || (b && bare.get(b)) || [];
+      return hits.length === 1 ? hits[0] : null;
+    };
   }
 
   // "chr1", "chr1:12,345" or "chr1:1k-5k" as { name, start, end }: 1-based,
@@ -510,6 +519,7 @@
 
   var core = {
     matchSequenceName: matchSequenceName,
+    sequenceMatcher: sequenceMatcher,
     parseRegion: parseRegion,
     cigarSpan: cigarSpan,
     rowSpan: rowSpan,

@@ -9,3 +9,30 @@
 .vw-bam-table th, .vw-bam-table td { text-align: right; padding: 3px 14px 3px 0; color: var(--vw-text); }
 .vw-bam-table th { color: var(--vw-text-dim); font-weight: 600; border-bottom: 1px solid var(--vw-border); }
 .vw-bam-table th:first-child, .vw-bam-table td:first-child { text-align: left; font-family: var(--vw-sans); }
+
+/* Genome tracks */
+.vw-tk { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; font-family: var(--vw-sans); }
+.vw-tk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--vw-border); background: var(--vw-tab-bg); }
+.vw-tk-seq, .vw-tk-go { font-family: var(--vw-mono); font-size: 12px; padding: 5px 8px; border-radius: 5px; border: 1px solid var(--vw-border); background: var(--vw-bg); color: var(--vw-text); }
+.vw-tk-seq { max-width: 180px; }
+.vw-tk-go { width: 210px; }
+.vw-tk-go::placeholder { color: var(--vw-text-dim); opacity: 1; }
+.vw-tk-seq:focus-visible, .vw-tk-go:focus-visible, .vw-tk-area:focus-visible { outline: 2px solid var(--vw-accent); outline-offset: -1px; }
+.vw-tk-gowrap { position: relative; }
+.vw-tk-found { position: absolute; z-index: 30; top: 100%; left: 0; min-width: 100%; max-height: 300px; overflow-y: auto; margin-top: 2px; padding: 4px; border: 1px solid var(--vw-border); border-radius: 6px; background: var(--vw-panel); box-shadow: 0 8px 20px rgba(0,0,0,0.3); }
+.vw-tk-option { padding: 5px 8px; border-radius: 4px; font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text); white-space: pre; cursor: pointer; }
+.vw-tk-option.on, .vw-tk-option:hover { background: var(--vw-tab-active); outline: 1px solid var(--vw-accent); }
+.vw-tk-place { flex: 1; min-width: 200px; font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text); }
+.vw-tk-notice { padding: 6px 14px; border-left: 3px solid var(--vw-amber); border-bottom: 1px solid var(--vw-border); color: var(--vw-amber); font-size: 13px; line-height: 1.45; }
+.vw-tk-area { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; background: var(--vw-bg); }
+.vw-tk-row { display: flex; border-bottom: 1px solid var(--vw-border); padding: 5px 0; }
+.vw-tk-ruler { position: sticky; top: 0; z-index: 2; background: var(--vw-bg); padding: 2px 0 0; }
+.vw-tk-label { flex: 0 0 170px; box-sizing: border-box; padding: 0 10px; overflow: hidden; }
+.vw-tk-name { font-size: 12px; font-weight: 600; color: var(--vw-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-tk-asm, .vw-tk-info { font-size: 12px; line-height: 1.35; color: var(--vw-text-dim); overflow-wrap: anywhere; }
+.vw-tk-canvas { display: block; cursor: grab; touch-action: pan-y; }
+.vw-tk-drag .vw-tk-canvas { cursor: grabbing !important; }
+.vw-tk-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 28px; padding: 4px 14px; border-bottom: 1px solid var(--vw-border); background: var(--vw-tab-bg); color: var(--vw-text-dim); font-size: 13px; }
+.vw-tk-detail span { color: var(--vw-text); overflow-wrap: anywhere; }
+.vw-tk-tip { position: absolute; z-index: 20; max-width: 420px; padding: 4px 8px; border: 1px solid var(--vw-border); border-radius: 5px; background: var(--vw-panel); color: var(--vw-text); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
+@media (max-width: 640px) { .vw-tk-label { flex-basis: 112px; } .vw-tk-go { width: 160px; } }

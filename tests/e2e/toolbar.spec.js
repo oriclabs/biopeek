@@ -240,7 +240,7 @@ test('Summary sits next to the views and shows the summary beside the table', as
   await openViewer(page);
   await loadFixture(page, 'sample.vcf');
   const toggle = page.getByRole('button', { name: 'Summary' });
-  expect(await page.evaluate(() => document.getElementById('vw-split-toggle').previousElementSibling.id)).toBe('vw-view-console');
+  expect(await page.evaluate(() => document.getElementById('vw-split-toggle').previousElementSibling.matches('.vw-tbtn[data-view]'))).toBe(true);
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');

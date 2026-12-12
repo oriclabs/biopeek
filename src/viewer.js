@@ -20,7 +20,8 @@
   var countKmers = core.countKmers;
   var gcWindowPoints = core.gcWindowPoints;
   var parseAccessions = core.parseAccessions;
-  var BamReader = window.BioPeekBam; // bam.js, loaded before this file
+  var BamReader = window.BioPeekBam; // bam.js and tracks.js are loaded before this file
+  var Tracks = window.BioPeekTracks;
 
   // Saved settings. A browser can refuse storage outright (private windows,
   // blocked site data) and what is stored can be damaged; neither may stop
@@ -2050,6 +2051,8 @@
     var motifInput = document.getElementById("vw-motif-input");
     if (motifInput) motifInput.style.display = hasSeq ? "" : "none";
 
+    document.getElementById("vw-view-tracks").style.display = hasTracks(f) ? "" : "none";
+
     // Show diff button when 2+ same-format files are open
     var diffBtn = document.getElementById("vw-diff-btn");
     var mergeBtn = document.getElementById("vw-merge-btn");
@@ -2065,13 +2068,64 @@
     return f.bam ? f.bam.bytesRead : f.parsed._streaming ? STREAM_PREVIEW_BYTES : MAX_PREVIEW;
   }
 
+  // ── Genome tracks ──────────────────────────────────────────────
+  // tracks.js draws them; every tab shows the same place (trackState).
+  var liveView = null; // a drawn view to take down before the next one
+  var trackState = {}, trackCache = new WeakMap();
+  function hasTracks(f) { return f.parsed.format === "vcf" || f.parsed.format === "bed" || f.parsed.format === "gff" || f.parsed.format === "sam"; }
+
+  function renderTracksView(f) {
+    if (f.bam && f.bam.region && trackState.region !== f.bam.region) {
+      trackState.region = f.bam.region;
+      delete trackState.seq; // a region asked for in the table opens here too
+    }
+    var shown = files.map(function(x, i) { return { x: x, i: i }; }).filter(function(p) { return hasTracks(p.x); });
+    liveView = Tracks.mount(contentEl, {
+      files: shown.map(function(p) {
+        var x = p.x, b = x.bam;
+        return {
+          id: p.i, label: x.displayName || x.name, format: x.parsed.format, subtype: x.parsed.subtype, rows: x.parsed.rows,
+          header: x.parsed.format === "sam" ? x.parsed.headerText : (x.text || x.rawPreview || "").slice(0, 500000),
+          refs: b && b.head.refs, head: b && b.head, source: b && b.source, index: b && b.index, region: b && b.region,
+          note: b && b.index ? "" : b && b.region ? "Only the reads of " + b.region.label : x.truncated || x.parsed._streaming ? "Only the loaded part of the file" : ""
+        };
+      }),
+      active: shown.findIndex(function(p) { return p.i === activeTab; }),
+      state: trackState, cache: trackCache, bam: BamReader, toast: showToast, save: downloadBlob,
+      showRow: function(id, row) { openAtRow(id, row); },
+      showRegion: function(id, place, name) {
+        showInTable(id);
+        showBamRegion(files[id], place).then(function() {
+          var i = files[id].parsed.rows.findIndex(function(r) { return r[0] === name && r[3] === place.start; });
+          if (i >= 0) openAtRow(id, i);
+        });
+      }
+    });
+  }
+
+  function showInTable(id) {
+    if (id !== activeTab) switchTab(id);
+    applyView("table");
+  }
+
+  // A tab's table, at a row, with its details open.
+  function openAtRow(id, row) {
+    showInTable(id);
+    searchTerm = ""; searchInput.value = "";
+    colFilters = {}; regionFilter = null; sortCol = -1;
+    _filterCache = null; _filterKey = "";
+    currentPage = Math.floor(row / pageSize);
+    renderView();
+    showDetailPanel(files[id], row);
+  }
+
   // ── View rendering ─────────────────────────────────────────────
   var diffMode = false;
   // Each tab keeps its own view; a newly opened file starts on Table.
   function applyView(v) {
     currentView = v;
     document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.toggle("active", b.getAttribute("data-view") === v); });
-    searchInput.style.display = v === "console" ? "none" : "";
+    searchInput.style.display = v === "console" || v === "tracks" ? "none" : "";
   }
   function syncModeButtons() {
     var tb = document.getElementById("vw-transpose-btn");
@@ -2086,6 +2140,7 @@
       var db = document.getElementById("vw-diff-btn");
       if (db) { db.classList.remove("vw-view-active"); db.setAttribute("aria-pressed", "false"); }
     }
+    if (liveView) { liveView.destroy(); liveView = null; }
     contentEl.innerHTML = "";
     selectedRows.clear();
     var f = files[activeTab];
@@ -2260,6 +2315,7 @@
         case "stats": renderStatsView(f); break;
         case "raw": renderRawView(f); break;
         case "console": renderConsoleView(f); break;
+        case "tracks": renderTracksView(f); break;
       }
     }
     updateFooter(f);
@@ -5019,7 +5075,7 @@
       '<tr><td>Enter</td><td>Open row detail (if enabled)</td></tr>' +
       '<tr><td>/</td><td>Focus search box</td></tr>' +
       '<tr><td>Esc</td><td>Close panel / overlay</td></tr>' +
-      '<tr><td>1-4</td><td>Switch view (Table/Stats/Raw/BioLang)</td></tr>' +
+      '<tr><td>1-5</td><td>Switch view (Table/Stats/Raw/BioLang/Tracks)</td></tr>' +
       '</table>' +
       '<h3 style="margin-top:14px">Mouse</h3>' +
       '<table>' +
@@ -7729,7 +7785,7 @@
   });
 
   // View mode buttons (with transition animation - Feature 9)
-  ["table", "stats", "raw", "console"].forEach(function(v) {
+  ["table", "stats", "raw", "console", "tracks"].forEach(function(v) {
     document.getElementById("vw-view-" + v).addEventListener("click", function() {
       if (currentView === v && !diffMode) return;
       applyView(v);
@@ -7898,11 +7954,11 @@
     });
   }
 
-  // Number keys 1-4 to switch views
+  // Number keys to switch views
   document.addEventListener("keydown", function(e) {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console" };
-    if (viewMap[e.key] && activeTab >= 0) {
+    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks" };
+    if (viewMap[e.key] && activeTab >= 0 && document.getElementById("vw-view-" + viewMap[e.key]).style.display !== "none") {
       var v = viewMap[e.key];
       if (currentView === v && !diffMode) return;
       applyView(v);
@@ -8779,7 +8835,7 @@
       '<tr><td>Enter</td><td>Copy cell value / confirm</td></tr>' +
       '<tr><td>/</td><td>Focus search box</td></tr>' +
       '<tr><td>Esc</td><td>Close panel / overlay</td></tr>' +
-      '<tr><td>1-4</td><td>Switch view (Table/Stats/Raw/BioLang)</td></tr>' +
+      '<tr><td>1-5</td><td>Switch view (Table/Stats/Raw/BioLang/Tracks)</td></tr>' +
       '<tr><td>Space</td><td>Toggle row selection (with focus)</td></tr>' +
       '<tr><td>Tab</td><td>Next tab (in table navigation)</td></tr>' +
       '</table>' +

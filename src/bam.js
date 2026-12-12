@@ -526,12 +526,21 @@
     return out;
   }
 
+  // How much of the file would be read for a region.
+  function regionBytes(index, tid, beg, end) {
+    return chunksFor(index, tid, beg, end).reduce(function(n, c) {
+      return n + Math.floor(c[1] / 65536) - Math.floor(c[0] / 65536);
+    }, 0);
+  }
+
   // Reads overlapping [beg, end) on reference tid (0-based, end not
-  // included), as `samtools view file region` gives them. `each`, when
-  // given, gets each read's bytes instead of rows being made.
+  // included), as `samtools view file region` gives them. For drawing:
+  // `skip` leaves out reads with any of those flags, `onBlock(start, end)`
+  // gets each stretch aligned to the reference (M, = and X), and `keep` is
+  // how many reads to make rows of (`kept` is then false if there were more).
   async function readRegion(source, bam, index, tid, beg, end, opts) {
     opts = opts || {};
-    var rows = [], exact = {}, limit = opts.limit || Infinity, more = false, past = false, bad = null, problem = null, n = 0;
+    var rows = [], exact = {}, limit = opts.limit || Infinity, more = false, past = false, bad = null, problem = null, n = 0, kept = true;
     var chunks = chunksFor(index, tid, beg, end);
     for (var i = 0; i < chunks.length && !past && !more && !bad; i++) {
       var res = await eachRecord(source, chunks[i][0], chunks[i][1], function(b, p, size) {
@@ -540,14 +549,23 @@
         if (pos < beg && recordEnd(b, p, size) <= beg) return;
         if (n >= limit) { more = true; return false; }
         n++;
-        if (opts.each) { opts.each(b, p, size); return; }
+        if (opts.skip && (u16(b, p + 14) & opts.skip)) return;
+        if (opts.onBlock) {
+          var cig = cigarAt(b, p, size), at = pos;
+          for (var k = 0; k < cig.n; k++) {
+            var v = u32(b, cig.at + k * 4), op = v & 15, len = v >>> 4;
+            if (op === 0 || op === 7 || op === 8) { opts.onBlock(at, at + len); at += len; }
+            else if (op === 2 || op === 3) at += len;
+          }
+        }
+        if (opts.keep !== undefined && rows.length >= opts.keep) { kept = false; return; }
         try { rows.push(recordRow(b, p, size, bam.refs, function(x) { exact[rows.length] = x; })); }
         catch (e) { bad = "a read is damaged (" + e.message + ")"; return false; }
       }, opts);
       if (res.cancelled) return { rows: rows, exactTags: exact, complete: false, cancelled: true, problem: null };
       if (res.problem) { problem = res.problem; break; }
     }
-    return { rows: rows, exactTags: exact, complete: !more && !bad && !problem, problem: bad || problem };
+    return { rows: rows, exactTags: exact, complete: !more && !bad && !problem, problem: bad || problem, kept: kept };
   }
 
   // ── Counts over the whole file ──────────────────────────────────
@@ -596,7 +614,7 @@
 
   var api = {
     fileSource: fileSource, isBgzf: isBgzf, isBam: isBam, bgzfText: bgzfText, openBam: openBam, readRecords: readRecords,
-    parseBai: parseBai, indexTotal: indexTotal, readRegion: readRegion, flagstat: flagstat,
+    parseBai: parseBai, indexTotal: indexTotal, readRegion: readRegion, regionBytes: regionBytes, flagstat: flagstat,
     samLine: samLine, formatG: formatG
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
