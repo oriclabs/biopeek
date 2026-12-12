@@ -103,11 +103,6 @@ test("checks: a FASTA record with no sequence is reported", () => {
   assert.match(core.validateParsed(parsed, "x.fa").warnings.join(" "), /sequences are empty/);
 });
 
-test("checks: few records from many lines explains multi-line FASTA", () => {
-  const result = { format: "fasta", columns: ["id", "sequence"], rows: new Array(356).fill(["a", "ACGT"]), _rawLineCount: 49999 };
-  assert.match(core.validateParsed(result, "x.fa").warnings.join(" "), /normal for multi-line FASTA/);
-});
-
 test("checks: FASTQ explains its 4-line records", () => {
   const result = { format: "fastq", columns: [], rows: new Array(1000).fill(["r", 4, 40, "ACGT", "IIII"]), _rawLineCount: 50000 };
   assert.match(core.validateParsed(result, "x.fq").warnings.join(" "), /4000 lines expected/);
@@ -165,6 +160,68 @@ test("accessions: commas, spaces and new lines", () => {
   assert.deepStrictEqual(core.parseAccessions("NM_000546, NP_000537\nP04637  Q9Y6K9"), ["NM_000546", "NP_000537", "P04637", "Q9Y6K9"]);
   assert.deepStrictEqual(core.parseAccessions("NM_000546"), ["NM_000546"]);
   assert.deepStrictEqual(core.parseAccessions("  "), []);
+});
+
+test("accessions: each goes to its database", () => {
+  const db = (id) => core.checkAccession(id).db;
+  for (const id of ["NM_000546", "nm_000546.6", "NC_012920.1", "NZ_CP012345.1", "U12345", "AF123456", "MN908947.3", "JAAAAA010000001"]) assert.strictEqual(db(id), "nucleotide", id);
+  for (const id of ["NP_000537.3", "WP_000000001", "AAA12345.1", "1crn_A"]) assert.strictEqual(db(id), "protein", id);
+  for (const id of ["P04637", "p04637-2", "Q9Y6K9", "A0A024R1R8"]) assert.strictEqual(db(id), "uniprot", id);
+  assert.strictEqual(core.checkAccession("1crn_a").id, "1CRN_a"); // chains a and A differ
+});
+
+test("accessions: what names no sequence says what to do instead", () => {
+  const says = { BRCA1: /For a gene/, rs121434568: /dbSNP/, SRR1234567: /SRA or ENA/, GSE12345: /GEO/, "GCF_000001405.40": /assembly/,
+    ENST00000269305: /Ensembl/, 12345: /number/, "1CRN": /chain/, NM_12: /not an accession/, "foo?": /not an accession/, "https://x.org/a": /Load box/ };
+  for (const [id, why] of Object.entries(says)) {
+    assert.match(core.checkAccession(id).problem, why, id);
+    assert.strictEqual(core.checkAccession(id).db, undefined, id);
+  }
+});
+
+test("accessions: a list is taken once each, and refused whole when one is wrong", () => {
+  assert.deepStrictEqual(core.checkAccessions("NM_000546; nm_000546 P04637").wanted.map((w) => w.id), ["NM_000546", "P04637"]);
+  assert.match(core.checkAccessions("NM_000546 BRCA1").problem, /^BRCA1 is not an accession/);
+  assert.match(core.checkAccessions(" , ").problem, /Enter an accession/);
+  const many = (n) => Array.from({ length: n }, (_, i) => "NM_" + (100000 + i)).join(" ");
+  assert.strictEqual(core.checkAccessions(many(50)).wanted.length, 50);
+  assert.match(core.checkAccessions(many(51)).problem, /51 accessions; 50 at most/);
+});
+
+test("validateParsed — long sequences are no reason for a warning", () => {
+  const few = (format) => { const r = { format, columns: ["id", "sequence"], rows: [["a", "ACGT"]], _rawLineCount: 500 }; core.validateParsed(r, "x"); return r.warnings; };
+  assert.deepStrictEqual(few("fasta"), []);
+  assert.deepStrictEqual(few("genbank"), []);
+  assert.match(few("bed").join(" "), /Only 1 records parsed/);
+});
+
+test("links: good ones are completed and named", () => {
+  const is = (text, url, name, secure = true) => assert.deepStrictEqual(core.checkLink(text, secure), { url, name });
+  is(" example.org/a.vcf ", "https://example.org/a.vcf", "a.vcf");
+  is("<https://example.org/a%20b.vcf.gz?x=1>", "https://example.org/a%20b.vcf.gz?x=1", "a b.vcf.gz");
+  is("https://example.org/get?id=5", "https://example.org/get?id=5", "get");
+  is("localhost:8000/a.bed", "http://localhost:8000/a.bed", "a.bed");
+  is("http://example.org/a.bed", "http://example.org/a.bed", "a.bed", false);
+  is("https://nas/a.bed", "https://nas/a.bed", "a.bed");
+  is("https://github.com/o/r/blob/main/d/a.vcf", "https://raw.githubusercontent.com/o/r/main/d/a.vcf", "a.vcf");
+});
+
+test("links: others say what is wrong", () => {
+  const says = { "": /Paste/, "http://example.org/a.vcf": /http:\/\/ links/, "ftp://ftp.example.org/a.gz": /ftp/, "C:\\data\\a.vcf": /on this computer/,
+    "/home/me/a.vcf": /on this computer/, "s3://b/a.bam": /storage address/, NM_000546: /NCBI box/, hello: /not a link/, "nothing/a.vcf": /not the address/,
+    "https://example.org/": /not to a file/, "https://u:p@example.org/a.vcf": /password/, "javascript:alert(1)": /Only http/, "data:text/plain,a": /Only http/,
+    "a.org/a.vcf b.org/b.vcf": /One link/, "https://[::1": /not a link/ };
+  for (const [link, why] of Object.entries(says)) {
+    assert.match(core.checkLink(link, true).problem || "", why, link);
+    assert.strictEqual(core.checkLink(link, true).url, undefined, link);
+  }
+});
+
+test("links: a web page is told from a file", () => {
+  assert.ok(core.isWebPage("\uFEFF\n<!DOCTYPE html><html>"));
+  assert.ok(core.isWebPage("<html lang=en>"));
+  assert.ok(!core.isWebPage(">seq\nACGT"));
+  assert.ok(!core.isWebPage("<?xml version='1.0'?><a/>"));
 });
 
 test("proxy: the link is sent whole and encoded, and a query is noticed", () => {

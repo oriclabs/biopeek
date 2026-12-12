@@ -76,7 +76,7 @@
   <summary>Loading Files</summary>
   <div class="detail-body">
     <p><strong>Drag &amp; drop</strong> any supported file onto the viewer, use the file picker, or <strong>paste</strong> text with <span class="kbd">Ctrl+V</span>. Pasted bioinformatics data (starting with <code>&gt;</code>, <code>@</code>, <code>##</code>, etc.) is auto-detected and opened as a new tab.</p>
-    <p><strong>URL loading:</strong> Append <code>?url=https://example.com/data.vcf</code> to load a remote file. If the remote server lacks CORS headers, BioPeek automatically retries through a CORS proxy fallback.</p>
+    <p><strong>URL loading:</strong> Append <code>?url=https://example.com/data.vcf</code> to load a remote file. BioPeek says what is wrong with a link it cannot load. If the server does not let web pages read the file, BioPeek offers to load it through AllOrigins, a public proxy, and does so only if you choose it.</p>
     <img src="screenshots/landing.webp" alt="BioPeek landing page" loading="lazy" style="margin:10px 0">
     <table>
       <thead><tr><th>Format</th><th>Extensions</th><th>Auto-detected by</th></tr></thead>
@@ -626,9 +626,9 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <details open>
   <summary>NCBI Sequence Fetch</summary>
   <div class="detail-body">
-    <p>Fetch FASTA sequences directly from NCBI by accession number. Enter a GenBank, RefSeq, or UniProt accession (e.g., <code>NM_007294</code>, <code>NC_000017</code>, <code>NP_009225</code>, <code>P38398</code>) in the input on the drop zone or click the <strong>NCBI</strong> toolbar button.</p>
-    <p><strong>Batch fetch:</strong> Enter multiple accessions separated by commas or spaces. Each is fetched sequentially with rate limiting (350ms delay). Results are combined into a multi-sequence FASTA file.</p>
-    <p>Tries NCBI nucleotide database first, falls back to protein database, then UniProt. All requests have a 15-second timeout.</p>
+    <p>Fetch FASTA sequences directly from NCBI by accession number. Enter a GenBank, RefSeq, or UniProt accession (e.g., <code>NM_007294</code>, <code>NP_009225</code>, <code>P38398</code>) in the input on the drop zone or click the <strong>NCBI</strong> toolbar button.</p>
+    <p><strong>Batch fetch:</strong> Enter multiple accessions with commas or spaces between them, up to 50. They are fetched one after the other and open as one FASTA file. Those that could not be found are named.</p>
+    <p>The accession is checked before anything is sent, and looked up where it belongs: UniProt, or NCBI's nucleotide or protein database. Gene names, rs numbers, SRA runs and other ids that name no sequence get a note saying what to use instead.</p>
   </div>
 </details>
 

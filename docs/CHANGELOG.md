@@ -11,6 +11,7 @@
 
 ### Changed
 - **On a phone the header takes two rows instead of up to six**: the open files, then the views with Search and More. More holds Export, Display, Filters, NCBI, Screenshot and Share. Buttons are large enough for a finger, the open file and view stay in sight, the page buttons fit, and the plots keep their less used controls behind Options.
+- **Load and Fetch NCBI check what you enter.** A gene name, an rs number, an SRA run, a local path, an ftp link or a typing error gets a note under the box saying what to use instead, and your text stays. Accessions go to the right database, UniProt included when several are fetched, and those not found are named. A web page or an error page is no longer opened as if it were the file. A link to a file's page on GitHub loads the file.
 - **Each tab keeps its own view, and a new file opens on Table.** Opening a file after looking at another tab's Stats showed the new file's Stats straight away.
 - **Menus fit their content and stay on screen.** Export, Views, Help, the column and cell menus and the sequence and JSON popups size to what they hold (up to a limit) and flip left or up near an edge. The Export menu was squeezed to the width of its button.
 - **The HTML export follows the reader's light or dark setting**, and prints light. It was always dark, with notes at low contrast; it also keeps the colour-blind bases when they are on.

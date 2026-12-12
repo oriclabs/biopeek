@@ -173,14 +173,13 @@
     }
 
     // Check for very low parse rate (might be wrong format)
-    // (a structure has a row per residue, of many atom lines)
-    if (result.format !== "txt" && result.format !== "structure" && result.rows.length > 0) {
+    // (a structure has a row per residue, of many atom lines; FASTA and
+    // GenBank records have as many lines of sequence as they need)
+    if (["txt", "structure", "fasta", "genbank"].indexOf(result.format) === -1 && result.rows.length > 0) {
       var approxLines = (result._rawLineCount || 0);
       if (approxLines > 10 && result.rows.length < approxLines * 0.1) {
         var hint = "Only " + result.rows.length + " records parsed from ~" + approxLines.toLocaleString() + " lines.";
-        if (result.format === "fasta") {
-          hint += " Each FASTA record spans multiple lines (header + sequence). This is normal for multi-line FASTA.";
-        } else if (result.format === "fastq") {
+        if (result.format === "fastq") {
           hint += " Each FASTQ record uses 4 lines. " + result.rows.length + " records = " + (result.rows.length * 4) + " lines expected.";
         } else {
           hint += " The file may be in a different format than detected (" + result.format + "). Try renaming with the correct extension.";
@@ -358,6 +357,103 @@
   // or new lines.
   function parseAccessions(input) {
     return String(input || "").split(/[,\s\n]+/).map(function(s) { return s.trim(); }).filter(Boolean);
+  }
+
+  // Ids that people paste here but that name no sequence at NCBI or UniProt,
+  // with what to do instead.
+  var OTHER_IDS = [
+    [/^(https?|ftp):|^www\.|\//i, "is a link: use the Load box for links"],
+    [/^rs\d+$/i, "is a dbSNP variant, not a sequence"],
+    [/^[SED]R[RXPSZ]\d+$/i, "is a sequencing run or study: its reads are downloaded from SRA or ENA"],
+    [/^(PRJ[NED][A-Z]|SAM[NED][A-Z]?)\d+$/i, "is a project or sample, not a sequence"],
+    [/^G(SE|SM|PL|DS)\d+$/i, "is a GEO record: download its files from GEO"],
+    [/^GC[AF]_\d+(\.\d+)?$/i, "is a whole genome assembly: download it from NCBI Datasets, or give the accession of one sequence"],
+    [/^ENS[A-Z]*\d+(\.\d+)?$/i, "is an Ensembl id: give the RefSeq or UniProt accession"],
+    [/^\d+$/, "is a number: NCBI needs the accession, such as NM_000546"],
+    [/^[1-9][A-Z0-9]{3}$/i, "is a PDB entry: add the chain, such as 1CRN_A"]
+  ];
+  var UNIPROT = /^([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2})(-\d+)?$/;
+  var NUCLEOTIDE = /^((AC|NC|NG|NT|NW|NM|NR|XM|XR)_\d{6,}|NZ_[A-Z]{1,6}\d{5,}|[A-Z]\d{5}|[A-Z]{2}(\d{6}|\d{8})|[A-Z]{4}\d{8,}|[A-Z]{5}\d{7}|[A-Z]{6}\d{9,})(\.\d+)?$/;
+  var PROTEIN = /^((AP|NP|WP|XP|YP)_\d{6,}|[A-Z]{3}(\d{5}|\d{7}))(\.\d+)?$|^[1-9][A-Z0-9]{3}_[A-Z0-9]{1,4}$/;
+
+  /**
+   * Where an accession is looked up: { id, db } with db "nucleotide",
+   * "protein" or "uniprot", or { id, problem } when it is none, by the formats
+   * NCBI and UniProt publish. Chains of PDB entries keep their case.
+   */
+  function checkAccession(text) {
+    var given = String(text || "").trim();
+    var id = /^[1-9]\w{3}_/.test(given) ? given.slice(0, 4).toUpperCase() + given.slice(4) : given.toUpperCase();
+    for (var i = 0; i < OTHER_IDS.length; i++) {
+      if (OTHER_IDS[i][0].test(given)) return { id: given, problem: OTHER_IDS[i][1] };
+    }
+    // UniProt's letters O, P and Q start no GenBank accession of this form
+    if (UNIPROT.test(id)) return { id: id, db: "uniprot" };
+    if (NUCLEOTIDE.test(id)) return { id: id, db: "nucleotide" };
+    if (PROTEIN.test(/_/.test(id) ? id.toUpperCase() : id)) return { id: id, db: "protein" };
+    if (/^[A-Z][A-Z0-9-]{1,9}$/.test(id)) return { id: given, problem: "is not an accession. For a gene, give a transcript or protein, such as NM_000546 for TP53" };
+    return { id: given, problem: "is not an accession, such as NM_000546, NP_000537 or P04637" };
+  }
+
+  var MOST_ACCESSIONS = 50; // fetched one after the other, as NCBI asks
+
+  /** The accessions in a box: { wanted: [{ id, db }] } once each, or { problem }. */
+  function checkAccessions(text) {
+    var ids = parseAccessions(String(text || "").replace(/[;|"'<>]+/g, " "));
+    if (!ids.length) return { problem: "Enter an accession, such as NM_000546 or P04637." };
+    var seen = {}, wanted = [], bad = [];
+    ids.forEach(function(text) {
+      var one = checkAccession(text);
+      if (seen[one.id]) return;
+      seen[one.id] = true;
+      (one.problem ? bad : wanted).push(one);
+    });
+    if (bad.length) {
+      var shown = bad.slice(0, 3).map(function(b) { return (b.id.length > 40 ? b.id.slice(0, 40) + "\u2026" : b.id) + " " + b.problem + "."; });
+      if (bad.length > 3) shown.push("So " + (bad.length === 4 ? "is 1 other." : "are " + (bad.length - 3) + " others."));
+      return { problem: shown.join(" ") };
+    }
+    if (wanted.length > MOST_ACCESSIONS) return { problem: "That is " + wanted.length + " accessions; " + MOST_ACCESSIONS + " at most can be fetched at once." };
+    return { wanted: wanted };
+  }
+
+  /**
+   * A link to load: { url, name }, or { problem } with what to do instead.
+   * `secure` says that the page is on https, where browsers block http links.
+   */
+  function checkLink(text, secure) {
+    var given = String(text || "").trim().replace(/^[<"']+|[>"']+$/g, "");
+    if (!given) return { problem: "Paste the link of a file." };
+    if (/^[a-z]:[\\/]|^file:|^\\\\|^[~/]/i.test(given)) return { problem: "That is a file on this computer: drop it here, or use Choose files." };
+    if (/^ftp:/i.test(given)) return { problem: "Browsers no longer open ftp links. Many servers, NCBI's and Ensembl's among them, answer the same link with https:// in front." };
+    if (/^(s3|gs|az):/i.test(given)) return { problem: "That is a storage address, not a web link: use the file's https link, or download it and drop it here." };
+    if (/\s/.test(given)) return { problem: "One link at a time, without spaces." };
+    if (!/^https?:\/\//i.test(given)) {
+      if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(given)) return { problem: "Only http and https links can be loaded." };
+      if (!/[./]/.test(given) || checkAccession(given).db) {
+        return { problem: checkAccession(given).db ? given + " is an accession: use the NCBI box." : "That is not a link. A link looks like https://example.org/variants.vcf." };
+      }
+      given = (/^(localhost|127\.0\.0\.1)\b/i.test(given) ? "http://" : "https://") + given;
+    }
+    var url;
+    try { url = new URL(given); } catch (e) { return { problem: "That is not a link. A link looks like https://example.org/variants.vcf." }; }
+    var local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname);
+    // A name without a dot can be a server of one's own network, given in full
+    if (!local && url.hostname.indexOf(".") === -1 && !/^\s*[<"']*https?:/i.test(text)) return { problem: url.hostname + " is not the address of a website." };
+    if (url.username || url.password) return { problem: "The link holds a user name or password, which browsers refuse. Download the file and drop it here." };
+    if (secure && url.protocol === "http:" && !local) return { problem: "Browsers block http:// links on a secure page. Try it with https:// in front, or download the file and drop it here." };
+    // GitHub's page about a file, and the file itself
+    var blob = url.hostname === "github.com" && url.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/);
+    if (blob) url = new URL("https://raw.githubusercontent.com/" + blob[1] + "/" + blob[2] + "/" + blob[3]);
+    var name = url.pathname.split("/").pop();
+    if (!name && url.search.length < 2) return { problem: "The link is to a site or folder, not to a file." };
+    try { name = decodeURIComponent(name); } catch (e) { /* as it is */ }
+    return { url: url.href, name: name || "remote-file.txt" };
+  }
+
+  // A page answered in place of a file: a sign-in, "not found" or preview page
+  function isWebPage(text) {
+    return /^\uFEFF?\s*(<!doctype html|<html[\s>])/i.test(String(text).slice(0, 500));
   }
 
   // AllOrigins, the public proxy BioPeek offers (never uses on its own) for
@@ -548,6 +644,10 @@
     countKmers: countKmers,
     gcWindowPoints: gcWindowPoints,
     parseAccessions: parseAccessions,
+    checkAccession: checkAccession,
+    checkAccessions: checkAccessions,
+    checkLink: checkLink,
+    isWebPage: isWebPage,
     IUPAC_MAP: IUPAC_MAP,
     FORMAT_MAP: FORMAT_MAP
   };
