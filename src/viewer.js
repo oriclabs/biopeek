@@ -122,12 +122,19 @@
       return dbPromise;
     }
 
+    // An entry takes the place of the ones the same file had before. An id is
+    // the file's name and the time, so only entries of that name are read.
     function addEntry(entry) {
       return open().then(function(db) {
         return new Promise(function(resolve, reject) {
           var tx = db.transaction(STORE_NAME, "readwrite");
           var store = tx.objectStore(STORE_NAME);
-          store.put(entry);
+          store.openCursor(IDBKeyRange.bound(entry.name + "_", entry.name + "_\uffff")).onsuccess = function(e) {
+            var cursor = e.target.result;
+            if (!cursor) { store.put(entry); return; }
+            if (core.sameRecent(cursor.value, entry)) cursor.delete();
+            cursor.continue();
+          };
           tx.oncomplete = function() { pruneOld(db).then(resolve); };
           tx.onerror = function() { reject(tx.error); };
         });
@@ -8457,7 +8464,13 @@
     var list = document.getElementById("vw-recent-list");
     if (!panel || !list) return;
 
-    HistoryDB.getAll().then(function(entries) {
+    HistoryDB.getAll().then(function(all) {
+      // Earlier versions kept an entry for every time a file was opened
+      var entries = [];
+      all.forEach(function(entry) {
+        if (entries.some(function(kept) { return core.sameRecent(kept, entry); })) HistoryDB.remove(entry.id).catch(function() {});
+        else entries.push(entry);
+      });
       if (entries.length === 0) {
         panel.style.display = "none";
         return;

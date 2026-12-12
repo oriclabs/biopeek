@@ -195,6 +195,16 @@ test("validateParsed — long sequences are no reason for a warning", () => {
   assert.match(few("bed").join(" "), /Only 1 records parsed/);
 });
 
+test("recent files: the name decides, but a made-up name only with the same content", () => {
+  const is = (a, b) => core.sameRecent({ size: 1, content: "x", ...a }, { size: 1, content: "x", ...b });
+  assert.ok(is({ name: "a.vcf" }, { name: "a.vcf", size: 9, content: "edited" }));
+  assert.ok(!is({ name: "a.vcf" }, { name: "b.vcf" }));
+  for (const name of ["pasted.fasta", "merged_vcf_2files.vcf", "batch_3_sequences.fasta", "remote-file.txt", "shared-file.txt"]) {
+    assert.ok(is({ name }, { name }), name);
+    assert.ok(!is({ name }, { name, content: "y" }), name);
+  }
+});
+
 test("links: good ones are completed and named", () => {
   const is = (text, url, name, secure = true) => assert.deepStrictEqual(core.checkLink(text, secure), { url, name });
   is(" example.org/a.vcf ", "https://example.org/a.vcf", "a.vcf");
