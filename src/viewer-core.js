@@ -447,7 +447,72 @@
     };
   }
 
+  // ── Genome positions ────────────────────────────────────────────────
+
+  // Which of `names` a typed or foreign sequence name means, or null. The
+  // same name wins; then the same ignoring case; then the same but for a
+  // leading "chr" (1 and chr1), if exactly one name fits. M and MT are not
+  // matched to each other: hg19's chrM and GRCh37's MT are different
+  // sequences.
+  function matchSequenceName(name, names) {
+    name = String(name);
+    if (names.indexOf(name) !== -1) return name;
+    var only = function(fits) { var hits = names.filter(fits); return hits.length === 1 ? hits[0] : null; };
+    var low = name.toLowerCase(), bare = low.replace(/^chr/, "");
+    var ci = names.filter(function(n) { return String(n).toLowerCase() === low; });
+    if (ci.length) return ci.length === 1 ? ci[0] : null;
+    if (!bare) return null;
+    return only(function(n) { return String(n).toLowerCase().replace(/^chr/, "") === bare; });
+  }
+
+  // "chr1", "chr1:12,345" or "chr1:1k-5k" as { name, start, end }: 1-based,
+  // both ends included; end is null for a single place, and both are null for
+  // a whole sequence. `names`, when given, settles names that have a colon of
+  // their own (HLA-A*01:01). null when it is not a region.
+  function parseRegion(text, names) {
+    var t = String(text || "").trim();
+    if (!t) return null;
+    if (names && matchSequenceName(t, names)) return { name: matchSequenceName(t, names), start: null, end: null };
+    var m = t.match(/^(.+):(\d[\d,]*(?:\.\d+)?[kmKM]?)(?:\s*(?:-|\u2013|\.\.)\s*(\d[\d,]*(?:\.\d+)?[kmKM]?))?$/);
+    var place = function(v) {
+      var u = v.match(/^([\d,.]+)([kmKM]?)$/), n = Number(u[1].replace(/,/g, ""));
+      if (u[2]) n *= u[2].toLowerCase() === "k" ? 1e3 : 1e6;
+      return isFinite(n) && n === Math.floor(n) ? n : NaN;
+    };
+    if (!m) return /\s/.test(t) || /:/.test(t) ? null : { name: t, start: null, end: null };
+    var start = place(m[2]), end = m[3] === undefined ? null : place(m[3]);
+    if (isNaN(start) || (end !== null && (isNaN(end) || end < start))) return null;
+    var name = m[1].trim();
+    return { name: (names && matchSequenceName(name, names)) || name, start: Math.max(1, start), end: end };
+  }
+
+  // Bases of the reference a CIGAR covers (M, D, N, = and X).
+  function cigarSpan(cigar) {
+    var len = 0, re = /(\d+)([MIDNSHP=X])/g, m;
+    while ((m = re.exec(String(cigar)))) if ("MDN=X".indexOf(m[2]) !== -1) len += Number(m[1]);
+    return len;
+  }
+
+  // The place of a table row, 1-based with both ends included, whatever the
+  // format counts in: { name, start, end }, or null for a row without one.
+  function rowSpan(format, row) {
+    var name, start, end;
+    if (format === "vcf") { name = row[0]; start = Number(row[1]); end = start + Math.max(1, String(row[3] || "").length) - 1; }
+    else if (format === "bed") { name = row[0]; start = Number(row[1]) + 1; end = Math.max(start, Number(row[2])); }
+    else if (format === "gff") { name = row[0]; start = Number(row[3]); end = Number(row[4]); }
+    else if (format === "sam") {
+      name = row[2]; start = Number(row[3]);
+      end = start + Math.max(1, (row[1] & 4) ? 0 : cigarSpan(row[5])) - 1;
+      if (name === "*" || start < 1) return null;
+    } else return null;
+    return isFinite(start) && isFinite(end) ? { name: String(name), start: start, end: end } : null;
+  }
+
   var core = {
+    matchSequenceName: matchSequenceName,
+    parseRegion: parseRegion,
+    cigarSpan: cigarSpan,
+    rowSpan: rowSpan,
     distinctCounter: distinctCounter,
     vcfVariantStats: vcfVariantStats,
     bedCoveredBases: bedCoveredBases,

@@ -1,0 +1,71 @@
+{
+ "flagstat": {
+  "QC-passed reads": {
+   "total": 18,
+   "primary": 16,
+   "secondary": 1,
+   "supplementary": 1,
+   "duplicates": 1,
+   "primary duplicates": 1,
+   "mapped": 15,
+   "mapped %": 83.33,
+   "primary mapped": 13,
+   "primary mapped %": 81.25,
+   "paired in sequencing": 6,
+   "read1": 3,
+   "read2": 3,
+   "properly paired": 2,
+   "properly paired %": 33.33,
+   "with itself and mate mapped": 4,
+   "singletons": 1,
+   "singletons %": 16.67,
+   "with mate mapped to a different chr": 2,
+   "with mate mapped to a different chr (mapQ >= 5)": 1
+  },
+  "QC-failed reads": {
+   "total": 1,
+   "primary": 1,
+   "secondary": 0,
+   "supplementary": 0,
+   "duplicates": 0,
+   "primary duplicates": 0,
+   "mapped": 1,
+   "mapped %": 100.0,
+   "primary mapped": 1,
+   "primary mapped %": 100.0,
+   "paired in sequencing": 0,
+   "read1": 0,
+   "read2": 0,
+   "properly paired": 0,
+   "properly paired %": null,
+   "with itself and mate mapped": 0,
+   "singletons": 0,
+   "singletons %": null,
+   "with mate mapped to a different chr": 0,
+   "with mate mapped to a different chr (mapQ >= 5)": 0
+  }
+ },
+ "regions": {
+  "chr1:100-119": [
+   "every_tag\t0\tchr1\t100\t60\t20M\t*\t0\t0\tGCTAAAGACAATTACATAAC\tH&GH<&1%F+5=,E*G6F.)\tXA:A:Q\tXc:i:-100\tXC:i:200\tXs:i:-30000\tXS:i:60000\tXi:i:-2000000000\tXI:i:4000000000\tXf:f:3.14159\tXg:f:1e-07\tXh:f:2.5e+06\tXz:f:0\tXn:f:-0.5\tXZ:Z:words with spaces, and: colons\tYZ:Z:\tXH:H:1AE301\tBa:B:c,-1,0,1\tBb:B:C,0,255\tBc:B:s,-300,300\tBd:B:S,65535\tBe:B:i,-70000,70000\tBf:B:I,4294967295\tBg:B:f,0.1,1e+10,-2.5"
+  ],
+  "chr1:120-149": [],
+  "chr1:800-809": [
+   "mapped_with_lost_mate\t73\tchr1\t800\t60\t10M\t=\t800\t0\tCATCACCCTA\tF&7DDFA)F&",
+   "lost_mate\t133\tchr1\t800\t0\t*\t=\t800\t0\tCCGAATAATG\tJCIC/4?CEA"
+  ],
+  "chr1:15000-15001": [
+   "long_jump\t0\tchr1\t1000\t60\t10M20000N10M\t*\t0\t0\tCGCTCTATTGACTACGACGC\t3+@1)<B-1->C<8=/97(:"
+  ],
+  "chr1:21010-21010": [
+   "long_jump\t0\tchr1\t1000\t60\t10M20000N10M\t*\t0\t0\tCGCTCTATTGACTACGACGC\t3+@1)<B-1->C<8=/97(:"
+  ],
+  "chr2": [
+   "mate_elsewhere\t129\tchr2\t10\t60\t10M\tchr1\t500\t0\tAGTTATGGAA\t1)(34%.4+>"
+  ],
+  "HLA-A*01:01:01:01": [
+   "colon_reference\t0\tHLA-A*01:01:01:01\t51\t60\t10M\t*\t0\t0\tGTCTGAGACT\t'4$(3(I1'3"
+  ],
+  "chr1:59000-60000": []
+ }
+}

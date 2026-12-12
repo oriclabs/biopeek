@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+- **Files compressed with bgzip** (most .vcf.gz files from variant callers) open whatever their size. Chrome refused any longer than one block (64 KB), with "Could not decompress .gz file".
+- **The coordinate box** takes the names each file uses (1 or chr1, HLA and accession names), commas, and 1k or 1.5M, as its hint said. A region shows every row that overlaps it, not only rows that start in it, and emptying the box shows all rows again.
+- **Compressed files opened from a link** are decompressed; they showed as garbled text.
+- **Merging SAM files** gave a first row made of the column names, and lost the header.
+
 ### Changed
 - **Each tab keeps its own view, and a new file opens on Table.** Opening a file after looking at another tab's Stats showed the new file's Stats straight away.
 - **Menus fit their content and stay on screen.** Export, Views, Help, the column and cell menus and the sequence and JSON popups size to what they hold (up to a limit) and flip left or up near an edge. The Export menu was squeezed to the width of its button.
@@ -30,6 +36,11 @@
 - Contrast tests now cover the Stats, Raw and BioLang views, a large file's banner and Stats card, the Display, Export and Help menus, About and the NCBI dialog, and chart text, in both themes.
 
 ### Added
+- **BAM** (.bam, with or without its .bai index) opens in the same table, charts and raw view as SAM, read in the browser with nothing sent anywhere. Up to 100,000 reads load at once; a longer file says it is partly loaded and can be read up to 1,000,000. With the index, typing a region goes straight to its place in the file, and the totals come from the index. Damaged or cut-short files show what could be read and say where it stops. The values are the same as samtools gives, checked on its own output.
+- **Read counts** for a BAM, the same as `samtools flagstat`, in the Stats view.
+- **TAGS column** for SAM and BAM: the optional fields of each read (NM, MD, RG and so on). They were left out before.
+- **Export as SAM** for SAM and BAM, with the header and the reads shown.
+- **Alignments along chromosomes** in the Stats view of SAM and BAM.
 - **Excel report** (Export menu): an .xlsx with an About sheet, a Stats sheet (the summary, statistics for each column and the common values of text columns) and a sheet for each open tab (the current one as shown, filters applied), with a frozen header and filters on every sheet.
 - **GenBank and EMBL** (.gb, .gbk, .gbff, .embl, or a LOCUS/ID line): a row per feature with its record, type, start, end, strand, length, name, product, location and qualifiers (and the translation for CDS); joined and split locations, complement(), partial ends and features across the origin of a circular sequence. Stats give records, length, features, genes, CDS, GC % and topology. The **feature map** shows a circular record (a plasmid) as a ring with labelled features, and others as a line with features as arrows on each strand. Export the sequence as FASTA or the features as GFF3.
 - **bedGraph** (.bedgraph, .bdg, or a `track type=bedGraph` line): chrom, start, end and value columns; intervals, bases covered, length-weighted mean, min and max; a signal track along each chromosome (negative values in red) and the value distribution.

@@ -86,6 +86,7 @@
         <tr><td><code>narrowPeak / broadPeak</code></td><td>.narrowPeak, .broadPeak</td><td>The name, a <code>track type=</code> line, or ENCODE's 10 (or 9) peak columns</td></tr>
         <tr><td><code>GFF/GTF</code></td><td>.gff, .gff3, .gtf</td><td>"##gff" or 9 tab columns</td></tr>
         <tr><td><code>SAM</code></td><td>.sam</td><td>@HD/@SQ headers</td></tr>
+        <tr><td><code>BAM</code></td><td>.bam, with or without its .bai index</td><td>The name, or BAM's own marker inside the file</td></tr>
         <tr><td><code>GenBank / EMBL</code></td><td>.gb, .gbk, .gbff, .embl</td><td>A LOCUS line (GenBank) or ID line (EMBL); a row per feature, with a feature map in Stats</td></tr>
         <tr><td><code>CSV/TSV</code></td><td>.csv, .tsv</td><td>Comma or tab delimited</td></tr>
       </tbody>
@@ -97,7 +98,8 @@
     </div>
     <p><strong>GZ decompression:</strong> <code>.gz</code> files are transparently decompressed using the browser's native <code>DecompressionStream</code> API. Drop a <code>.vcf.gz</code>, <code>.fastq.gz</code>, or any gzipped file and it is decompressed on the fly.</p>
     <p><strong>Smart paste:</strong> Pasted content is auto-detected &mdash; raw sequences become FASTA, tab-delimited genomic rows become BED, comma-separated data becomes CSV. No manual format selection needed.</p>
-    <div class="note"><strong>Binary files:</strong> BAM, BCF, and CRAM are detected and cannot be viewed directly. Convert to text formats first.</div>
+    <p><strong>BAM files</strong> open in the same table as SAM, with the same charts. BioPeek reads the first 100,000 reads of a large file and says so above the table; <strong>Read all</strong> loads up to 1,000,000. To go to any region of a large file, open the <code>.bam</code> and its <code>.bai</code> index together (choose or drop both), then type a region such as <code>chr21:10,000,000-10,050,000</code> in the box beside the search and press <span class="kbd">Enter</span>. Empty the box and press <span class="kbd">Enter</span> to go back. If you have no index, make one with <code>samtools index file.bam</code>. The optional fields of each read are in the TAGS column, and Stats has the same read counts as <code>samtools flagstat</code>. Export saves the reads shown as SAM.</p>
+    <div class="note"><strong>Other binary files:</strong> BCF and CRAM are recognised but can't be shown. BioPeek says how to convert them. The <code>.csi</code> and <code>.tbi</code> indexes are not used.</div>
   </div>
 </details>
 

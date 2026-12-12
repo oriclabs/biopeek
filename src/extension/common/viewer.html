@@ -347,6 +347,7 @@
       .seq-cell span { color: black !important; }
     }
   </style>
+  <link rel="stylesheet" href="views.css">
 </head>
 <body style="margin:0;overflow:hidden;height:100vh;display:flex;flex-direction:column;background:var(--vw-bg);color:var(--vw-text)">
 
@@ -391,7 +392,7 @@
         <button class="vw-drop-btn" id="vw-ncbi-fetch-btn" style="font-size:12px;padding:6px 14px">Fetch from NCBI</button>
       </div>
       <div style="font-size:12px;color:var(--vw-text-muted);margin-top:4px">GenBank, RefSeq, UniProt accessions supported (e.g. NM_007294.4, NC_000017, NP_009225, U00096)</div>
-      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.gz" style="display:none">
+      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.gz,.bam,.bai" style="display:none">
       <div class="vw-recent-panel" id="vw-recent-panel" style="display:none">
         <div class="vw-recent-header">
           <span>Recent Files</span>
@@ -407,10 +408,10 @@
         <tr><th scope="row">BED, bedGraph, peaks<span class="vw-formats-ext">.bed .bedgraph .bdg .narrowPeak .broadPeak</span></th><td>Region sizes and regions along chromosomes; signal along chromosomes; peak widths, signal and q-values</td></tr>
         <tr><th scope="row">GFF3, GTF<span class="vw-formats-ext">.gff .gff3 .gtf</span></th><td>Feature types and lengths, features by and along chromosomes</td></tr>
         <tr><th scope="row">GenBank, EMBL<span class="vw-formats-ext">.gb .gbk .gbff .embl</span></th><td>Feature map, circular or linear, and the features as a table</td></tr>
-        <tr><th scope="row">SAM<span class="vw-formats-ext">.sam</span></th><td>Mapping quality, read lengths, alignments by chromosome</td></tr>
+        <tr><th scope="row">SAM, BAM<span class="vw-formats-ext">.sam .bam (and .bam.bai)</span></th><td>Mapping quality, read lengths, alignments by and along chromosomes, read counts; regions of a large BAM through its index</td></tr>
         <tr><th scope="row">CSV, TSV, text<span class="vw-formats-ext">.csv .tsv .txt</span></th><td>A distribution for each numeric column</td></tr>
       </table>
-      <div class="vw-formats-note">Every file opens as a table you can sort and filter, with Stats, Raw text and a BioLang console. Gzipped files (.gz) open too. BAM does not yet: BioPeek shows how to convert it to SAM.</div>
+      <div class="vw-formats-note">Every file opens as a table you can sort and filter, with Stats, Raw text and a BioLang console. Gzipped files (.gz) open too.</div>
     </div>
 
     <div class="vw-workspace" id="vw-workspace">
@@ -492,6 +493,7 @@
   </div>
 
   <script src="viewer-core.js"></script>
+  <script src="bam.js"></script>
   <script src="viewer.js"></script>
   <script src="ext-loader.js"></script>
   <script src="zoom-controls.js"></script>

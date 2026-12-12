@@ -432,6 +432,7 @@
       .vw-stat-card { border: 1px solid #ccc !important; break-inside: avoid; }
     }
   </style>
+  <link rel="stylesheet" href="views.css">
 </head>
 <body class="bg-slate-950 text-slate-300 components-loaded" style="margin:0;overflow:hidden;height:100vh;display:flex;flex-direction:column">
   <noscript><style>body>*{opacity:1!important}</style></noscript>
@@ -473,7 +474,7 @@
         <button class="vw-drop-btn" id="vw-ncbi-fetch-btn" style="font-size:13px;padding:8px 16px">Fetch NCBI</button>
       </div>
       <div style="font-size:12px;color:var(--vw-text-muted);margin-top:2px">GenBank, RefSeq, UniProt accessions — fetches FASTA directly from NCBI/UniProt</div>
-      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.gz,.bam" style="display:none">
+      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.gz,.bam,.bai" style="display:none">
       <!-- Recent files (populated from IndexedDB) -->
       <div class="vw-recent-panel" id="vw-recent-panel" style="display:none">
         <div class="vw-recent-header">
@@ -490,10 +491,10 @@
         <tr><th scope="row">BED, bedGraph, peaks<span class="vw-formats-ext">.bed .bedgraph .bdg .narrowPeak .broadPeak</span></th><td>Region sizes and regions along chromosomes; signal along chromosomes; peak widths, signal and q-values</td></tr>
         <tr><th scope="row">GFF3, GTF<span class="vw-formats-ext">.gff .gff3 .gtf</span></th><td>Feature types and lengths, features by and along chromosomes</td></tr>
         <tr><th scope="row">GenBank, EMBL<span class="vw-formats-ext">.gb .gbk .gbff .embl</span></th><td>Feature map, circular or linear, and the features as a table</td></tr>
-        <tr><th scope="row">SAM<span class="vw-formats-ext">.sam</span></th><td>Mapping quality, read lengths, alignments by chromosome</td></tr>
+        <tr><th scope="row">SAM, BAM<span class="vw-formats-ext">.sam .bam (and .bam.bai)</span></th><td>Mapping quality, read lengths, alignments by and along chromosomes, read counts; regions of a large BAM through its index</td></tr>
         <tr><th scope="row">CSV, TSV, text<span class="vw-formats-ext">.csv .tsv .txt</span></th><td>A distribution for each numeric column</td></tr>
       </table>
-      <div class="vw-formats-note">Every file opens as a table you can sort and filter, with Stats, Raw text and a BioLang console. Gzipped files (.gz) open too. BAM does not yet: BioPeek shows how to convert it to SAM.</div>
+      <div class="vw-formats-note">Every file opens as a table you can sort and filter, with Stats, Raw text and a BioLang console. Gzipped files (.gz) open too.</div>
     </div>
 
     <!-- Workspace (shown when files are open) -->
@@ -593,7 +594,9 @@
           document.body.appendChild(s);
         });
       }
-      function start() { load("viewer-core.js").then(function () { return load("viewer.js"); }); }
+      function start() {
+        load("viewer-core.js").then(function () { return load("bam.js"); }).then(function () { return load("viewer.js"); });
+      }
       var move = window.BiolangMove ? window.BiolangMove.run() : Promise.resolve();
       move.then(start, start);
     })();

@@ -11,7 +11,9 @@ const SHELL = [
   "move-from-biolang-dev.js",
   "zoom-controls.js",
   "viewer-core.js",
+  "bam.js",
   "viewer.js",
+  "views.css",
   "manifest.webmanifest",
   "assets/styles.css",
   "assets/favicon.svg"

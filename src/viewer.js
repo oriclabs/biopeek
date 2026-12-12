@@ -20,6 +20,7 @@
   var countKmers = core.countKmers;
   var gcWindowPoints = core.gcWindowPoints;
   var parseAccessions = core.parseAccessions;
+  var BamReader = window.BioPeekBam; // bam.js, loaded before this file
 
   // Saved settings. A browser can refuse storage outright (private windows,
   // blocked site data) and what is stored can be damaged; neither may stop
@@ -56,6 +57,7 @@
   var sortCols = []; // [{col, asc}] for multi-column sort (Feature 7)
   var searchTerm = "";
   var colFilters = {}; // {colIndex: Set of allowed values}
+  var regionFilter = null; // {col, name, start, end} asked for in the coordinate box
   var rowDetailEnabled = store.get("vw-row-detail") === "1"; // default off
   var bookmarkedRows = {}; // {tabIdx: Set of rowIdx}
   var bookmarkMode = false;
@@ -273,9 +275,6 @@
     // Gzip / BGZF (covers .gz, .bgz, .bam)
     if (b[0] === 0x1F && b[1] === 0x8B) {
       var ext = (name.match(/\.([^.]+?)(?:\.gz)?$/i) || [,""])[1].toLowerCase();
-      if (ext === "bam" || name.toLowerCase().endsWith(".bam")) {
-        return { ok: false, reason: "BAM (binary alignment)", hint: "BAM is a compressed binary format. Convert to SAM for viewing:\n\n  samtools view -h file.bam > file.sam\n\nFor a specific region (much faster):\n  samtools view -h file.bam chr1:1000-50000 > region.sam\n\nOr in BioLang:\n  read_sam(\"file.bam\") |> head(100)" };
-      }
       if (ext === "bcf") {
         return { ok: false, reason: "BCF (binary variant)", hint: "BCF is the binary equivalent of VCF. Convert for viewing:\n\n  bcftools view file.bcf > file.vcf\n\nFor a specific region:\n  bcftools view file.bcf chr1:1000-50000 > region.vcf" };
       }
@@ -283,9 +282,14 @@
       return { ok: true, gzipped: true };
     }
 
-    // BAM magic: "BAM\1"
+    // BAM's own marker with no compression around it, as some pipes write
     if (b[0] === 0x42 && b[1] === 0x41 && b[2] === 0x4D && b[3] === 0x01) {
-      return { ok: false, reason: "BAM (binary alignment)", hint: "BAM is a compressed binary format. Convert to SAM for viewing:\n\n  samtools view -h file.bam > file.sam\n\nFor a specific region (much faster):\n  samtools view -h file.bam chr1:1000-50000 > region.sam\n\nOr in BioLang:\n  read_sam(\"file.bam\") |> head(100)" };
+      return { ok: false, reason: "Uncompressed BAM", hint: "BioPeek reads BAM in its usual compressed form. Compress it first:\n\n  samtools view -b file.bam > compressed.bam" };
+    }
+
+    // Indexes: "BAI\1" is handled before this; the others have no use here
+    if ((b[0] === 0x43 && b[1] === 0x53 && b[2] === 0x49 || b[0] === 0x54 && b[1] === 0x42 && b[2] === 0x49) && b[3] === 0x01) {
+      return { ok: false, reason: "Index file", hint: "BioPeek uses .bai indexes, with their BAM file. Make one with:\n\n  samtools index file.bam" };
     }
 
     // BCF magic: "BCF\2"
@@ -577,29 +581,40 @@
   }
 
   function parseSam(text) {
-    var rows = [];
+    var rows = [], header = [], exactTags = {};
     var lines = text.split("\n");
-    var headerLines = 0;
     for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trimEnd();
+      var line = lines[i].replace(/\r$/, "");
       if (!line) continue;
-      if (line.charAt(0) === "@") { headerLines++; continue; }
+      // A read's name cannot start with @, so every such line is a header line
+      if (line.charAt(0) === "@") { header.push(line); continue; }
       var parts = line.split("\t");
       if (parts.length < 11) continue;
-      rows.push([parts[0], parseInt(parts[1]), parts[2], parseInt(parts[3]), parseInt(parts[4]), parts[5], parts[6], parseInt(parts[7]), parseInt(parts[8]), parts[9], parts[10]]);
+      var tags = parts.slice(11).filter(Boolean);
+      if (tags.some(function(t) { return t.indexOf(" ") !== -1; })) exactTags[rows.length] = tags.join("\t");
+      rows.push([parts[0], parseInt(parts[1]), parts[2], parseInt(parts[3]), parseInt(parts[4]), parts[5], parts[6], parseInt(parts[7]), parseInt(parts[8]), parts[9], parts[10], tags.join(" ")]);
     }
-    var mapped = rows.filter(function(r) { return (r[1] & 4) === 0; }).length;
-    var paired = rows.filter(function(r) { return (r[1] & 1) !== 0; }).length;
+    return samTable(rows, header.length ? header.join("\n") + "\n" : "", exactTags);
+  }
+
+  // The table for SAM and BAM alike: SAM's 11 columns, and TAGS with the
+  // optional fields when any read has them, separated by spaces. A tag whose
+  // own text has a space is kept as it was in exactTags, for export as SAM.
+  function samTable(rows, headerText, exactTags) {
+    var hasTags = rows.some(function(r) { return r[11]; });
+    if (!hasTags) rows.forEach(function(r) { r.length = 11; });
+    var mapped = 0, paired = 0;
+    rows.forEach(function(r) { if (!(r[1] & 4)) mapped++; if (r[1] & 1) paired++; });
     return {
-      columns: ["QNAME", "FLAG", "RNAME", "POS", "MAPQ", "CIGAR", "RNEXT", "PNEXT", "TLEN", "SEQ", "QUAL"],
-      colTypes: ["str", "num", "str", "num", "num", "str", "str", "num", "num", "seq", "qual"],
-      rows: rows,
+      columns: ["QNAME", "FLAG", "RNAME", "POS", "MAPQ", "CIGAR", "RNEXT", "PNEXT", "TLEN", "SEQ", "QUAL"].concat(hasTags ? ["TAGS"] : []),
+      colTypes: ["str", "num", "str", "num", "num", "str", "str", "num", "num", "seq", "qual"].concat(hasTags ? ["str"] : []),
+      rows: rows, headerText: headerText, exactTags: exactTags || {},
       stats: {
         "Alignments": rows.length, "Mapped": mapped,
         "Unmapped": rows.length - mapped,
         "Paired": paired,
         "Map rate": rows.length ? (mapped / rows.length * 100).toFixed(1) + "%" : "0%",
-        "Header lines": headerLines
+        "Header lines": headerText ? headerText.trimEnd().split("\n").length : 0
       }
     };
   }
@@ -1153,6 +1168,9 @@
   }
 
   async function decompressGz(buffer) {
+    // bgzip writes many small gzip blocks one after another; the browser's
+    // reader stops with an error after the first.
+    if (BamReader.isBgzf(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1024)))) return BamReader.bgzfText(BamReader.fileSource(new Blob([buffer])));
     var ds = new DecompressionStream("gzip");
     var stream = new Response(buffer).body.pipeThrough(ds);
     var decompressed = await new Response(stream).text();
@@ -1230,6 +1248,14 @@
   // ── File loading ───────────────────────────────────────────────
   function loadFiles(fileList) {
     var toLoad = Array.from(fileList);
+    // A .bai index opens with its BAM, or joins one that is open already.
+    var indexes = toLoad.filter(function(file) { return /\.bai$/i.test(file.name); });
+    var bams = toLoad.filter(function(file) { return /\.bam$/i.test(file.name); });
+    indexes.forEach(function(index) {
+      var bam = bams.filter(function(file) { return isIndexOf(index.name, file.name); })[0] || (bams.length === 1 && indexes.length === 1 ? bams[0] : null);
+      if (bam) index._bam = bam; else attachBamIndex(index);
+    });
+    toLoad = toLoad.filter(function(file) { return indexes.indexOf(file) === -1; });
     toLoad.forEach(function(file) {
       // Stage 0: Extension check for non-data text files
       var extCheck = checkExtension(file.name);
@@ -1243,9 +1269,21 @@
         showLoadingOverlay(file.name, file.size);
       }
 
-      // Stage 1: Read first 16 bytes as ArrayBuffer for magic byte check
+      // Stage 1: Read the first bytes as ArrayBuffer for magic byte check
       var headerReader = new FileReader();
       headerReader.onload = function() {
+        if (/\.bam$/i.test(file.name)) {
+          loadBam(file, indexes.filter(function(index) { return index._bam === file; })[0]);
+          return;
+        }
+        // A BAM under another name: its marker is inside the first block
+        if (isGzipped(headerReader.result) && !file._notBam) {
+          BamReader.isBam(BamReader.fileSource(file)).then(function(yes) {
+            file._notBam = true;
+            if (yes) loadBam(file); else headerReader.onload();
+          });
+          return;
+        }
         var check = checkMagicBytes(headerReader.result, file.name);
         if (!check.ok) {
           hideLoadingOverlay();
@@ -1354,6 +1392,265 @@
     });
   }
 
+  // ── BAM files ──────────────────────────────────────────────────
+  // bam.js decodes them; the reads go into the same table as SAM's. A file
+  // is read from the start up to BAM_FIRST_READS, and a longer one says it
+  // is partly loaded. With its .bai index, a region is read straight from
+  // its place in the file, and the index's own counts give the totals.
+  var BAM_FIRST_READS = 100000;
+  var BAM_MAX_READS = 1000000; // about 700 MB of memory
+
+  function isIndexOf(indexName, bamName) {
+    var i = indexName.toLowerCase(), b = bamName.toLowerCase();
+    return i === b + ".bai" || i === b.replace(/\.bam$/, "") + ".bai";
+  }
+
+  function nextPaint() { return new Promise(function(r) { setTimeout(r, 0); }); }
+
+  function bamProgress(size, from, to) {
+    return function(pos) {
+      updateLoadingOverlay("Reading... " + formatBytes(pos) + " of " + formatBytes(size), from + Math.round(pos / size * (to - from)));
+    };
+  }
+
+  async function loadBam(file, indexFile) {
+    showLoadingOverlay(file.name, file.size);
+    try {
+      var source = BamReader.fileSource(file);
+      var head = await BamReader.openBam(source);
+      var t0 = performance.now();
+      var res = await BamReader.readRecords(source, head, { limit: BAM_FIRST_READS, onProgress: bamProgress(file.size, 10, 80) });
+      updateLoadingOverlay("Building the table...", 85);
+      await nextPaint();
+      var f = { name: file.name, size: file.size, text: null, rawPreview: "", parsed: null, truncated: false, fileRef: file,
+        bam: { source: source, head: head, index: null, indexName: null, region: null, total: null, bytesRead: 0, problem: null, counts: null } };
+      setBamReads(f, res, (performance.now() - t0) / 1000);
+      f.bam.first = { rows: res.rows, exactTags: res.exactTags, complete: res.complete, problem: res.problem, pos: res.pos };
+      if (indexFile) await readBamIndex(f, indexFile);
+      openTab(f, f.text);
+    } catch (err) {
+      showFileError(file.name, "Could not open this BAM file", String(err && err.message || err));
+    }
+    hideLoadingOverlay();
+  }
+
+  // Puts reads in a BAM tab's table: the start of the file, all of it, or a region.
+  function setBamReads(f, res, seconds, region) {
+    var parsed = samTable(res.rows, f.bam.head.text, res.exactTags);
+    parsed.format = "sam";
+    parsed.label = "BAM";
+    parsed.parseTime = seconds.toFixed(3);
+    parsed.warnings = [];
+    f.parsed = parsed;
+    f.bam.region = region || null;
+    f.bam.problem = res.problem;
+    if (!region) f.bam.bytesRead = res.problem || !res.complete ? res.pos : f.size;
+    f.truncated = !res.complete || !!region;
+    if (!region && res.complete) f.bam.total = res.rows.length;
+    // The same reads as SAM text: all of it when short, or a start for Raw
+    var lines = [f.bam.head.text], length = f.bam.head.text.length, i = 0;
+    for (; i < res.rows.length && length < 500000; i++) {
+      var line = BamReader.samLine(res.rows[i], res.exactTags[i]) + "\n";
+      lines.push(line);
+      length += line.length;
+    }
+    f.rawPreview = lines.join("").substring(0, 500000);
+    f.text = i === res.rows.length && length <= 500000 && !f.truncated ? f.rawPreview : null;
+  }
+
+  function redrawBam(f) {
+    _cachedFile = null; _cachedAll = null; _filterCache = null;
+    heatmapCols = {};
+    regionFilter = null; colFilters = {};
+    selectedRows.clear();
+    bookmarkedRows[files.indexOf(f)] = new Set(); // rows have changed places
+    if (files[activeTab] !== f) return;
+    currentPage = 0;
+    renderTabs();
+    updateToolbar();
+    renderView();
+  }
+
+  async function readBamIndex(f, indexFile) {
+    var index = BamReader.parseBai(new Uint8Array(await indexFile.arrayBuffer()));
+    var refs = f.bam.head.refs.length;
+    if (index.refs.length !== refs) {
+      throw new Error("This index is for another file: it has " + index.refs.length + " sequences and " + f.name + " has " + refs + ".");
+    }
+    // Where it points to, there must be a block; its count of reads must be the file's
+    var block = index.last + 18 <= f.size ? await f.bam.source.read(index.last, Math.min(f.size, index.last + 1024)) : new Uint8Array(0);
+    var total = BamReader.indexTotal(index);
+    if (!BamReader.isBgzf(block) || (total !== null && f.bam.first.complete && total !== f.bam.first.rows.length)) {
+      throw new Error("This index is for another file, or " + f.name + " has changed since it was made. Make it again with samtools index.");
+    }
+    f.bam.index = index;
+    f.bam.indexName = indexFile.name;
+    if (f.bam.total === null) f.bam.total = total;
+  }
+
+  // A .bai opened on its own: for the BAM tab of that name, or the only one.
+  function attachBamIndex(indexFile) {
+    var open = files.filter(function(f) { return f.bam; });
+    var f = open.filter(function(b) { return isIndexOf(indexFile.name, b.name); })[0] ||
+      (files[activeTab] && files[activeTab].bam && !files[activeTab].bam.index ? files[activeTab] : open.length === 1 ? open[0] : null);
+    if (!f) {
+      showFileError(indexFile.name, "An index without its BAM file", "Open the BAM file first, or both together. The index tells BioPeek where each region is in it.");
+      return;
+    }
+    readBamIndex(f, indexFile).then(function() {
+      showToast("Index added to " + f.name + ": type a region such as " + exampleRegion(f) + " to go there");
+      if (files[activeTab] === f) { updateToolbar(); renderView(); }
+    }, function(err) { showFileError(indexFile.name, "Could not use this index", String(err && err.message || err)); });
+  }
+
+  function exampleRegion(f) {
+    var ref = f.bam.head.refs[0];
+    return ref ? ref.name + ":1-" + Math.min(ref.length, 10000) : "chr1:1-10000";
+  }
+
+  // The reads overlapping a region, through the index.
+  async function showBamRegion(f, place) {
+    var tid = f.bam.head.refs.findIndex(function(r) { return r.name === place.name; });
+    if (tid === -1) { showToast("This file has no sequence named " + place.name); return; }
+    var start = place.start === null ? 1 : place.start;
+    var end = place.start === null ? f.bam.head.refs[tid].length : place.end === null ? place.start : place.end;
+    var label = place.start === null ? place.name : place.name + ":" + start.toLocaleString() + (end !== start ? "-" + end.toLocaleString() : "");
+    showLoadingOverlay(f.name, f.size);
+    updateLoadingOverlay("Reading " + label + "...", 30);
+    try {
+      var t0 = performance.now();
+      var res = await BamReader.readRegion(f.bam.source, f.bam.head, f.bam.index, tid, start - 1, end, { limit: BAM_FIRST_READS });
+      setBamReads(f, res, (performance.now() - t0) / 1000, { label: label, name: place.name, start: start, end: end, complete: res.complete });
+      redrawBam(f);
+    } catch (err) {
+      showFileError(f.name, "Could not read " + label, String(err && err.message || err));
+    }
+    hideLoadingOverlay();
+  }
+
+  function backToBamStart(f) {
+    setBamReads(f, f.bam.first, 0);
+    redrawBam(f);
+  }
+
+  async function readMoreBam(f) {
+    showLoadingOverlay(f.name, f.size);
+    try {
+      var t0 = performance.now();
+      var res = await BamReader.readRecords(f.bam.source, f.bam.head, { limit: BAM_MAX_READS, onProgress: bamProgress(f.size, 5, 90) });
+      setBamReads(f, res, (performance.now() - t0) / 1000);
+      f.bam.first = { rows: res.rows, exactTags: res.exactTags, complete: res.complete, problem: res.problem, pos: res.pos };
+      f.bam.readMax = !res.complete && !res.problem;
+      redrawBam(f);
+    } catch (err) {
+      showFileError(f.name, "Could not read the whole file", String(err && err.message || err));
+    }
+    hideLoadingOverlay();
+  }
+
+  function barButton(label, title, run) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "vw-tbtn vw-bam-btn";
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener("click", run);
+    return b;
+  }
+
+  // Above a BAM's table: what part of the file is shown, and how to see the
+  // rest. Nothing when the whole file is here and sound.
+  function bamBanner(f) {
+    var b = f.bam, n = f.parsed.rows.length, text = "", buttons = [];
+    var reads = function(k) { return k.toLocaleString() + (k === 1 ? " read" : " reads"); };
+    if (b.region) {
+      text = (b.region.complete ? reads(n) + (n === 1 ? " overlaps " : " overlap ") : "The first " + reads(n) + " overlapping ") + b.region.label + ".";
+      buttons.push(barButton("Back to the start of the file", "Show the first reads again", function() { backToBamStart(f); }));
+    } else if (b.problem) {
+      text = "This file is damaged: " + b.problem + ". Showing the " + reads(n) + " before that.";
+    } else if (f.truncated) {
+      text = "Showing the first " + reads(n) + (b.total !== null ? " of " + b.total.toLocaleString() : "") + ". Filters, sorting and Stats cover these reads only.";
+      if (!b.readMax) {
+        var all = b.total !== null && b.total <= BAM_MAX_READS;
+        buttons.push(barButton(all ? "Read all" : "Read up to 1,000,000", "Uses more memory: about 70 MB for 100,000 reads", function() { readMoreBam(f); }));
+      }
+    } else if (!b.head.complete) {
+      text = "This file has no end marker, so it may have been cut short. Its " + reads(n) + " are all shown.";
+    }
+    if (f.truncated && !b.index && !b.problem) {
+      text += " Add the .bai index to go to any region.";
+      buttons.push(barButton("Add index (.bai)", "Choose the index made by samtools index", function() {
+        var pick = document.createElement("input");
+        pick.type = "file";
+        pick.accept = ".bai";
+        pick.addEventListener("change", function() { if (pick.files[0]) attachBamIndex(pick.files[0]); });
+        pick.click();
+      }));
+    }
+    if (!text) return null;
+    var bar = document.createElement("div");
+    bar.className = "vw-bam-bar" + (b.problem || !b.head.complete ? " vw-bam-warn" : "");
+    var span = document.createElement("span");
+    span.textContent = text;
+    bar.appendChild(span);
+    buttons.forEach(function(btn) { bar.appendChild(btn); });
+    return bar;
+  }
+
+  // Stats of a partly loaded BAM: say so in place of the text files' card.
+  function bamPartialCard(f) {
+    var card = document.createElement("div");
+    card.className = "vw-stat-card";
+    card.style.cssText = "border-color:var(--vw-amber);grid-column:1 / -1;";
+    card.innerHTML = '<div class="vw-stat-label" style="color:var(--vw-amber)">' + (f.bam.region ? "One region" : "Partly loaded") + '</div>' +
+      '<div style="font-size:13px;color:var(--vw-text-dim);margin:6px 0">' + escapeHtml("The figures and charts above cover the " +
+      f.parsed.rows.length.toLocaleString() + " loaded reads" + (f.bam.region ? " of " + f.bam.region.label : "") +
+      ", except where they say whole file.") + '</div>';
+    return card;
+  }
+
+  // Whole-file figures: per sequence from the index, and the counts that
+  // samtools flagstat gives, worked out by reading the file once.
+  function addBamCharts(container, f) {
+    var b = f.bam;
+    if (b.index && f.truncated) {
+      var bars = [];
+      b.index.refs.forEach(function(r, i) { if (r.mapped) bars.push({ label: b.head.refs[i].name, value: r.mapped, color: "#7c3aed" }); });
+      if (bars.length) addChartCard(container, "Mapped reads by sequence (whole file, from the index" + (bars.length > 24 ? "; first 24" : "") + ")",
+        svgBarChart(bars.slice(0, 24), { labelWidth: 60 }), 3);
+    }
+    var card = document.createElement("div");
+    card.className = "vw-stat-card vw-bam-counts";
+    card.style.gridColumn = "1 / -1";
+    card.innerHTML = '<div class="vw-stat-label">Read counts (whole file)</div>';
+    var body = document.createElement("div");
+    card.appendChild(body);
+    container.appendChild(card);
+    function show() {
+      var c = b.counts.counts, failed = c.total[1] > 0;
+      var of = function(k, base) { return c[base][0] ? " (" + (c[k][0] / c[base][0] * 100).toFixed(2) + "%)" : ""; };
+      var lines = [["Total", "total"], ["Primary", "primary"], ["Secondary", "secondary"], ["Supplementary", "supplementary"],
+        ["Duplicates", "duplicates"], ["Primary duplicates", "primaryDuplicates"], ["Mapped", "mapped", "total"], ["Primary mapped", "primaryMapped", "primary"],
+        ["Paired in sequencing", "paired"], ["Read 1", "read1"], ["Read 2", "read2"], ["Properly paired", "properlyPaired", "paired"],
+        ["Both mates mapped", "withMateMapped"], ["Mate not mapped (singletons)", "singletons", "paired"],
+        ["Mate on another sequence", "mateOtherChrom"], ["Mate on another sequence, MAPQ 5 or more", "mateOtherChromMapq5"]];
+      body.innerHTML = (b.counts.problem ? '<div class="vw-bam-note">' + escapeHtml("Counted up to the damage: " + b.counts.problem + ".") + '</div>' : "") +
+        '<table class="vw-bam-table"><thead><tr><th>Reads</th><th>Passed QC</th>' + (failed ? "<th>Failed QC</th>" : "") + "</tr></thead><tbody>" +
+        lines.map(function(l) {
+          return "<tr><td>" + escapeHtml(l[0]) + "</td><td>" + c[l[1]][0].toLocaleString() + (l[2] ? of(l[1], l[2]) : "") + "</td>" +
+            (failed ? "<td>" + c[l[1]][1].toLocaleString() + "</td>" : "") + "</tr>";
+        }).join("") + '</tbody></table><div class="vw-bam-note">The same counts as samtools flagstat.</div>';
+    }
+    function count() {
+      body.textContent = "Counting...";
+      BamReader.flagstat(b.source, b.head, { onProgress: function(pos) { body.textContent = "Counting... " + Math.round(pos / f.size * 100) + "%"; } })
+        .then(function(res) { b.counts = res; show(); }, function(err) { body.textContent = "Could not count the reads: " + (err && err.message || err); });
+    }
+    if (b.counts) show();
+    else if (!f.truncated || f.size < 20 * 1024 * 1024) count();
+    else body.appendChild(barButton("Count every read", "Reads the whole file once (" + formatBytes(f.size) + ") without keeping it in memory", count));
+  }
+
   // `action` ({ label, run }) adds a button for a choice the person makes, such
   // as loading through a proxy; the message then stays until they choose.
   function showFileError(name, reason, hint, action) {
@@ -1395,13 +1692,29 @@
   // BioPeek does not send the link anywhere else on its own: it explains, and
   // offers AllOrigins, a public proxy, as a choice. The proxy receives the full
   // link, which for a signed or private link includes its access token.
+  // A compressed or BAM file opens as if it had been dropped (the answer is
+  // then ""); anything else is given back as text.
+  var MAX_REMOTE_BINARY = 300 * 1024 * 1024;
+  function textOrFile(resp, name) {
+    if (/\.(bam|gz|bgz)$/i.test(name) && Number(resp.headers.get("content-length")) > MAX_REMOTE_BINARY) {
+      throw new Error("The file is " + formatBytes(Number(resp.headers.get("content-length"))) + ", too large to open from a link.");
+    }
+    return resp.arrayBuffer().then(function(buf) {
+      if (buf.byteLength === 0) throw new Error("The file is empty.");
+      if (!isGzipped(buf)) return new TextDecoder().decode(buf);
+      loadFiles([new File([buf], name)]);
+      return "";
+    });
+  }
+
   function loadRemoteFile(url, name, onText, onEnd) {
     fetch(url).then(function(resp) {
       if (!resp.ok) throw new Error("The server answered HTTP " + resp.status + ".");
-      return resp.text();
+      return textOrFile(resp, name);
     }, function() {
       return null; // blocked (CORS) or unreachable: offer the choice below
     }).then(function(text) {
+      if (text === "") return; // opened as a file
       if (text !== null) { onText(text); return; }
       showFileError(name, "This server does not let web pages read the file",
         "Download the file and drop it here; it stays on this computer.\n\n" +
@@ -1411,8 +1724,8 @@
           footerRows.textContent = "Loading " + name + " through AllOrigins...";
           fetch(core.proxyUrl(url)).then(function(resp) {
             if (!resp.ok) throw new Error("AllOrigins answered HTTP " + resp.status + ".");
-            return resp.text();
-          }).then(onText).catch(function(err) {
+            return textOrFile(resp, name);
+          }).then(function(text) { if (text !== null && text !== "") onText(text); }).catch(function(err) {
             showFileError(name, "Failed to load URL", String(err.message || err) + "\n\nDownload the file and drop it here instead.");
           });
         } });
@@ -1444,8 +1757,16 @@
     var keepText = size <= 10 * 1024 * 1024 ? text : null;
     var rawPreview = text.substring(0, 500000); // keep first 500K chars for raw view
 
-    files.push({ name: name, size: size, text: keepText, rawPreview: rawPreview, parsed: parsed, truncated: truncated, fileRef: fileRef || null,
-      _fullText: fullText, _previewLines: linePreview ? Math.min(MAX_PREVIEW_LINES, linePreview.totalLines) : null, _totalLines: linePreview ? linePreview.totalLines : null });
+    openTab({ name: name, size: size, text: keepText, rawPreview: rawPreview, parsed: parsed, truncated: truncated, fileRef: fileRef || null,
+      _fullText: fullText, _previewLines: linePreview ? Math.min(MAX_PREVIEW_LINES, linePreview.totalLines) : null, _totalLines: linePreview ? linePreview.totalLines : null },
+      text);
+  }
+
+  // A new tab for a file that has been read, noted in the recent files with
+  // its text (when there is any) if it is small.
+  function openTab(file, text) {
+    var name = file.name, size = file.size, parsed = file.parsed;
+    files.push(file);
     dropZone.style.display = "none";
     workspace.classList.add("active");
     renderTabs();
@@ -1472,7 +1793,7 @@
       rowCount: parsed.rows ? parsed.rows.length : 0,
       date: Date.now(),
       stats: histStats,
-      content: size <= HistoryDB.SESSION_LIMIT ? text : null
+      content: text && size <= HistoryDB.SESSION_LIMIT ? text : null
     }).catch(function() {});
     store.set("vw-last-session", entryId);
 
@@ -1604,7 +1925,8 @@
                 text: src.text,
                 rawPreview: src.rawPreview,
                 parsed: JSON.parse(JSON.stringify(src.parsed)),
-                truncated: src.truncated
+                truncated: src.truncated,
+                bam: src.bam && Object.assign({}, src.bam)
               };
               files.push(clone);
               renderTabs();
@@ -1665,6 +1987,7 @@
     applyView((files[idx] && files[idx].view) || "table");
     searchTerm = "";
     colFilters = {};
+    regionFilter = null;
     heatmapCols = {}; // reset per-tab — auto-recomputed in renderTableView
     _cachedFile = null; _cachedAll = null; _filterCache = null;
     motifTerm = "";
@@ -1713,6 +2036,8 @@
     formatChip.textContent = f.parsed.label || f.parsed.format.toUpperCase();
     if (f.parsed._streaming && f.parsed._totalRecords) {
       countChip.textContent = f.parsed.rows.length.toLocaleString() + " of " + f.parsed._totalRecords.toLocaleString() + " records";
+    } else if (f.bam && f.truncated && f.bam.total !== null) {
+      countChip.textContent = f.parsed.rows.length.toLocaleString() + " of " + f.bam.total.toLocaleString() + " records";
     } else {
       countChip.textContent = f.parsed.rows.length.toLocaleString() + " records";
     }
@@ -1733,6 +2058,11 @@
       if (diffBtn) diffBtn.style.display = sameCount >= 2 ? "" : "none";
       if (mergeBtn) mergeBtn.style.display = sameCount >= 2 ? "" : "none";
     }
+  }
+
+  // How much of a partly loaded file has been read.
+  function loadedBytesOf(f) {
+    return f.bam ? f.bam.bytesRead : f.parsed._streaming ? STREAM_PREVIEW_BYTES : MAX_PREVIEW;
   }
 
   // ── View rendering ─────────────────────────────────────────────
@@ -1829,6 +2159,11 @@
       });
       banner.appendChild(loadBtn);
       contentEl.appendChild(banner);
+    }
+
+    if (f.bam) {
+      var bamBar = bamBanner(f);
+      if (bamBar) contentEl.appendChild(bamBar);
     }
 
     // Streaming mode banner
@@ -2302,6 +2637,8 @@
         // Skip sequence/quality columns
         var ct = f.parsed.colTypes[hci];
         if (ct === "seq" || ct === "pseq" || ct === "qual") continue;
+        // Nor SAM's FLAG, a set of yes/no answers, or CIGAR, which only begins with a number
+        if (f.parsed.format === "sam" && (f.parsed.columns[hci] === "FLAG" || f.parsed.columns[hci] === "CIGAR")) continue;
         var hvals = [];
         for (var hri = 0; hri < sampleCount; hri++) {
           var hrow = f.parsed.rows[hri];
@@ -2545,7 +2882,7 @@
     if (ff && ff.truncated) {
       sNumTd.textContent = "\u03a3~";
       sNumTd.style.cssText = "text-align:right;width:50px;font-weight:600;color:var(--vw-amber);";
-      var approxBytes = ff.parsed._streaming ? STREAM_PREVIEW_BYTES : MAX_PREVIEW;
+      var approxBytes = loadedBytesOf(ff);
       sNumTd.title = approxBytes < ff.size ? "Stats are approximate — showing first " + formatBytes(approxBytes) + " of " + formatBytes(ff.size) : "Stats for loaded records";
     } else {
       sNumTd.textContent = "\u03a3";
@@ -3842,8 +4179,10 @@
       var mapqs = f.parsed.rows.map(function(r) { return r[4]; });
       addChartCard(container, "Mapping Quality Distribution", svgHistogram(mapqs, { color: "#a78bfa", label: "MAPQ", bins: 30 }), 3);
       addChartCard(container, "Alignments by Chromosome", svgChromDistribution(f.parsed.rows, 2), 3);
-      var readLens = f.parsed.rows.map(function(r) { return String(r[9] || "").length; });
-      addChartCard(container, "Read Length Distribution", svgHistogram(readLens, { color: "#22d3ee", label: "Read length (bp)" }), 3);
+      var readLens = f.parsed.rows.filter(function(r) { return r[9] && r[9] !== "*"; }).map(function(r) { return r[9].length; });
+      if (readLens.length) addChartCard(container, "Read Length Distribution", svgHistogram(readLens, { color: "#22d3ee", label: "Read length (bp)" }), 3);
+      addChartCard(container, "Alignments along Chromosomes", svgPositionTrack(f.parsed.rows, { chrom: 2, start: 3, end: 3, noun: "alignments" }), "full");
+      if (f.bam) addBamCharts(container, f);
     }
 
     // CSV/TSV: Histograms for numeric columns (up to 4)
@@ -3861,7 +4200,9 @@
     // a preview keeps the card: the stats above then cover every record, but
     // the per-column table (count, unique, min, max, median, stdev) is only
     // here, so it stays, along with any table already computed.
-    if (f.truncated || f._loadedInFull) {
+    if (f.bam && f.truncated) {
+      container.appendChild(bamPartialCard(f));
+    } else if (f.truncated || f._loadedInFull) {
       var warn = document.createElement("div");
       warn.className = "vw-stat-card";
       warn.style.cssText = "border-color:var(--vw-amber);grid-column:span 4;";
@@ -3869,7 +4210,7 @@
       var estTime = Math.max(1, Math.round(f.size / (1024 * 1024) / 100));
 
       var warnInner = document.createElement("div");
-      var loadedBytes = f.parsed._streaming ? STREAM_PREVIEW_BYTES : MAX_PREVIEW;
+      var loadedBytes = loadedBytesOf(f);
       var isReallyPartial = f.truncated && loadedBytes < f.size;
       if (f._loadedInFull) warn.style.borderColor = "var(--vw-border)";
       warnInner.innerHTML = '<div class="vw-stat-label" style="color:' + (f._loadedInFull ? 'var(--vw-text-dim)' : 'var(--vw-amber)') + '">' +
@@ -4057,6 +4398,7 @@
       if (isHeaderLine(line)) return;
 
       var fields = line.split(delim);
+      if (fmt === "sam" && fields.length > 12) fields = fields.slice(0, 11).concat(fields.slice(11).join(" "));
       totalRows++;
 
       for (var ci = 0; ci < Math.min(fields.length, colCount); ci++) {
@@ -4389,6 +4731,13 @@
   function renderRawView(f) {
     var raw = document.createElement("div");
     raw.className = "vw-raw";
+    if (f.bam) {
+      var note = document.createElement("div");
+      note.className = "vw-bam-note";
+      note.textContent = "A BAM file is compressed and has no text of its own. These are its header and " +
+        (f.truncated ? "the loaded reads" : "reads") + ", written as SAM.";
+      contentEl.appendChild(note);
+    }
     var source = f.text || f.rawPreview || "";
     var lines = source.split("\n");
     var limit = Math.min(lines.length, 10000);
@@ -5150,18 +5499,32 @@
     return _cachedAll;
   }
 
+  // The region narrows its own sequence's filter, so taking that filter off
+  // (its tag above the table, or the column's filter) takes the region off.
+  function activeRegionFilter() {
+    if (!regionFilter) return null;
+    var set = colFilters[regionFilter.col];
+    if (!set || set.size !== 1 || !set.has(regionFilter.name)) regionFilter = null;
+    return regionFilter;
+  }
+
   var _filterCache = null, _filterKey = "";
   function getFilteredRows(f) {
     // Cache key: avoid recomputing when called multiple times per render
-    var cfKey = Object.keys(colFilters).map(function(k) { return k + ":" + Array.from(colFilters[k]).sort().join("+"); }).join(",");
+    var cfKey = JSON.stringify(activeRegionFilter()) + Object.keys(colFilters).map(function(k) { return k + ":" + Array.from(colFilters[k]).sort().join("+"); }).join(",");
     var key = activeTab + "|" + searchTerm + "|" + motifTerm + "|" + cfKey + "|" + f.parsed.rows.length + "|rx:" + regexSearch + "|bf:" + bookmarkFilterActive;
     if (_filterCache && _filterKey === key) return _filterCache;
 
     var rows = getAllWrapped(f);
-    // Apply column filters
+    // Apply column filters, and the region asked for, if any
     var hasColFilters = Object.keys(colFilters).length > 0;
     if (hasColFilters) {
+      var region = activeRegionFilter();
       rows = rows.filter(function(item) {
+        if (region) {
+          var at = core.rowSpan(f.parsed.format, item.row);
+          if (!at || at.start > region.end || at.end < region.start) return false;
+        }
         for (var ci in colFilters) {
           if (!colFilters[ci].has(String(item.row[ci]))) return false;
         }
@@ -5235,8 +5598,9 @@
     var hlLabel = highlightRule ? " · highlight: " + f.parsed.columns[highlightRule.col] + " " + highlightRule.op + " " + highlightRule.value : "";
     var truncLabel = "";
     if (ff && ff.truncated) {
-      var loadedSize = ff.parsed._streaming ? STREAM_PREVIEW_BYTES : MAX_PREVIEW;
-      truncLabel = loadedSize < ff.size ? " · PREVIEW (" + formatBytes(loadedSize) + " of " + formatBytes(ff.size) + ")" : "";
+      var loadedSize = loadedBytesOf(ff);
+      if (ff.bam) truncLabel = ff.bam.region ? " · REGION " + ff.bam.region.label : " · PREVIEW (the start of " + formatBytes(ff.size) + ")";
+      else truncLabel = loadedSize < ff.size ? " · PREVIEW (" + formatBytes(loadedSize) + " of " + formatBytes(ff.size) + ")" : "";
     }
     footerRows.textContent = total.toLocaleString() + " rows" + pageLabel + groupLabel + hlLabel + truncLabel;
     if (ff && ff.truncated) footerRows.style.color = "var(--vw-amber)";
@@ -5563,6 +5927,15 @@
       text = lines.join("\n");
       mime = "text/plain";
       ext = ".bed";
+    } else if (format === "sam" && f.parsed.format === "sam") {
+      text = (f.parsed.headerText || "") + rows.map(function(item) {
+        // An edited tag is written as edited, not as it was read
+        var exact = f.parsed.exactTags[item.idx];
+        if (exact !== undefined && exact.replace(/\t/g, " ") !== item.row[11]) exact = undefined;
+        return BamReader.samLine(item.row, exact) + "\n";
+      }).join("");
+      mime = "text/plain";
+      ext = ".sam";
     } else if (format === "vcf" && f.parsed.format === "vcf") {
       var lines = ["#" + f.parsed.columns.join("\t")];
       rows.forEach(function(item) { lines.push(item.row.join("\t")); });
@@ -6014,6 +6387,16 @@
   }
 
   // ── Feature: File Merge ────────────────────────────────────
+  // SAM files one after another: each header line once, then every read.
+  function mergedSam(list) {
+    var header = new Set(), reads = [];
+    list.forEach(function(f) {
+      (f.parsed.headerText || "").split("\n").forEach(function(line) { if (line) header.add(line); });
+      f.parsed.rows.forEach(function(r, i) { reads.push(BamReader.samLine(r, f.parsed.exactTags[i])); });
+    });
+    return Array.from(header).concat(reads).join("\n") + "\n";
+  }
+
   function mergeFiles() {
     var f = files[activeTab];
     if (!f) return;
@@ -6025,7 +6408,8 @@
       other.parsed.rows.forEach(function(r) { mergedRows.push(r); });
     });
 
-    var mergedText = f.parsed.columns.join("\t") + "\n" + mergedRows.map(function(r) { return r.join("\t"); }).join("\n");
+    var mergedText = f.parsed.format === "sam" ? mergedSam([f].concat(sameFormat)) :
+      f.parsed.columns.join("\t") + "\n" + mergedRows.map(function(r) { return r.join("\t"); }).join("\n");
     var mergedName = "merged_" + f.parsed.format + "_" + (sameFormat.length + 1) + "files." + f.parsed.format;
     addFile(mergedName, mergedText.length, mergedText, false);
   }
@@ -6530,7 +6914,7 @@
     ctx.font = "12px monospace";
     ctx.fillStyle = isDark ? "#8494a9" : "#475569";
     var info = (f.parsed.label || f.parsed.format.toUpperCase()) + " | " + (f.parsed.rows ? f.parsed.rows.length.toLocaleString() : 0) + " rows | " + formatBytes(f.size);
-    if (f.truncated) info += " (partial — first 50 MB)";
+    if (f.truncated) info += f.bam ? " (partial)" : " (partial — first 50 MB)";
     ctx.fillText(info, 20, 48);
   }
 
@@ -6847,6 +7231,10 @@
     var f = files[activeTab];
     if (!f) return;
     var text = f.text || f.rawPreview || "";
+    if (f.bam && !f.text) {
+      alert("BAM files this size can't be put in a link. Use Export instead.");
+      return;
+    }
     if (text.length > 100 * 1024) {
       alert("File too large to encode in URL (max 100KB). Use Export instead.");
       return;
@@ -6859,7 +7247,7 @@
       compressed = btoa(unescape(encodeURIComponent(text)));
     }
     var base = window.location.origin + window.location.pathname;
-    var shareUrl = base + "?name=" + encodeURIComponent(f.name) + "&data=" + encodeURIComponent(compressed);
+    var shareUrl = base + "?name=" + encodeURIComponent(f.bam ? f.name.replace(/\.bam$/i, "") + ".sam" : f.name) + "&data=" + encodeURIComponent(compressed);
 
     if (shareUrl.length > 32000) {
       alert("Encoded URL too long (" + Math.round(shareUrl.length / 1024) + "KB). Try a smaller file.");
@@ -7717,11 +8105,17 @@
       warn.style.cssText = "padding:6px 10px;font-size:12px;color:var(--vw-amber);border-bottom:1px solid var(--vw-border);margin-bottom:4px;";
       warn.textContent = "Preview mode: exporting " + f.parsed.rows.length.toLocaleString() + " of " + (f.parsed._totalRecords || "?").toLocaleString() + " records. Load All Records first for full export.";
       menu.appendChild(warn);
+    } else if (f.bam && f.truncated) {
+      var bamWarn = document.createElement("div");
+      bamWarn.style.cssText = "padding:6px 10px;font-size:12px;color:var(--vw-amber);border-bottom:1px solid var(--vw-border);margin-bottom:4px;";
+      bamWarn.textContent = "Exports the " + f.parsed.rows.length.toLocaleString() + " loaded reads, not the whole file.";
+      menu.appendChild(bamWarn);
     }
 
     var formats = [{ label: "CSV", fmt: "csv" }, { label: "TSV", fmt: "tsv" }];
     if (f.parsed.format === "bed") formats.push({ label: "BED", fmt: "bed" });
     if (f.parsed.format === "vcf") formats.push({ label: "VCF", fmt: "vcf" });
+    if (f.parsed.format === "sam") formats.push({ label: "SAM", fmt: "sam" });
 
     // Subset export options
     if (selectedRows.size > 0) formats.push({ label: "Export selected (" + selectedRows.size + " rows)", fmt: "csv:selected" });
@@ -8241,6 +8635,15 @@
   }
 
   // ── Feature 14: Genomic Coordinate Jump ──────────────────────────
+  // The sequence names a table's rows are on, in order of appearance.
+  function sequenceNames(f) {
+    if (f.parsed._seqNames && f.parsed._seqNamesFor === f.parsed.rows.length) return f.parsed._seqNames;
+    var col = f.parsed.format === "sam" ? 2 : 0, seen = new Set();
+    f.parsed.rows.forEach(function(r) { if (r[col] && r[col] !== "*") seen.add(String(r[col])); });
+    f.parsed._seqNamesFor = f.parsed.rows.length;
+    return (f.parsed._seqNames = Array.from(seen));
+  }
+
   function setupCoordJump() {
     var existing = document.getElementById("vw-coord-input");
     if (existing) existing.remove();
@@ -8253,16 +8656,26 @@
     input.id = "vw-coord-input";
     input.type = "text";
     input.placeholder = "chr1:12345 or chr1:1k-5k";
-    input.title = "Jump to coordinate (chr1:12345) or filter range (chr1:1000-5000)";
+    input.title = "Jump to coordinate (chr1:12345) or filter range (chr1:1000-5000). Empty it and press Enter to see every row";
+    input.setAttribute("aria-label", "Go to a place or region");
+    var shownRegion = f.bam && f.bam.region ? f.bam.region.label : activeRegionFilter() ? regionFilter.text : "";
+    input.value = shownRegion;
     input.style.cssText = "font-family:var(--vw-mono);font-size:12px;padding:3px 8px;border-radius:5px;border:1px solid var(--vw-border);background:var(--vw-tab-bg);color:var(--vw-text);outline:none;width:170px;";
     input.addEventListener("keydown", function(e) {
       if (e.key === "Enter") {
         var val = input.value.trim();
-        // Try range format first: chr1:1000-5000
-        var rangeMatch = val.match(/^(chr[A-Za-z0-9]+|\d+):(\d+)[-\u2013](\d+)$/i);
-        // Then try single-position: chr1:12345
-        var posMatch = !rangeMatch ? val.match(/^(chr[A-Za-z0-9]+|\d+):(\d+)$/i) : null;
-        if (!rangeMatch && !posMatch) { showToast("Use chr1:12345 or chr1:1000-5000"); return; }
+        if (!val) { // cleared: every row again
+          if (f.bam && f.bam.region) backToBamStart(f);
+          else if (activeRegionFilter()) { delete colFilters[regionFilter.col]; regionFilter = null; currentPage = 0; renderView(); }
+          return;
+        }
+        var names = f.bam ? f.bam.head.refs.map(function(r) { return r.name; }) : sequenceNames(f);
+        var place = core.parseRegion(val, names);
+        if (!place) { showToast("Use chr1:12345 or chr1:1000-5000"); return; }
+        if (names.length && names.indexOf(place.name) === -1) { showToast("This file has no sequence named " + place.name); return; }
+        // A BAM with its index: read that part of the file
+        if (f.bam && f.bam.index) { showBamRegion(f, place); return; }
+        var posMatch = place.start !== null && place.end === null;
         // Find chrom and position columns
         var chromCol = -1, posCol = -1;
         f.parsed.columns.forEach(function(c, i) {
@@ -8273,7 +8686,7 @@
 
         if (posMatch) {
           // Single-position jump: scroll to first row at or after this position
-          var jumpChrom = posMatch[1], jumpPos = parseInt(posMatch[2]);
+          var jumpChrom = place.name, jumpPos = place.start;
           var rows = f.parsed.rows;
           var bestIdx = -1, bestDist = Infinity;
           for (var ri = 0; ri < rows.length; ri++) {
@@ -8305,20 +8718,17 @@
           }, 50);
           showToast("Jumped to " + jumpChrom + ":" + rows[bestIdx][posCol]);
         } else {
-          // Range filter (existing behavior)
-          var chrom = rangeMatch[1], startPos = parseInt(rangeMatch[2]), endPos = parseInt(rangeMatch[3]);
+          // Rows overlapping the region, or the whole sequence
+          var chrom = place.name, startPos = place.start === null ? 1 : place.start, endPos = place.start === null ? Infinity : place.end;
+          colFilters = {};
           colFilters[chromCol] = new Set([chrom]);
+          regionFilter = { col: chromCol, name: chrom, start: startPos, end: endPos, text: val };
           currentPage = 0;
-          var origFilterFn = getFilteredRows;
           _filterCache = null;
-          var filtered = getFilteredRows(f).filter(function(item) {
-            var pos = parseInt(item.row[posCol]);
-            return !isNaN(pos) && pos >= startPos && pos <= endPos;
-          });
-          _filterCache = filtered;
-          _filterKey = activeTab + "|coord:" + val + "|" + f.parsed.rows.length;
           renderView();
-          showToast("Filtered to " + chrom + ":" + startPos + "-" + endPos);
+          var found = getFilteredRows(f).length;
+          showToast(found.toLocaleString() + (found === 1 ? " row" : " rows") + " in " + val +
+            (f.bam && f.truncated ? ". Only the loaded reads are searched; add the .bai index to search the file." : ""));
         }
       }
     });
