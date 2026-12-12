@@ -220,3 +220,7 @@ body { height: 100dvh !important; }
    headings when the table is scrolled sideways */
 .vw-table tr > :last-child:not(:first-child) { padding-right: 24px; }
 .vw-table thead tr:first-child > th:first-child { z-index: 6; left: 0; }
+
+/* A wider place to take hold of than the line between two headings */
+.vw-table th .col-resizer { width: 9px !important; }
+.vw-table th.vw-narrow .col-filter-icon { position: absolute; right: 9px; top: 0; bottom: 0; width: 14px !important; height: auto !important; margin: 0 !important; display: flex !important; align-items: center; justify-content: center; opacity: 1 !important; background: var(--vw-tab-bg); }

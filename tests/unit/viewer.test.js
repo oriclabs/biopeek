@@ -195,6 +195,14 @@ test("validateParsed — long sequences are no reason for a warning", () => {
   assert.match(few("bed").join(" "), /Only 1 records parsed/);
 });
 
+test("the order of columns: moved ones, then those it does not name", () => {
+  assert.deepEqual(core.columnOrder(null, 3), [0, 1, 2]);
+  assert.deepEqual(core.columnOrder([2, 0, 2, 9, -1], 4), [2, 0, 1, 3]);
+  assert.deepEqual(core.moveColumn([0, 1, 2, 3], 0, 2), [1, 2, 0, 3]);
+  assert.deepEqual(core.moveColumn([0, 1, 2, 3], 3, 1), [0, 3, 1, 2]);
+  assert.deepEqual(core.moveColumn([2, 0, 1], 1, 2), [1, 2, 0]);
+});
+
 test("recent files: the name decides, but a made-up name only with the same content", () => {
   const is = (a, b) => core.sameRecent({ size: 1, content: "x", ...a }, { size: 1, content: "x", ...b });
   assert.ok(is({ name: "a.vcf" }, { name: "a.vcf", size: 9, content: "edited" }));

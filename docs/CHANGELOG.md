@@ -12,6 +12,8 @@
 ### Changed
 - **On a phone, a tablet or in a window up to 1,100 pixels wide, the header takes two rows instead of up to six**: the open files, then the views with Search and More. More holds Export, Display, Filters, NCBI, Screenshot and Share. Buttons are large enough for a finger, the open file and view stay in sight, the page buttons fit, and the plots keep their less used controls behind Options.
 - **On a phone the title row no longer slides under the address bar**, and the start screen begins below the name. The page was higher than the window in sight, and older browsers hid the top of the start screen.
+- **Moving a column only changes the view.** It rewrote the rows, so charts, the summary row and filters read the wrong column, and the Stats page of a VCF file broke. CSV, TSV, Excel and HTML files are saved in the order shown; BED, SAM and VCF keep the order of their format.
+- **Column widths stay** after sorting and filtering, and a column can be narrower than its values. The menu of a column has Move left, Move right, Fit width and Reset columns, also for touch screens.
 - **Stats on a phone** fit the screen: figures in two columns, charts as wide as the page, and a block for each column in place of a table that ran off the side. Chart text is no longer scaled down until it cannot be read. The stats of one column come up from below, and a tap on the table closes them.
 - **The scatter plot shows large positions as 50M**, where the numbers of the left axis were cut off.
 - **The table has room after its last column**, and the "#" heading stays in place when the table is scrolled sideways.
