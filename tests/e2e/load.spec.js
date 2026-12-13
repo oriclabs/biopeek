@@ -31,6 +31,18 @@ test.describe('File loading — format detection and parsing', () => {
     expect(headers.some(h => h.toLowerCase().includes('seq') || h.toLowerCase().includes('sequence'))).toBeTruthy();
   });
 
+  test('warns about a FASTQ read only when its bases and qualities differ in length', async ({ page }) => {
+    await loadFixture(page, 'sample.fastq');
+    await expect(page.locator('.row-anomaly')).toHaveCount(0);
+    await expect(page.locator('#vw-validation-panel')).toHaveCount(0);
+
+    await page.locator('#vw-file-input').setInputFiles({
+      name: 'short.fastq', mimeType: 'text/plain', buffer: Buffer.from('@good\nACGT\n+\nIIII\n@short\nACGT\n+\nIII\n'),
+    });
+    await expect(page.locator('.row-anomaly')).toHaveCount(1);
+    await expect(page.locator('#vw-validation-panel')).toContainText('1 data anomalies');
+  });
+
   test('loads FASTQ file with correct format and record count', async ({ page }) => {
     await loadFixture(page, 'sample.fastq');
 

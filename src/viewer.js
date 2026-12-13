@@ -7097,8 +7097,9 @@
         if (r[5] !== undefined && r[5] !== "." && parseFloat(r[5]) < 20) anomalies.push({ row: i, msg: "Low QUAL: " + r[5], sev: "warn" });
       });
     } else if (fmt === "fastq") {
+      var seqCol = f.parsed.columns.indexOf("sequence"), qualCol = f.parsed.columns.indexOf("quality");
       rows.forEach(function(r, i) {
-        if (r[1] && r[3] && r[1].length !== r[3].length) anomalies.push({ row: i, msg: "Seq/qual length mismatch", sev: "err" });
+        if ((r[seqCol] || "").length !== (r[qualCol] || "").length) anomalies.push({ row: i, msg: "Seq/qual length mismatch", sev: "err" });
       });
     }
 
