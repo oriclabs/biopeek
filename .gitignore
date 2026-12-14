@@ -16,3 +16,6 @@ benchmarks/data_large_real/
 # Python bytecode from the benchmark scripts
 __pycache__/
 *.py[cod]
+
+# Taken by tests/screenshots, made into the guide by scripts/guide-pictures.py
+tests/screenshots/output/
