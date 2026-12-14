@@ -102,6 +102,13 @@ test('Help offers Install BioPeek after the install bar is dismissed', async ({ 
 });
 
 test('an update shows a corner notice, not a bar that pushes the page down', async ({ page }) => {
+  // From a web address, as for a visitor: on a busy machine a file: page has
+  // come back from a reload without what it had stored.
+  const site = 'https://peek.test/';
+  await page.route(site + '**', (route) => {
+    const name = decodeURIComponent(new URL(route.request().url()).pathname).slice(1) || 'index.html';
+    return name !== 'sw.js' && fs.existsSync(path.join(WEB, name)) ? route.fulfill({ path: path.join(WEB, name) }) : route.fulfill({ status: 404, body: '' });
+  });
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('seeded')) {
       localStorage.setItem('theme', 'dark');
@@ -109,7 +116,7 @@ test('an update shows a corner notice, not a bar that pushes the page down', asy
       sessionStorage.setItem('seeded', '1');
     }
   });
-  await page.goto(WEB_URL);
+  await page.goto(site);
   const notice = page.locator('#vw-update-notice');
   await expect(notice).toContainText(/BioPeek was updated to v\d+\.\d+\.\d+\./);
   await expect(notice.getByRole('link', { name: 'What\u2019s new' })).toHaveAttribute('href', /#recent-changes$/);
@@ -119,7 +126,8 @@ test('an update shows a corner notice, not a bar that pushes the page down', asy
   // Seen: not shown again on the next visit.
   await page.reload();
   await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /);
-  await expect(page.locator('#vw-update-notice')).toHaveCount(0);
+  const stored = await page.evaluate(() => `${localStorage.getItem('vw-last-version')}, seeded ${sessionStorage.getItem('seeded')}`);
+  await expect(page.locator('#vw-update-notice'), `stored: ${stored}`).toHaveCount(0);
 });
 
 test('notices show one at a time', async ({ page }) => {
