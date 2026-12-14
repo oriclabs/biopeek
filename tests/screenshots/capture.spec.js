@@ -10,10 +10,13 @@ const {
   FIXTURES_DIR,
 } = require('../e2e/helpers');
 
-const OUTPUT_DIR = path.resolve(__dirname, 'output');
+// GUIDE_THEME=light takes the light ones, into output/light.
+const LIGHT = process.env.GUIDE_THEME === 'light';
+const OUTPUT_DIR = path.resolve(__dirname, 'output', LIGHT ? 'light' : '');
 const WEB_URL = 'file:///' + path.resolve(__dirname, '..', '..', 'dist', 'web', 'index.html').replace(/\\/g, '/');
 
 async function openViewer(page) {
+  if (LIGHT) await page.addInitScript(() => localStorage.setItem('theme', 'light'));
   await page.goto(WEB_URL, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#vw-drop-zone', { state: 'visible', timeout: 10000 });
   await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /);
@@ -202,6 +205,7 @@ test.describe('Documentation screenshots', () => {
   // ── Toolbar Features ────────────────────────────────────────────────
 
   test('capture: light theme', async ({ page }) => {
+    test.skip(LIGHT, 'has its theme already');
     await loadFixture(page, 'sample.vcf');
 
     // Switch to light theme
@@ -212,6 +216,7 @@ test.describe('Documentation screenshots', () => {
   });
 
   test('capture: dark theme', async ({ page }) => {
+    test.skip(LIGHT, 'has its theme already');
     await loadFixture(page, 'sample.vcf');
     await page.waitForTimeout(300);
 

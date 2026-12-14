@@ -27,6 +27,7 @@ await copyFile(path.join(src, "third-party", "3dmol-licences.txt"), path.join(we
 await copyFile(path.join(src, "extension", "common", "zoom-controls.js"), path.join(web, "zoom-controls.js"));
 // The guide, with its screenshots: the web app links to its own copy.
 await copyFile(path.join(src, "extension", "common", "help.html"), path.join(web, "help.html"));
+await copyFile(path.join(src, "extension", "common", "help.js"), path.join(web, "help.js"));
 await copyTree(path.join(src, "extension", "common", "screenshots"), path.join(web, "screenshots"));
 await copyTree(path.join(src, "extension", "common", "wasm"), path.join(web, "wasm"));
 

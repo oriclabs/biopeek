@@ -1,57 +1,64 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BioPeek Help</title>
   <style>
+    :root { color-scheme: light; --page: #ffffff; --text: #1e293b; --muted: #475569; --title: #4c1d95; --accent: #6d28d9; --strong: #1e293b; --code-page: #f8fafc; --line: #e2e8f0; --head-line: #cbd5e1; --note: #854d0e; --note-strong: #713f12; --info: #155e75; --box: #f8fafc; --button: #f1f5f9; --amber: #92400e; --purple: #7e22ce; --green: #047857; --blue: #1d4ed8; --red: #b91c1c; --cyan: #0e7490; --rose: #be123c; }
+    html.dark { color-scheme: dark; --page: #0a0e1a; --text: #c0caf5; --muted: #94a3b8; --title: #c4b5fd; --accent: #a78bfa; --strong: #e2e8f0; --code-page: #0d1117; --line: #1e293b; --head-line: #334155; --note: #fbbf24; --note-strong: #fcd34d; --info: #67e8f9; --box: rgba(15,23,42,0.5); --button: rgba(30,41,59,0.5); --amber: #fbbf24; --purple: #c084fc; --green: #34d399; --blue: #60a5fa; --red: #f87171; --cyan: #22d3ee; --rose: #f43f5e; }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    body { background: #0a0e1a; color: #c0caf5; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 15px; line-height: 1.7; padding: 24px 32px 60px; max-width: 880px; margin: 0 auto; }
-    h1 { color: #c4b5fd; font-size: 1.8rem; margin-bottom: 6px; }
-    h1 span { color: #a78bfa; }
-    .subtitle { color: #94a3b8; font-size: 0.9rem; margin-bottom: 28px; }
-    h2 { color: #a78bfa; font-size: 1.15rem; margin: 28px 0 10px; border-bottom: 1px solid rgba(124,58,237,0.2); padding-bottom: 6px; }
-    a { color: #a78bfa; text-decoration: none; }
-    a:hover { color: #a78bfa; text-decoration: underline; }
-    code { font-family: ui-monospace, 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace; font-size: 0.85em; background: rgba(124,58,237,0.12); color: #c4b5fd; padding: 2px 6px; border-radius: 4px; }
-    pre { background: #0d1117; border: 1px solid #1e293b; border-radius: 8px; padding: 14px 16px; overflow-x: auto; margin: 10px 0; }
-    pre code { background: none; padding: 0; font-size: 0.82em; color: #e2e8f0; }
+    body { background: var(--page); color: var(--text); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 15px; line-height: 1.7; padding: 24px 32px 60px; max-width: 880px; margin: 0 auto; }
+    h1 { color: var(--title); font-size: 1.8rem; margin-bottom: 6px; }
+    h1 span { color: var(--accent); }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-bottom: 28px; }
+    h2 { color: var(--accent); font-size: 1.15rem; margin: 28px 0 10px; border-bottom: 1px solid rgba(124,58,237,0.2); padding-bottom: 6px; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { color: var(--accent); text-decoration: underline; }
+    code { font-family: ui-monospace, 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace; font-size: 0.85em; background: rgba(124,58,237,0.12); color: var(--title); padding: 2px 6px; border-radius: 4px; }
+    pre { background: var(--code-page); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; margin: 10px 0; }
+    pre code { background: none; padding: 0; font-size: 0.82em; color: var(--strong); }
     img { max-width: 100%; border-radius: 8px; display: block; }
     .img-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 12px 0; }
     .img-grid.cols-2 { grid-template-columns: 1fr 1fr; }
-    .img-cap { text-align: center; font-size: 11px; color: #94a3b8; padding: 4px 0; }
+    .img-cap { text-align: center; font-size: 11px; color: var(--muted); padding: 4px 0; }
 
-    details { background: rgba(15,23,42,0.5); border: 1px solid rgba(100,116,139,0.15); border-radius: 10px; margin: 8px 0; }
+    details { background: var(--box); border: 1px solid rgba(100,116,139,0.15); border-radius: 10px; margin: 8px 0; }
     details[open] { border-color: rgba(124,58,237,0.25); }
-    summary { cursor: pointer; padding: 12px 18px; font-weight: 600; color: #c4b5fd; list-style: none; display: flex; align-items: center; gap: 8px; user-select: none; }
-    summary::before { content: '\25B6'; font-size: 0.65em; transition: transform 0.15s; color: #a78bfa; }
+    summary { cursor: pointer; padding: 12px 18px; font-weight: 600; color: var(--title); list-style: none; display: flex; align-items: center; gap: 8px; user-select: none; }
+    summary::before { content: '\25B6'; font-size: 0.65em; transition: transform 0.15s; color: var(--accent); }
     details[open] > summary::before { transform: rotate(90deg); }
     summary::-webkit-details-marker { display: none; }
-    .detail-body { padding: 0 18px 16px; }
-    .detail-body p { color: #94a3b8; font-size: 0.9rem; margin: 6px 0; }
-    .detail-body ul { color: #94a3b8; font-size: 0.9rem; padding-left: 20px; margin: 6px 0; }
+    .detail-body { padding: 0 18px 16px; overflow-x: auto; }
+    .detail-body p { color: var(--muted); font-size: 0.9rem; margin: 6px 0; }
+    .detail-body ul { color: var(--muted); font-size: 0.9rem; padding-left: 20px; margin: 6px 0; }
     .detail-body li { margin: 4px 0; }
-    .detail-body li strong { color: #c0caf5; }
+    .detail-body li strong { color: var(--text); }
 
     table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin: 10px 0; }
-    thead { color: #a78bfa; border-bottom: 1px solid #334155; }
+    thead { color: var(--accent); border-bottom: 1px solid var(--head-line); }
     th { padding: 8px 12px; text-align: left; font-weight: 600; }
-    td { padding: 7px 12px; border-bottom: 1px solid rgba(51,65,85,0.4); }
+    td { padding: 7px 12px; border-bottom: 1px solid var(--line); }
     tbody tr:hover { background: rgba(124,58,237,0.04); }
-    .cat-row td { color: #a78bfa; font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; padding-top: 14px; }
+    .cat-row td { color: var(--accent); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; padding-top: 14px; }
 
-    .kbd { display: inline-block; font-family: ui-monospace, 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace; font-size: 0.78rem; padding: 1px 7px; border-radius: 4px; background: rgba(124,58,237,0.15); color: #c4b5fd; border: 1px solid rgba(124,58,237,0.3); }
-    .btn { display: inline-block; padding: 2px 8px; border-radius: 5px; border: 1px solid rgba(100,116,139,0.3); background: rgba(30,41,59,0.5); font-size: 0.82rem; color: #e2e8f0; }
-    .note { background: rgba(251,191,36,0.08); border-left: 3px solid #fbbf24; padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 10px 0; font-size: 0.85rem; color: #fbbf24; }
-    .note strong { color: #fcd34d; }
-    .info { background: rgba(34,211,238,0.06); border-left: 3px solid #22d3ee; padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 10px 0; font-size: 0.85rem; color: #67e8f9; }
+    .kbd { display: inline-block; font-family: ui-monospace, 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace; font-size: 0.78rem; padding: 1px 7px; border-radius: 4px; background: rgba(124,58,237,0.15); color: var(--title); border: 1px solid rgba(124,58,237,0.3); }
+    .btn { display: inline-block; padding: 2px 8px; border-radius: 5px; border: 1px solid rgba(100,116,139,0.3); background: var(--button); font-size: 0.82rem; color: var(--strong); }
+    .note { background: rgba(251,191,36,0.08); border-left: 3px solid #fbbf24; padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 10px 0; font-size: 0.85rem; color: var(--note); }
+    .note strong { color: var(--note-strong); }
+    .info { background: rgba(34,211,238,0.06); border-left: 3px solid #22d3ee; padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 10px 0; font-size: 0.85rem; color: var(--info); }
     .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 24px; }
-    .toc a { font-size: 0.8rem; padding: 4px 10px; border-radius: 6px; background: rgba(124,58,237,0.1); border: 1px solid rgba(124,58,237,0.2); color: #a78bfa; }
+    .toc a { font-size: 0.8rem; padding: 4px 10px; border-radius: 6px; background: rgba(124,58,237,0.1); border: 1px solid rgba(124,58,237,0.2); color: var(--accent); }
     .toc a:hover { background: rgba(124,58,237,0.2); text-decoration: none; }
+    .theme { float: right; font: inherit; font-size: 0.82rem; color: var(--text); background: var(--button); border: 1px solid rgba(100,116,139,0.4); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+    .theme:hover { border-color: var(--accent); }
+    .theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   </style>
+  <script src="help.js"></script>
 </head>
 <body>
 
+<button type="button" class="theme" hidden>Light theme</button>
 <h1><span>Bio</span>Peek Help</h1>
 <p class="subtitle">Client-side bioinformatics file viewer. Your data never leaves your machine.</p>
 
@@ -366,13 +373,13 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
     <table>
       <thead><tr><th>Property</th><th>Residues</th><th>Color</th></tr></thead>
       <tbody>
-        <tr><td>Hydrophobic</td><td>A, I, L, M, V</td><td style="color:#fbbf24">Amber</td></tr>
-        <tr><td>Aromatic</td><td>F, W, Y</td><td style="color:#c084fc">Purple</td></tr>
-        <tr><td>Polar</td><td>S, T, N, Q</td><td style="color:#34d399">Green</td></tr>
-        <tr><td>Positive charge</td><td>K, R, H</td><td style="color:#60a5fa">Blue</td></tr>
-        <tr><td>Negative charge</td><td>D, E</td><td style="color:#f87171">Red</td></tr>
-        <tr><td>Special</td><td>C, G, P</td><td style="color:#22d3ee">Cyan</td></tr>
-        <tr><td>Stop codon</td><td>*</td><td style="color:#f43f5e">Rose (bold)</td></tr>
+        <tr><td>Hydrophobic</td><td>A, I, L, M, V</td><td style="color:var(--amber)">Amber</td></tr>
+        <tr><td>Aromatic</td><td>F, W, Y</td><td style="color:var(--purple)">Purple</td></tr>
+        <tr><td>Polar</td><td>S, T, N, Q</td><td style="color:var(--green)">Green</td></tr>
+        <tr><td>Positive charge</td><td>K, R, H</td><td style="color:var(--blue)">Blue</td></tr>
+        <tr><td>Negative charge</td><td>D, E</td><td style="color:var(--red)">Red</td></tr>
+        <tr><td>Special</td><td>C, G, P</td><td style="color:var(--cyan)">Cyan</td></tr>
+        <tr><td>Stop codon</td><td>*</td><td style="color:var(--rose)">Rose (bold)</td></tr>
       </tbody>
     </table>
     <p>Protein files show residue count instead of bp, display amino acid composition statistics (top residues), and skip the GC% column offer since it's irrelevant for protein sequences.</p>
@@ -382,7 +389,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <details>
   <summary>Codon Coloring for DNA FASTA</summary>
   <div class="detail-body">
-    <p>DNA FASTA sequences display codon-level coloring with alternating tint bands per triplet. Nucleotides use standard coloring: <span style="color:#34d399">A</span> green, <span style="color:#f87171">T</span> red, <span style="color:#60a5fa">C</span> blue, <span style="color:#fbbf24">G</span> amber, <span style="color:#94a3b8">N</span> grey.</p>
+    <p>DNA FASTA sequences display codon-level coloring with alternating tint bands per triplet. Nucleotides use standard coloring: <span style="color:var(--green)">A</span> green, <span style="color:var(--red)">T</span> red, <span style="color:var(--blue)">C</span> blue, <span style="color:var(--amber)">G</span> amber, <span style="color:var(--muted)">N</span> grey.</p>
   </div>
 </details>
 
@@ -443,8 +450,8 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
   <div class="detail-body">
     <p><strong>Theme:</strong> The sun or moon at the end of the top row switches between light and dark. BioPeek remembers it, and screenshots and saved charts follow it.</p>
     <div class="img-grid cols-2">
-      <div><a href="screenshots/theme-dark.webp"><img src="screenshots/theme-dark.webp" alt="Dark" loading="lazy"></a><div class="img-cap">Dark</div></div>
-      <div><a href="screenshots/theme-light.webp"><img src="screenshots/theme-light.webp" alt="Light" loading="lazy"></a><div class="img-cap">Light</div></div>
+      <div><a href="screenshots/theme-dark.webp" data-fixed><img data-fixed src="screenshots/theme-dark.webp" alt="Dark" loading="lazy"></a><div class="img-cap">Dark</div></div>
+      <div><a href="screenshots/theme-light.webp" data-fixed><img data-fixed src="screenshots/theme-light.webp" alt="Light" loading="lazy"></a><div class="img-cap">Light</div></div>
     </div>
     <p><strong>Easier to read:</strong> The <span class="btn">Display</span> menu has A&minus; and A+ for the text size, and <strong>Colour-blind safe bases</strong>, which gives A, C, G and T colours that differ in lightness as well as hue.</p>
     <p><strong>Saved views:</strong> In the <span class="btn">Views</span> menu. Save current table config (sort, filters, column order, widths, pins) as a named view. Views are format-tied, not file-tied.</p>
@@ -664,7 +671,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
       <li><strong>Screenshot Improvements</strong> &mdash; Screenshots now include heatmap colors on numeric cells, render quality as heatmap bars (matching table view), and respect the color toggle on/off state.</li>
       <li><strong>Version Update Banner</strong> &mdash; Returning users see a one-time dismissable banner after updates showing what changed, with a link to help docs.</li>
     </ul>
-    <p style="color:#c4b5fd;font-weight:600;margin-top:14px;">Bug Fixes</p>
+    <p style="color:var(--title);font-weight:600;margin-top:14px;">Bug Fixes</p>
     <ul>
       <li>Stack overflow on large files (<code>Math.min/max.apply</code> replaced with loop-based <code>safeMin</code>/<code>safeMax</code>)</li>
       <li>Heatmap not applying on tab switch or to CSV string columns</li>
@@ -734,7 +741,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
   </div>
 </details>
 
-<div style="margin-top:40px;padding-top:16px;border-top:1px solid #1e293b;color: #8494a9;font-size:0.8rem">
+<div style="margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:0.8rem">
   BioPeek &mdash; 100% client-side. Your data never leaves your browser.
 </div>
 
