@@ -52,7 +52,7 @@
 </head>
 <body>
 
-<h1><span>BL</span>Viewer Help</h1>
+<h1><span>Bio</span>Peek Help</h1>
 <p class="subtitle">Client-side bioinformatics file viewer. Your data never leaves your machine.</p>
 
 <nav class="toc">
@@ -66,7 +66,8 @@
   <a href="#toolbar">Toolbar</a>
   <a href="#shortcuts">Shortcuts</a>
   <a href="#large-files">Large Files</a>
-  <a href="#extension">Chrome Extension</a>
+  <a href="#phone">Phones</a>
+  <a href="#extension">Browser extension</a>
 </nav>
 
 <!-- ════════════════════════════════════════════════════ -->
@@ -75,8 +76,8 @@
 <details open>
   <summary>Loading Files</summary>
   <div class="detail-body">
-    <p><strong>Drag &amp; drop</strong> any supported file onto the viewer, use the file picker, or <strong>paste</strong> text with <span class="kbd">Ctrl+V</span>. Pasted bioinformatics data (starting with <code>&gt;</code>, <code>@</code>, <code>##</code>, etc.) is auto-detected and opened as a new tab.</p>
-    <p><strong>URL loading:</strong> Append <code>?url=https://example.com/data.vcf</code> to load a remote file. BioPeek says what is wrong with a link it cannot load. If the server does not let web pages read the file, BioPeek offers to load it through AllOrigins, a public proxy, and does so only if you choose it.</p>
+    <p><strong>Drag &amp; drop</strong> any supported file onto the viewer, use the file picker, or <strong>paste</strong> text with <span class="kbd">Ctrl+V</span>. Pasted bioinformatics data (starting with <code>&gt;</code>, <code>@</code>, <code>##</code>, etc.) is auto-detected and opened as a new tab. With no file to hand, open one of the examples on the start page.</p>
+    <p><strong>From a link:</strong> paste the address of a file on the start page and press <strong>Load</strong>, or add <code>?url=https://example.com/data.vcf</code> to BioPeek's own address. BioPeek says what is wrong with a link it cannot load. If the server does not let web pages read the file, BioPeek offers to load it through AllOrigins, a public proxy, and does so only if you choose it.</p>
     <img src="screenshots/landing.webp" alt="BioPeek landing page" loading="lazy" style="margin:10px 0">
     <table>
       <thead><tr><th>Format</th><th>Extensions</th><th>Auto-detected by</th></tr></thead>
@@ -96,11 +97,14 @@
       </tbody>
     </table>
     <div class="img-grid">
-      <div><img src="screenshots/loading-vcf.webp" alt="VCF" loading="lazy"><div class="img-cap">VCF</div></div>
-      <div><img src="screenshots/loading-fasta.webp" alt="FASTA" loading="lazy"><div class="img-cap">FASTA</div></div>
-      <div><img src="screenshots/loading-fastq.webp" alt="FASTQ" loading="lazy"><div class="img-cap">FASTQ</div></div>
+      <div><a href="screenshots/loading-vcf.webp"><img src="screenshots/loading-vcf.webp" alt="VCF" loading="lazy"></a><div class="img-cap">VCF</div></div>
+      <div><a href="screenshots/loading-fasta.webp"><img src="screenshots/loading-fasta.webp" alt="FASTA" loading="lazy"></a><div class="img-cap">FASTA</div></div>
+      <div><a href="screenshots/loading-fastq.webp"><img src="screenshots/loading-fastq.webp" alt="FASTQ" loading="lazy"></a><div class="img-cap">FASTQ</div></div>
+      <div><a href="screenshots/loading-bed.webp"><img src="screenshots/loading-bed.webp" alt="BED" loading="lazy"></a><div class="img-cap">BED</div></div>
+      <div><a href="screenshots/loading-bam.webp"><img src="screenshots/loading-bam.webp" alt="BAM" loading="lazy"></a><div class="img-cap">BAM</div></div>
+      <div><a href="screenshots/genbank-map.webp"><img src="screenshots/genbank-map.webp" alt="Feature map of a GenBank plasmid" loading="lazy"></a><div class="img-cap">GenBank, with its feature map in Stats</div></div>
     </div>
-    <p><strong>GZ decompression:</strong> <code>.gz</code> files are transparently decompressed using the browser's native <code>DecompressionStream</code> API. Drop a <code>.vcf.gz</code>, <code>.fastq.gz</code>, or any gzipped file and it is decompressed on the fly.</p>
+    <p><strong>GZ decompression:</strong> <code>.gz</code> files are transparently decompressed using the browser's native <code>DecompressionStream</code> API. Drop a <code>.vcf.gz</code>, <code>.fastq.gz</code>, or any gzipped file and it is decompressed on the fly. Files compressed with <code>bgzip</code>, as variant callers write them, open too.</p>
     <p><strong>Smart paste:</strong> Pasted content is auto-detected &mdash; raw sequences become FASTA, tab-delimited genomic rows become BED, comma-separated data becomes CSV. No manual format selection needed.</p>
     <p><strong>BAM files</strong> open in the same table as SAM, with the same charts. BioPeek reads the first 100,000 reads of a large file and says so above the table; <strong>Read all</strong> loads up to 1,000,000. To go to any region of a large file, open the <code>.bam</code> and its <code>.bai</code> index together (choose or drop both), then type a region such as <code>chr21:10,000,000-10,050,000</code> in the box beside the search and press <span class="kbd">Enter</span>. Empty the box and press <span class="kbd">Enter</span> to go back. If you have no index, make one with <code>samtools index file.bam</code>. The optional fields of each read are in the TAGS column, and Stats has the same read counts as <code>samtools flagstat</code>. Export saves the reads shown as SAM.</p>
     <div class="note"><strong>Other binary files:</strong> BCF and CRAM are recognised but can't be shown. BioPeek says how to convert them. The <code>.csi</code> and <code>.tbi</code> indexes are not used.</div>
@@ -110,9 +114,10 @@
 <!-- ════════════════════════════════════════════════════ -->
 <h2 id="tracks">Genome Tracks</h2>
 
-<details>
+<details open>
   <summary>Several files on one axis: reads, variants, regions, signal and genes</summary>
   <div class="detail-body">
+    <img src="screenshots/view-tracks.webp" alt="Reads, genes, regions and a signal on one axis" loading="lazy" style="margin:10px 0">
     <p>Open the files you want to compare, then press <strong>Tracks</strong> (or <span class="kbd">5</span>). Each open file with positions gets a row: BAM and SAM, VCF, BED, bedGraph, narrowPeak, broadPeak, GFF and GTF. All rows show the same place.</p>
     <ul>
       <li><strong>Move</strong>: drag left or right, or use the <span class="kbd">&larr;</span> <span class="kbd">&rarr;</span> keys. <strong>Zoom</strong>: the &minus; and + buttons or keys, <span class="kbd">Ctrl</span> with the mouse wheel, or double-click. <span class="kbd">Home</span> shows the whole sequence.</li>
@@ -129,9 +134,10 @@
 <!-- ════════════════════════════════════════════════════ -->
 <h2 id="structures">3D Structures</h2>
 
-<details>
+<details open>
   <summary>PDB and mmCIF files as a table and in three dimensions</summary>
   <div class="detail-body">
+    <img src="screenshots/view-3d.webp" alt="Crambin, 1CRN, drawn as a cartoon" loading="lazy" style="margin:10px 0">
     <p>Open a <code>.pdb</code> or <code>.cif</code> file. The table has a row for each residue: its chain, number, name, type (protein, DNA, RNA, ligand, ion or water), secondary structure as the file gives it, number of atoms, mean B-factor, lowest occupancy, and the place of its alpha carbon (C1&prime; for nucleotides, the middle for anything else). A file that says it is a prediction shows <strong>pLDDT</strong> in place of B-factor. Numbers and chain names are the authors' own.</p>
     <p>In the web app, press <strong>3D</strong> (or <span class="kbd">6</span>) to see the structure:</p>
     <ul>
@@ -148,9 +154,10 @@
 <!-- ════════════════════════════════════════════════════ -->
 <h2 id="scatter">Scatter Plots</h2>
 
-<details>
+<details open>
   <summary>UMAP, t-SNE, PCA and other x and y columns as points</summary>
   <div class="detail-body">
+    <img src="screenshots/view-scatter.webp" alt="Made-up cells on a UMAP, coloured by cell type" loading="lazy" style="margin:10px 0">
     <p>Open a CSV or TSV file with at least two columns of numbers and press <strong>Scatter</strong> (or <span class="kbd">7</span>). Columns named for a UMAP, t-SNE, PCA or places on a slide are chosen for you; choose any others with <strong>X</strong> and <strong>Y</strong>. Places on a slide are drawn with Y downwards, as in the picture they come from.</p>
     <ul>
       <li><strong>Colour by</strong> any column, as categories or as numbers. The 24 largest categories have a colour each and the rest are grey; a number scale stops at the 99th percentile, so a few extreme values do not hide the rest.</li>
@@ -172,15 +179,17 @@
   <div class="detail-body">
     <ul>
       <li><strong>Table</strong> (<span class="kbd">1</span>) &mdash; Sortable columns, ATCG coloring (A=green, T=red, G=amber, C=blue), search/filter, anomaly highlighting, sparklines</li>
-      <li><strong>Stats</strong> (<span class="kbd">2</span>) &mdash; Format-specific statistics: N50, GC% (FASTA); Q30%, mean quality, quality histogram (FASTQ); Ti/Tv, SNP/indel breakdown, variant density chart, FILTER pie chart (VCF); coverage (BED). SVG charts with download. Export as JSON, TSV, or clipboard.</li>
+      <li><strong>Stats</strong> (<span class="kbd">2</span>) &mdash; Format-specific statistics: N50, GC% (FASTA); Q30%, mean quality, quality histogram (FASTQ); Ti/Tv, SNP/indel breakdown, variant density chart, FILTER pie chart (VCF); where records fall along each chromosome (BED, GFF, VCF, SAM, BAM); read counts as <code>samtools flagstat</code> gives them (BAM); a feature map (GenBank, EMBL). A table gives the count, unique values, min, max, mean, median and standard deviation of each column. Every chart can be saved as a PNG. Export as JSON, TSV, or clipboard.</li>
       <li><strong>Raw</strong> (<span class="kbd">3</span>) &mdash; Line-numbered text view with search highlighting</li>
       <li><strong>BioLang</strong> (<span class="kbd">4</span>) &mdash; WASM-powered console with file pre-loaded as a <code>data</code> Table variable</li>
+      <li><strong>Tracks</strong> (<span class="kbd">5</span>), <strong>3D</strong> (<span class="kbd">6</span>) and <strong>Scatter</strong> (<span class="kbd">7</span>) appear when the open file has positions, a structure or two columns of numbers. Each has its own part of this page, above.</li>
     </ul>
     <div class="img-grid">
-      <div><img src="screenshots/view-table.webp" alt="Table view" loading="lazy"><div class="img-cap">Table</div></div>
-      <div><img src="screenshots/view-stats.webp" alt="Stats view" loading="lazy"><div class="img-cap">Stats</div></div>
-      <div><img src="screenshots/view-raw.webp" alt="Raw view" loading="lazy"><div class="img-cap">Raw</div></div>
+      <div><a href="screenshots/view-table.webp"><img src="screenshots/view-table.webp" alt="Table view" loading="lazy"></a><div class="img-cap">Table</div></div>
+      <div><a href="screenshots/view-stats.webp"><img src="screenshots/view-stats.webp" alt="Stats view" loading="lazy"></a><div class="img-cap">Stats</div></div>
+      <div><a href="screenshots/view-raw.webp"><img src="screenshots/view-raw.webp" alt="Raw view" loading="lazy"></a><div class="img-cap">Raw</div></div>
     </div>
+    <p>Each tab keeps its own view, and a new file opens on Table.</p>
     <p><strong>Summary beside the table:</strong> Click <span class="btn">Summary</span>, next to the view buttons, or press <span class="kbd">S</span>, to show the table and its summary side by side (2/3 + 1/3). BioPeek remembers the choice.</p>
     <img src="screenshots/split-view.webp" alt="Table with the summary beside it" loading="lazy" style="margin:8px 0">
     <p><strong>BioLang Console examples:</strong></p>
@@ -198,23 +207,22 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
   <div class="detail-body">
     <p><strong>Sort:</strong> Click a column header to cycle ascending/descending/unsorted. Arrow indicators show sort direction. Hold <span class="kbd">Shift</span>+click for multi-column sort with priority numbers.</p>
     <div class="img-grid cols-2">
-      <div><img src="screenshots/sort-ascending.webp" alt="Ascending" loading="lazy"><div class="img-cap">Ascending</div></div>
-      <div><img src="screenshots/sort-descending.webp" alt="Descending" loading="lazy"><div class="img-cap">Descending</div></div>
+      <div><a href="screenshots/sort-ascending.webp"><img src="screenshots/sort-ascending.webp" alt="Ascending" loading="lazy"></a><div class="img-cap">Ascending</div></div>
+      <div><a href="screenshots/sort-descending.webp"><img src="screenshots/sort-descending.webp" alt="Descending" loading="lazy"></a><div class="img-cap">Descending</div></div>
     </div>
     <p><strong>Search:</strong> Press <span class="kbd">/</span> to focus the search box. Supports regex patterns. Capture groups show extracted matches in a floating panel (e.g., <code>AF=([0-9.]+)</code>).</p>
     <img src="screenshots/search-filter.webp" alt="Search filtered" loading="lazy" style="margin:8px 0">
-    <p><strong>Column header tooltips:</strong> Hover numeric headers for min/max/mean/median + inline sparkline histogram.</p>
-    <img src="screenshots/column-header-hover.webp" alt="Column tooltip" loading="lazy" style="margin:8px 0">
+    <p><strong>Column statistics:</strong> Click the filter icon of a column and choose <strong>Column stats</strong> for its distribution, range, mean and median. On a phone they come up from below.</p>
+    <img src="screenshots/column-stats.webp" alt="The statistics of one column beside the table" loading="lazy" style="margin:8px 0">
     <p><strong>Inline column filters:</strong> Click the filter icon in any header to show a checklist of unique values. Multiple column filters combine with AND logic. Paste a list of values to bulk-filter.</p>
-    <p><strong>Column context menu</strong> (right-click header): Pin, Copy Name, Copy Column, Unique Values, Change Type, Conditional Format, Numeric Format, Filter.</p>
-    <p><strong>Cell context menu</strong> (right-click cell): Copy Cell, Copy Row, Reverse Complement, BLAST Sequence, Open in dbSNP/GeneCards/Ensembl.</p>
+    <p><strong>Column context menu</strong> (right-click a header, or click its filter icon): hide, pin or move the column, fit its width, treat it as numbers or text, group by it, copy it or its name, its unique values and statistics, conditional formatting, and the checklist of its values. Reset columns puts all of them back.</p>
+    <p><strong>Cell context menu</strong> (right-click a cell): copy the cell, the row (as TSV, CSV or Markdown) or the region as BED, find the value in other tabs, and open it where it is known: the UCSC browser or Ensembl for a position, dbSNP for an rs number, GeneCards for a gene, BLAST for a sequence.</p>
     <div class="img-grid cols-2">
-      <div><img src="screenshots/header-menu.webp" alt="Header menu" loading="lazy"><div class="img-cap">Header context menu</div></div>
-      <div><img src="screenshots/cell-menu.webp" alt="Cell menu" loading="lazy"><div class="img-cap">Cell context menu</div></div>
+      <div><a href="screenshots/header-menu.webp"><img src="screenshots/header-menu.webp" alt="Header menu" loading="lazy"></a><div class="img-cap">Header context menu</div></div>
+      <div><a href="screenshots/cell-menu.webp"><img src="screenshots/cell-menu.webp" alt="Cell menu" loading="lazy"></a><div class="img-cap">Cell context menu</div></div>
     </div>
     <p><strong>Column resize:</strong> Drag the right edge of any header. Double-click the edge, or choose Fit width in the menu of the column, to fit it to its values.</p>
     <p><strong>Column reorder:</strong> Drag headers to rearrange, or use Move left and Move right in the menu of a column, which also work on a touch screen. A coloured line shows where the column goes. Only the view changes: charts, filters and BED, SAM and VCF exports are as before, while CSV, TSV and Excel files follow the order shown.</p>
-    <p><strong>Double-click header:</strong> Opens a histogram sidebar with distribution chart and column stats.</p>
   </div>
 </details>
 
@@ -224,9 +232,9 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <details>
   <summary>Bookmarks &amp; Row Detail</summary>
   <div class="detail-body">
-    <p><strong>Bookmarks:</strong> Click <span class="btn">Bookmarks</span> to reveal a star column. Click stars to flag rows. Click the filled star in the header to export only bookmarked rows.</p>
+    <p><strong>Bookmarks:</strong> Choose Bookmarks in the <span class="btn">Display</span> menu to reveal a star column. Click stars to flag rows. Click the filled star in the header to export only bookmarked rows.</p>
     <img src="screenshots/bookmarks.webp" alt="Bookmarks" loading="lazy" style="margin:8px 0">
-    <p><strong>Row detail:</strong> Enable the <span class="btn">Detail</span> toggle, then click any row to open a detail panel. VCF INFO fields are auto-expanded into labeled key=value pairs.</p>
+    <p><strong>Row detail:</strong> Turn on Detail Panel in the <span class="btn">Display</span> menu, then click any row to open its details. Prev and Next go through the rows in the order shown. VCF INFO fields are auto-expanded into labeled key=value pairs.</p>
     <img src="screenshots/row-detail.webp" alt="Row detail" loading="lazy" style="margin:8px 0">
     <p><strong>Selection stats:</strong> <span class="kbd">Ctrl</span>+click rows to multi-select. The footer shows count, sum, average, min, max for the selection.</p>
   </div>
@@ -266,10 +274,12 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <details>
   <summary>Export, Screenshots, Sharing</summary>
   <div class="detail-body">
-    <p><strong>Export:</strong> CSV, TSV, BED, VCF, HTML (self-contained). Format conversions: VCF&rarr;BED, GFF&rarr;BED, FASTA&rarr;reverse complement.</p>
+    <p><strong>Export:</strong> CSV, TSV, a web page (HTML) or an Excel report, and the file's own format: BED, VCF, or SAM for SAM and BAM. Conversions: VCF&rarr;BED, GFF&rarr;BED, FASTA&rarr;reverse complement, GenBank and EMBL&rarr;FASTA or GFF3. The rows saved are those the filters leave.</p>
+    <img src="screenshots/export-menu.webp" alt="The Export menu of a VCF file" loading="lazy" style="margin:8px 0">
+    <p><strong>Excel report:</strong> An <code>.xlsx</code> file with an About sheet, a Stats sheet and a sheet for each open tab, the current one as shown. Gene names stay text, so Excel does not turn them into dates.</p>
     <p><strong>Screenshot:</strong> Click <span class="btn">Screenshot</span> to export current view as PNG with headers, up to 30 rows, ATCG coloring, and current theme.</p>
     <p><strong>Share links:</strong> Click <span class="btn">Share</span> for files &lt;100 KB. Data is base64-encoded in the URL. Only works on public deployments (not extension or localhost).</p>
-    <p><strong>Export HTML:</strong> Standalone HTML file with all styling included, shareable via email.</p>
+    <p><strong>Web page:</strong> One HTML file with its styles inside, light or dark as the reader's system is.</p>
   </div>
 </details>
 
@@ -310,7 +320,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <details>
   <summary>Genomic Coordinate Navigation</summary>
   <div class="detail-body">
-    <p>Press <span class="kbd">Ctrl+Shift+G</span> to search by genomic coordinate. Type <code>chr1:12345</code> or <code>chr1:10000-20000</code> to filter the table to rows overlapping that region. Works with VCF, BED, GFF, and SAM files.</p>
+    <p>Type a place in the box beside the search, or press <span class="kbd">Ctrl+Shift+G</span> to go to it: <code>chr1:12345</code>, <code>chr1:10,000-20,000</code> or <code>1:1k-1.5M</code>. The table shows every row that overlaps it. Empty the box to see all rows again. Works with VCF, BED, GFF, SAM and BAM files.</p>
   </div>
 </details>
 
@@ -393,7 +403,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <details>
   <summary>Open files from BioGist</summary>
   <div class="detail-body">
-    <p>The BioGist extension finds links to data files on a page. Its <strong>Open in BioPeek</strong> button sends the link (not the file) to the BioPeek extension, which opens it in a new viewer tab and loads it like any URL you give it. BioPeek accepts these requests only from BioGist, and only for http(s) links. Without the BioPeek extension, BioGist opens the web viewer instead, with the link after the <code>#</code> in its address (<code>/viewer#url=...</code>), so it is not sent to the server.</p>
+    <p>The BioGist extension finds links to data files on a page. Its <strong>Open in BioPeek</strong> button sends the link (not the file) to the BioPeek extension, which opens it in a new viewer tab and loads it like any URL you give it. BioPeek accepts these requests only from BioGist, and only for http(s) links. Without the BioPeek extension, BioGist opens the web viewer instead, with the link after the <code>#</code> in its address (<code>peek.biolang.dev/#url=...</code>), so it is not sent to the server.</p>
   </div>
 </details>
 
@@ -431,12 +441,13 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <details>
   <summary>Themes, Saved Views, Recent Files</summary>
   <div class="detail-body">
-    <p><strong>Theme:</strong> Click <span class="btn">Theme</span> to toggle dark/light mode. Persists in localStorage. Applies to screenshots and HTML exports.</p>
+    <p><strong>Theme:</strong> The sun or moon at the end of the top row switches between light and dark. BioPeek remembers it, and screenshots and saved charts follow it.</p>
     <div class="img-grid cols-2">
-      <div><img src="screenshots/theme-dark.webp" alt="Dark" loading="lazy"><div class="img-cap">Dark</div></div>
-      <div><img src="screenshots/theme-light.webp" alt="Light" loading="lazy"><div class="img-cap">Light</div></div>
+      <div><a href="screenshots/theme-dark.webp"><img src="screenshots/theme-dark.webp" alt="Dark" loading="lazy"></a><div class="img-cap">Dark</div></div>
+      <div><a href="screenshots/theme-light.webp"><img src="screenshots/theme-light.webp" alt="Light" loading="lazy"></a><div class="img-cap">Light</div></div>
     </div>
-    <p><strong>Saved views:</strong> Save current table config (sort, filters, column order, widths, pins) as a named view. Views are format-tied, not file-tied.</p>
+    <p><strong>Easier to read:</strong> The <span class="btn">Display</span> menu has A&minus; and A+ for the text size, and <strong>Colour-blind safe bases</strong>, which gives A, C, G and T colours that differ in lightness as well as hue.</p>
+    <p><strong>Saved views:</strong> In the <span class="btn">Views</span> menu. Save current table config (sort, filters, column order, widths, pins) as a named view. Views are format-tied, not file-tied.</p>
     <p><strong>Recent files:</strong> Landing page shows recently opened files with format, size, row count, and date. Cached files (green dot) restore instantly from IndexedDB.</p>
     <p><strong>Drag-to-group:</strong> Drag a column header to the group bar to group rows by that column. Collapsible group headers show value and count.</p>
   </div>
@@ -451,22 +462,33 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
     <table>
       <thead><tr><th>Button</th><th>Action</th></tr></thead>
       <tbody>
-        <tr><td><span class="btn">Table / Stats / Raw / BioLang</span></td><td>Switch view mode (<span class="kbd">1</span><span class="kbd">2</span><span class="kbd">3</span><span class="kbd">4</span>)</td></tr>
-        <tr><td><span class="btn">Bookmarks</span></td><td>Toggle bookmark star column; click header star to export flagged rows</td></tr>
-        <tr><td><span class="btn">Pin Cols</span></td><td>Freeze first 2 columns when scrolling (6+ column tables)</td></tr>
-        <tr><td><span class="btn">Detail</span></td><td>Enable/disable row click detail panel</td></tr>
+        <tr class="cat-row"><td colspan="2">Top row</td></tr>
+        <tr><td><span class="btn">+</span></td><td>Open more files</td></tr>
+        <tr><td><span class="btn">?</span></td><td>Keyboard shortcuts, this guide, what's new, installing BioPeek, reporting a problem, and About</td></tr>
+        <tr><td><span class="btn">Sun or moon</span></td><td>Light or dark</td></tr>
+        <tr class="cat-row"><td colspan="2">Views</td></tr>
+        <tr><td><span class="btn">Table / Stats / Raw / BioLang</span></td><td>Switch the view (<span class="kbd">1</span><span class="kbd">2</span><span class="kbd">3</span><span class="kbd">4</span>)</td></tr>
+        <tr><td><span class="btn">Tracks</span></td><td>Open files with positions, on one axis (<span class="kbd">5</span>)</td></tr>
+        <tr><td><span class="btn">3D</span></td><td>A PDB or mmCIF structure (<span class="kbd">6</span>)</td></tr>
+        <tr><td><span class="btn">Scatter</span></td><td>Two columns of numbers as points (<span class="kbd">7</span>)</td></tr>
         <tr><td><span class="btn">Summary</span></td><td>Show the summary beside the table (<span class="kbd">S</span>)</td></tr>
-        <tr><td><span class="btn">Diff</span></td><td>Compare rows between two same-format files</td></tr>
-        <tr><td><span class="btn">Screenshot</span></td><td>Export current view as PNG</td></tr>
-        <tr><td><span class="btn">Share</span></td><td>Generate shareable URL (files &lt;100 KB, public deployments only)</td></tr>
-        <tr><td><span class="btn">Export</span></td><td>CSV, TSV, BED, VCF, HTML, or format conversion</td></tr>
-        <tr><td><span class="btn">Theme</span></td><td>Toggle dark/light mode</td></tr>
-        <tr><td><span class="btn">Transpose</span></td><td>Swap rows and columns (<span class="kbd">Ctrl+T</span>)</td></tr>
-        <tr><td><span class="btn">Row #</span></td><td>Show/hide row number column</td></tr>
-        <tr><td><span class="btn">Wrap</span></td><td>Toggle word wrapping for long cells</td></tr>
-        <tr><td><span class="btn">Fullscreen</span></td><td>Toggle fullscreen (<span class="kbd">F11</span>)</td></tr>
-        <tr><td><span class="btn">Replace</span></td><td>Toggle find &amp; replace bar</td></tr>
-        <tr><td><span class="btn">?</span></td><td>Keyboard shortcuts overlay</td></tr>
+        <tr class="cat-row"><td colspan="2">Find</td></tr>
+        <tr><td><span class="btn">Search / filter</span></td><td>Keep the rows that contain a text; <code>.*</code> makes it a regular expression</td></tr>
+        <tr><td><span class="btn">chr1:12345</span></td><td>Keep the rows that overlap a place</td></tr>
+        <tr><td><span class="btn">Motif</span></td><td>Mark a motif in the sequences, such as <code>TATAWR</code></td></tr>
+        <tr><td><span class="btn">Replace</span></td><td>Find and replace, shown during a search</td></tr>
+        <tr class="cat-row"><td colspan="2">For some files</td></tr>
+        <tr><td><span class="btn">Filters, Density</span></td><td>VCF: how many variants have each FILTER value, and how they lie along the chromosomes</td></tr>
+        <tr><td><span class="btn">QC</span></td><td>FASTQ: the quality report</td></tr>
+        <tr><td><span class="btn">Diff, Merge</span></td><td>With two or more files open: compare them, or join those of one format</td></tr>
+        <tr class="cat-row"><td colspan="2">Always there</td></tr>
+        <tr><td><span class="btn">{ } BioLang</span></td><td>BioLang code that gives the rows as filtered and sorted</td></tr>
+        <tr><td><span class="btn">Views</span></td><td>Save the sorting, filters and columns under a name, and use them again</td></tr>
+        <tr><td><span class="btn">Display</span></td><td>Colours, colour-blind safe bases, heatmap, detail panel, bookmarks, pinned columns, transpose (<span class="kbd">Ctrl+T</span>), highlighting, number format, wrapping, row numbers, full screen (<span class="kbd">F11</span>) and text size</td></tr>
+        <tr><td><span class="btn">NCBI</span></td><td>Fetch sequences by accession</td></tr>
+        <tr><td><span class="btn">Camera</span></td><td>Save a picture of the view</td></tr>
+        <tr><td><span class="btn">Link</span></td><td>Copy a link that holds the file (under 100 KB, web app only)</td></tr>
+        <tr><td><span class="btn">Export</span></td><td>Save the rows as a file, a web page or an Excel report (<span class="kbd">Ctrl+E</span>)</td></tr>
       </tbody>
     </table>
   </div>
@@ -489,12 +511,13 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
         <tr><td><span class="kbd">Ctrl+G</span></td><td>Go to specific row number</td></tr>
         <tr><td><span class="kbd">Tab</span></td><td>Switch to next file tab</td></tr>
         <tr class="cat-row"><td colspan="2">View Modes</td></tr>
-        <tr><td><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span></td><td>Table, Stats, Raw, BioLang</td></tr>
+        <tr><td><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span> <span class="kbd">5</span> <span class="kbd">6</span> <span class="kbd">7</span></td><td>Table, Stats, Raw, BioLang, Tracks, 3D, Scatter</td></tr>
+        <tr><td><span class="kbd">S</span></td><td>Summary beside the table</td></tr>
         <tr><td><span class="kbd">Ctrl+T</span></td><td>Transpose (rows/columns swap)</td></tr>
         <tr><td><span class="kbd">F11</span></td><td>Fullscreen</td></tr>
         <tr class="cat-row"><td colspan="2">Search &amp; Filter</td></tr>
         <tr><td><span class="kbd">/</span></td><td>Focus search box</td></tr>
-        <tr><td><span class="kbd">Ctrl+K</span></td><td>Quick search (command palette)</td></tr>
+        <tr><td><span class="kbd">Ctrl+K</span></td><td>Focus search box</td></tr>
         <tr><td><span class="kbd">Ctrl+Shift+F</span></td><td>Find column by name</td></tr>
         <tr><td><span class="kbd">Ctrl+Shift+G</span></td><td>Genomic coordinate navigation (chr1:12345)</td></tr>
         <tr><td><span class="kbd">Ctrl+E</span></td><td>Export current view</td></tr>
@@ -509,7 +532,8 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
         <tr><td>Click header</td><td>Sort: ascending / descending / unsorted</td></tr>
         <tr><td><span class="kbd">Shift</span>+click header</td><td>Multi-column sort</td></tr>
         <tr><td>Right-click header</td><td>Column menu (pin, copy, filter, format, type)</td></tr>
-        <tr><td>Double-click header</td><td>Histogram sidebar</td></tr>
+        <tr><td>Filter icon</td><td>The same menu, with the values to show</td></tr>
+        <tr><td>Double-click header edge</td><td>Fit the column to its values</td></tr>
         <tr><td>Drag header</td><td>Reorder columns</td></tr>
         <tr><td>Drag header edge</td><td>Resize column</td></tr>
         <tr class="cat-row"><td colspan="2">Cells &amp; Rows</td></tr>
@@ -546,19 +570,35 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 </details>
 
 <!-- ════════════════════════════════════════════════════ -->
-<h2 id="extension">Chrome Extension</h2>
+<h2 id="phone">Phones and Tablets</h2>
+
+<details open>
+  <summary>The web app on a small screen</summary>
+  <div class="detail-body">
+    <p>On a phone, a tablet or in a narrow window the header has two rows: the open files, then the views. The magnifying glass opens the search, the place and the motif boxes. The three dots open everything else: Export, Filters, Display, NCBI, Screenshot and Share.</p>
+    <div class="img-grid">
+      <div><a href="screenshots/phone-table.webp"><img src="screenshots/phone-table.webp" alt="The table on a phone" loading="lazy"></a><div class="img-cap">Table</div></div>
+      <div><a href="screenshots/phone-stats.webp"><img src="screenshots/phone-stats.webp" alt="Stats on a phone" loading="lazy"></a><div class="img-cap">Stats</div></div>
+      <div><a href="screenshots/phone-more.webp"><img src="screenshots/phone-more.webp" alt="The other controls on a phone" loading="lazy"></a><div class="img-cap">Behind the three dots</div></div>
+    </div>
+    <p>Tap the filter icon of a column for its menu, where Move left, Move right and Fit width take the place of dragging. To keep BioPeek on the home screen and use it offline, choose <strong>Install BioPeek</strong> in the Help menu.</p>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
+<h2 id="extension">Browser Extension</h2>
 
 <details open>
   <summary>Extension-Specific Features</summary>
   <div class="detail-body">
-    <p>The Chrome extension provides BioPeek directly in your browser with additional integration:</p>
+    <p>The extension for Chrome, Edge and Firefox has the same viewer, and adds:</p>
     <ul>
       <li><strong>Context menu: "Open in BioPeek"</strong> &mdash; Right-click any link to a bioinformatics file (.vcf, .fasta, .bed, etc.) to open it directly in BioPeek</li>
       <li><strong>Context menu: "Analyze selection in BioPeek"</strong> &mdash; Select sequence text on any webpage, right-click to analyze it in BioPeek</li>
       <li><strong>Download interception</strong> &mdash; Automatically offers to open downloaded bio files in BioPeek</li>
       <li><strong>Popup quick-open</strong> &mdash; Drop files or paste URLs in the extension popup for instant viewing</li>
     </ul>
-    <div class="note"><strong>Extension limitations:</strong> Share links and PWA features (file handling, install prompt, session restore) are not available in the extension due to <code>chrome-extension://</code> URLs.</div>
+    <div class="note"><strong>Extension limitations:</strong> Share links and PWA features (file handling, install prompt, session restore) and the 3D view are only in the web app, <a href="https://peek.biolang.dev">peek.biolang.dev</a>.</div>
   </div>
 </details>
 
@@ -653,7 +693,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <details>
   <summary>Sequence Color Toggle</summary>
   <div class="detail-body">
-    <p>Click the <strong>Color</strong> toolbar button to toggle nucleotide/amino acid coloring on or off. When on, the button shows an amber highlight. When off, sequences display as plain monospace text. Setting is persisted across sessions.</p>
+    <p>Choose <strong>Color</strong> in the Display menu to turn the colours of bases and amino acids on or off. When off, sequences display as plain monospace text. Setting is persisted across sessions.</p>
   </div>
 </details>
 
@@ -691,7 +731,6 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
   <summary>Sort &amp; Filter Column Icons</summary>
   <div class="detail-body">
     <p>Column headers now show visible indicators: a <strong>sort arrow</strong> (<code>⇅</code>) and a <strong>filter funnel</strong> icon. Click the column name to sort. Click the funnel icon to open the filter dropdown. The sort arrow turns accent-colored when active. The funnel turns green when a filter is applied. Column resize handles show as a visible border on the right edge of each header.</p>
-    <p><strong>Tooltip:</strong> Hover any column header to see: <em>"Click: sort | funnel: filter | Double-click: column details"</em></p>
   </div>
 </details>
 

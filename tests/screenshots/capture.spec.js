@@ -1,15 +1,63 @@
 // @ts-check
+// The pictures of the guide, taken from the web app (npm run build first).
+// They go to output/; scripts/guide-pictures.py makes the guide's WebP files.
 const { test, expect } = require('@playwright/test');
 const path = require('path');
 const {
-  openViewer,
-  loadFixture,
+  loadFixture: loadFile,
   switchView,
   getVisibleRowCount,
   FIXTURES_DIR,
 } = require('../e2e/helpers');
 
 const OUTPUT_DIR = path.resolve(__dirname, 'output');
+const WEB_URL = 'file:///' + path.resolve(__dirname, '..', '..', 'dist', 'web', 'index.html').replace(/\\/g, '/');
+
+async function openViewer(page) {
+  await page.goto(WEB_URL, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#vw-drop-zone', { state: 'visible', timeout: 10000 });
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /);
+}
+const BAM = path.join(FIXTURES_DIR, 'bam', 'many.bam');
+const shot = (page, name) => page.screenshot({ path: path.join(OUTPUT_DIR, name + '.png'), fullPage: false });
+const file = (name, body) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(body) });
+async function openFiles(page, list) {
+  for (const [i, files] of list.entries()) {
+    await page.locator('#vw-file-input').setInputFiles(files);
+    await expect(page.locator('.vw-tab')).toHaveCount(i + 1);
+  }
+}
+/** The app's own example of a format, if it has one: its files have more to show. */
+async function loadFixture(page, name) {
+  const example = page.locator(`.vw-example-btn[data-example="${name.split('.').pop()}"]`);
+  if (!(await example.count())) return loadFile(page, name);
+  await example.click();
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+  await page.waitForTimeout(300);
+}
+/** Made-up sequences of different lengths and GC contents. */
+function exampleSequences() {
+  let seed = 11;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  return Array.from({ length: 24 }, (_, k) => {
+    const gc = 0.3 + 0.4 * random(), length = 180 + Math.floor(900 * random());
+    const bases = Array.from({ length }, () => (random() < gc ? 'GC' : 'AT')[random() < 0.5 ? 0 : 1]).join('');
+    return `>contig_${k + 1} example sequence\n${bases}\n`;
+  }).join('');
+}
+/** Made-up cells in six groups, the same ones each time. */
+function exampleCells() {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const normal = () => Math.sqrt(-2 * Math.log(random())) * Math.cos(2 * Math.PI * random());
+  const groups = [['T cells', -6, 4, 1.5, 700], ['B cells', 5, 7, 1, 380], ['NK cells', -8, -2, 0.9, 260],
+    ['Monocytes', 4, -5, 1.4, 520], ['Dendritic cells', 8, -1, 0.7, 140], ['Platelets', -1, -8, 0.5, 80]];
+  const lines = ['cell,UMAP_1,UMAP_2,cell_type,n_genes'];
+  for (const [name, x, y, wide, count] of groups) for (let i = 0; i < count; i++) {
+    lines.push([`cell_${lines.length}`, (x + wide * normal()).toFixed(3), (y + wide * normal()).toFixed(3), name, Math.round(1200 + 300 * normal())].join(','));
+  }
+  return lines.join('\n') + '\n';
+}
 
 test.describe('Documentation screenshots', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
@@ -38,7 +86,7 @@ test.describe('Documentation screenshots', () => {
   });
 
   test('capture: loading FASTA', async ({ page }) => {
-    await loadFixture(page, 'sample.fasta');
+    await openFiles(page, [file('example.fasta', exampleSequences())]);
     await page.waitForTimeout(500);
     await page.screenshot({ path: path.join(OUTPUT_DIR, 'loading-fasta.png'), fullPage: false });
   });
@@ -122,17 +170,13 @@ test.describe('Documentation screenshots', () => {
     await page.screenshot({ path: path.join(OUTPUT_DIR, 'search-filter.png'), fullPage: false });
   });
 
-  test('capture: column header hover tooltip', async ({ page }) => {
+  test('capture: column stats', async ({ page }) => {
     await loadFixture(page, 'sample.vcf');
-
-    // Find QUAL column header and hover over it
-    const headers = await page.locator('.vw-table th').allTextContents();
-    const qualIdx = headers.findIndex(h => h.includes('QUAL'));
-    expect(qualIdx).toBeGreaterThan(-1);
-
-    await page.locator(`.vw-table th:nth-child(${qualIdx + 1})`).hover();
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: path.join(OUTPUT_DIR, 'column-header-hover.png'), fullPage: false });
+    await page.locator('.vw-table th', { hasText: 'QUAL' }).click({ button: 'right' });
+    await page.getByText('Column stats', { exact: true }).click();
+    await expect(page.locator('#vw-col-sidebar')).toBeInViewport();
+    await page.waitForTimeout(600);
+    await shot(page, 'column-stats');
   });
 
   test('capture: row detail panel', async ({ page }) => {
@@ -283,4 +327,84 @@ test.describe('Documentation screenshots', () => {
       await page.screenshot({ path: path.join(OUTPUT_DIR, 'cell-menu.png'), fullPage: false });
     }
   });
+
+  // ── Files with views of their own ───────────────────────────────────
+
+  test('capture: BAM', async ({ page }) => {
+    await openFiles(page, [[BAM, BAM + '.bai']]);
+    await page.waitForTimeout(500);
+    await shot(page, 'loading-bam');
+  });
+
+  test('capture: genome tracks', async ({ page }) => {
+    const genes = '##gff-version 3\n##sequence-region chr1 1 60000\n' + [
+      ['gene', 30021, 30900, 'ID=g1;Name=GENE1'], ['mRNA', 30021, 30900, 'ID=t1;Parent=g1;Name=GENE1-201'],
+      ['exon', 30021, 30260, 'Parent=t1'], ['CDS', 30080, 30260, 'Parent=t1'],
+      ['exon', 30480, 30620, 'Parent=t1'], ['CDS', 30480, 30620, 'Parent=t1'],
+      ['exon', 30760, 30900, 'Parent=t1'], ['CDS', 30760, 30830, 'Parent=t1'],
+    ].map(([kind, start, end, notes]) => `chr1\texample\t${kind}\t${start}\t${end}\t.\t+\t.\t${notes}`).join('\n') + '\n';
+    const signal = Array.from({ length: 60 }, (_, i) => `chr1\t${30000 + i * 20}\t${30020 + i * 20}\t${(8 + 7 * Math.sin(i / 5)).toFixed(1)}`).join('\n') + '\n';
+    await openFiles(page, [
+      [BAM, BAM + '.bai'], file('genes.gff3', genes),
+      file('regions.bed', 'chr1\t30060\t30300\tregion_1\nchr1\t30460\t30640\tregion_2\n'), file('signal.bedgraph', signal),
+    ]);
+    await page.locator('#vw-view-tracks').click();
+    await page.locator('.vw-tk-go').fill('chr1:30,000-31,000');
+    await page.locator('.vw-tk-go').press('Enter');
+    await page.mouse.move(5, 780);
+    await page.waitForTimeout(1200);
+    await shot(page, 'view-tracks');
+  });
+
+  test('capture: 3D structure', async ({ page }) => {
+    await openFiles(page, [path.join(FIXTURES_DIR, 'structures', '1CRN.pdb')]);
+    await page.locator('#vw-view-structure').click();
+    await expect(page.locator('.vw-3d-stage')).toHaveAttribute('data-ready', 'true', { timeout: 30000 });
+    await page.waitForTimeout(1000);
+    await shot(page, 'view-3d');
+  });
+
+  test('capture: scatter plot', async ({ page }) => {
+    await openFiles(page, [file('example-cells.csv', exampleCells())]);
+    await page.locator('#vw-view-scatter').click();
+    await expect(page.locator('.vw-tk-detail')).toContainText('points');
+    await page.waitForTimeout(800);
+    await shot(page, 'view-scatter');
+  });
+
+  test('capture: GenBank feature map', async ({ page }) => {
+    await loadFixture(page, 'sample.gb');
+    await page.keyboard.press('2');
+    await page.waitForTimeout(800);
+    await page.locator('#vw-content').evaluate((e) => { for (const x of [e, ...e.querySelectorAll('*')]) if (x.scrollHeight > x.clientHeight + 60 && /auto|scroll/.test(getComputedStyle(x).overflowY)) x.scrollTop = 230; });
+    await page.waitForTimeout(300);
+    await shot(page, 'genbank-map');
+  });
+
+  test('capture: FASTQ quality', async ({ page }) => {
+    await loadFixture(page, 'sample.fastq');
+    await page.keyboard.press('2');
+    await page.waitForTimeout(800);
+    await shot(page, 'fastq-stats');
+  });
+
+  test('capture: export menu', async ({ page }) => {
+    await loadFixture(page, 'sample.vcf');
+    await page.locator('#vw-export-btn').click();
+    await page.waitForTimeout(400);
+    await shot(page, 'export-menu');
+  });
+});
+
+test.describe('On a phone', () => {
+  test.use({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  for (const [name, key] of [['phone-table', null], ['phone-stats', '#vw-view-stats'], ['phone-more', '#vw-more-btn']]) {
+    test(`capture: ${name}`, async ({ page }) => {
+      await openViewer(page);
+      await loadFixture(page, 'sample.vcf');
+      if (key) await page.locator(key).tap();
+      await page.waitForTimeout(700);
+      await shot(page, name);
+    });
+  }
 });
