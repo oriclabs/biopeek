@@ -565,6 +565,24 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <h2 id="recent-changes">Recent Changes</h2>
 
 <details open>
+  <summary>v1.5.0</summary>
+  <div class="detail-body">
+    <ul>
+      <li><strong>BAM files</strong> &mdash; Open them like SAM, with or without the .bai index. With it, a region is read from its place in the file. The read counts match <code>samtools flagstat</code>.</li>
+      <li><strong>Genome tracks</strong> &mdash; The <em>Tracks</em> view (key <span class="kbd">5</span>) shows every open file with positions on one axis: reads and depth, variants, regions, signal and genes.</li>
+      <li><strong>Protein structures</strong> &mdash; PDB and mmCIF files open as a table of residues; the web version also draws them in 3D.</li>
+      <li><strong>Scatter plots</strong> &mdash; UMAP, t-SNE, PCA and tissue coordinates in CSV and TSV files. Select points to filter the table.</li>
+      <li><strong>More formats</strong> &mdash; GenBank, EMBL, bedGraph, narrowPeak and broadPeak.</li>
+      <li><strong>Excel report</strong> &mdash; In the Export menu: an overview, the statistics and a sheet for each open tab.</li>
+      <li><strong>Columns</strong> &mdash; Moving one changes only the view; it used to mix up charts and filters. Widths stay after sorting, and each column's menu can move, fit and reset it.</li>
+      <li><strong>Phones and tablets</strong> &mdash; A header of two rows, and statistics that fit the screen.</li>
+      <li><strong>FASTQ</strong> &mdash; No more false warning about every read.</li>
+      <li><strong>Easier to read</strong> &mdash; Larger text, and colour-blind safe bases in the Display menu.</li>
+    </ul>
+  </div>
+</details>
+
+<details>
   <summary>v1.4.1</summary>
   <div class="detail-body">
     <ul>
