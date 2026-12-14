@@ -31,6 +31,20 @@ test.describe('File loading — format detection and parsing', () => {
     expect(headers.some(h => h.toLowerCase().includes('seq') || h.toLowerCase().includes('sequence'))).toBeTruthy();
   });
 
+  test('warns about a FASTA record only when it has no sequence or its ID is taken', async ({ page }) => {
+    // One description far longer than the rest, and one sequence far shorter.
+    const records = Array.from({ length: 8 }, (_, i) => `>s${i} gene ${i}\n${'ACGT'.repeat(50)}\n`);
+    records.push(`>long ${'a description of many words '.repeat(6)}\n${'ACGT'.repeat(50)}\n`, '>MT small\nACGT\n');
+    const load = (name, text) => page.locator('#vw-file-input').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
+    await loadFixture(page, 'sample.fasta');
+    await load('good.fasta', records.join(''));
+    await expect(page.locator('#vw-file-tabs, body').first()).toContainText('good.fasta');
+    await expect(page.locator('.row-anomaly')).toHaveCount(0);
+
+    await load('bad.fasta', `${records.join('')}>empty\n>s0 again\nACGT\n`);
+    await expect(page.locator('.row-anomaly')).toHaveCount(2);
+  });
+
   test('warns about a FASTQ read only when its bases and qualities differ in length', async ({ page }) => {
     await loadFixture(page, 'sample.fastq');
     await expect(page.locator('.row-anomaly')).toHaveCount(0);

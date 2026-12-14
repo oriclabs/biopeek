@@ -7068,20 +7068,12 @@
         if (ids[id] !== undefined) anomalies.push({ row: i, msg: "Duplicate ID: " + id, sev: "warn" });
         else ids[id] = i;
       });
-      // Detect unusually short/long sequences
-      var lens = rows.map(function(r) { return (r[1] || "").length; });
-      if (lens.length > 5) {
-        lens.sort(function(a, b) { return a - b; });
-        var q1 = lens[Math.floor(lens.length * 0.25)];
-        var q3 = lens[Math.floor(lens.length * 0.75)];
-        var iqr = q3 - q1;
-        var lo = q1 - 1.5 * iqr, hi = q3 + 1.5 * iqr;
-        rows.forEach(function(r, i) {
-          var l = (r[1] || "").length;
-          if (l < lo && l > 0) anomalies.push({ row: i, msg: "Unusually short: " + l + " bp", sev: "warn" });
-          if (l > hi) anomalies.push({ row: i, msg: "Unusually long: " + l + " bp", sev: "warn" });
-        });
-      }
+      // Lengths differ widely in good files (chromosomes beside a mitochondrial
+      // genome), so only a record without any sequence is worth a mark.
+      var lengthCol = f.parsed.columns.indexOf("length");
+      rows.forEach(function(r, i) {
+        if (r[lengthCol] === 0) anomalies.push({ row: i, msg: "No sequence", sev: "err" });
+      });
     } else if (fmt === "bed") {
       rows.forEach(function(r, i) {
         var start = parseInt(r[1]), end = parseInt(r[2]);
