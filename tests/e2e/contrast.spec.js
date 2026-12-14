@@ -86,10 +86,38 @@ test.describe('Text contrast (WCAG AA)', () => {
     }
   }
 
-  for (const name of ['popup.html', 'help.html']) {
-    test(`${name}`, async ({ page }) => {
-      await page.goto(page_url(name));
+  test('popup.html', async ({ page }) => {
+    await page.goto(page_url('popup.html'));
+    expect(await page.evaluate(lowContrastText)).toEqual([]);
+  });
+
+  // The guide follows the theme chosen in BioPeek, has its own switch, and
+  // shows pictures of the theme it is in. Every section is opened.
+  test('help.html, in both themes', async ({ page }) => {
+    await page.goto(page_url('help.html'));
+    const html = page.locator('html');
+    const picture = page.locator('img[alt="BioPeek landing page"]');
+    const check = async () => {
+      await page.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
       expect(await page.evaluate(lowContrastText)).toEqual([]);
-    });
-  }
+      // Every picture of this theme is there.
+      expect(await page.evaluate(() => Promise.all([...document.images].map((img) => {
+        img.loading = 'eager';
+        return img.decode().then(() => null, () => img.getAttribute('src'));
+      })).then((all) => all.filter(Boolean)))).toEqual([]);
+    };
+    await expect(html).toHaveClass('dark');
+    await expect(picture).toHaveAttribute('src', 'screenshots/landing.webp');
+    await check();
+
+    await page.getByRole('button', { name: 'Light theme' }).click();
+    await expect(html).not.toHaveClass('dark');
+    await expect(picture).toHaveAttribute('src', 'screenshots/landing-light.webp');
+    await check();
+    // The choice is BioPeek's too, and is kept.
+    expect(await page.evaluate(() => localStorage.getItem('theme'))).toBe('light');
+    await page.reload();
+    await expect(html).not.toHaveClass('dark');
+    await expect(page.getByRole('button', { name: 'Dark theme' })).toBeVisible();
+  });
 });
