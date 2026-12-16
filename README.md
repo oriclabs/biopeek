@@ -4,6 +4,14 @@ BioPeek is a private, local-first viewer for common bioinformatics files. It ope
 
 This repository is the source of truth for the BioPeek web app and its Chrome, Edge, and Firefox extensions. Generated browser packages and release ZIPs are intentionally excluded from Git.
 
+## Install as an app
+
+The web app at <https://peek.biolang.dev> can be installed, so it opens in its own window, works offline, and is offered when you open a data file from your file manager.
+
+- **Edge or Chrome on a desktop:** open the web app and choose the install button at the right of the address bar, or the browser menu's *Apps* > *Install this site as an app* (Edge) or *Cast, save and share* > *Install page as app* (Chrome). Afterwards, files such as `.vcf`, `.bam`, `.fasta` or `.gz` can be opened with BioPeek from the file manager's *Open with* menu. A BAM opened together with its `.bai` is paired, as when both are dropped in.
+- **Android (Chrome or Edge):** open the web app, then the browser menu's *Add to Home screen* (or *Install app*).
+- **Firefox on a desktop** cannot install web apps. Use the web app in a tab, or the BioPeek extension for Firefox.
+
 ## Develop
 
 Requirements: Node.js 20 or newer.
@@ -22,6 +30,8 @@ The build writes these unpacked targets:
 - `dist/extension/edge`
 
 Load a browser directory as an unpacked extension, or serve `dist/web` with any static HTTP server. Run `npm run test:e2e` after installing Playwright's Chromium browser.
+
+The web app's PNG icons (192 and 512 px, and a maskable 512 px one) are drawn from `src/web/assets/favicon.svg` by `node scripts/make-icons.mjs`, with the same Playwright Chromium. Run it again after changing the SVG.
 
 ## Source layout
 

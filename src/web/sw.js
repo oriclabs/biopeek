@@ -21,7 +21,10 @@ const SHELL = [
   "views.css?v=__BIOPEEK_BUILD__",
   "manifest.webmanifest",
   "assets/styles.css?v=__BIOPEEK_BUILD__",
-  "assets/favicon.svg"
+  "assets/favicon.svg",
+  "assets/icon-192.png",
+  "assets/icon-512.png",
+  "assets/icon-maskable-512.png"
 ];
 
 // The interpreter (about 5 MB) is fetched only when an expression needs it.

@@ -13,7 +13,25 @@
       "src": "assets/favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "categories": ["science", "productivity", "utilities"],
@@ -33,7 +51,8 @@
         "chemical/x-genbank": [".gb", ".gbk", ".gbff", ".embl"],
         "text/csv": [".csv"],
         "text/tab-separated-values": [".tsv"],
-        "text/plain": [".txt"]
+        "text/plain": [".txt"],
+        "application/gzip": [".gz", ".bgz"]
       }
     }
   ],
