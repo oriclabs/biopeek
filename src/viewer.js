@@ -8803,10 +8803,11 @@
   // Handle files opened via PWA file_handlers
   if ("launchQueue" in window) {
     window.launchQueue.setConsumer(function(params) {
-      params.files.forEach(function(handle) {
-        handle.getFile().then(function(file) {
-          loadFiles([file]);
-        });
+      // All at once, as a drop does: a BAM opened with its .bai is then
+      // paired, and a .gz goes through the same streaming path
+      if (!params.files || !params.files.length) return;
+      Promise.all(params.files.map(function(handle) { return handle.getFile(); })).then(function(list) {
+        loadFiles(list);
       });
     });
   }
