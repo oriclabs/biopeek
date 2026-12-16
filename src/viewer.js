@@ -412,6 +412,14 @@
     };
   }
 
+  // A number when the text is one written the way JavaScript writes it back,
+  // so sorting is by value and exports keep the exact text; else the text
+  // (such as "." for missing).
+  function exactNumber(s) {
+    var n = Number(s);
+    return s !== "" && s !== undefined && String(n) === s ? n : s;
+  }
+
   function parseVcf(text) {
     var rows = [];
     var lines = text.split("\n");
@@ -424,10 +432,22 @@
       if (line.charAt(0) === "#") { headerLine = line.substring(1).split("\t"); continue; }
       var parts = line.split("\t");
       if (parts.length < 8) continue;
-      rows.push([parts[0], parseInt(parts[1]), parts[2] || ".", parts[3], parts[4], parts[5], parts[6], parts[7]]);
+      var row = [parts[0], parseInt(parts[1]), parts[2] || ".", parts[3], parts[4], exactNumber(parts[5]), parts[6], parts[7]];
+      // FORMAT and the samples, kept as written. A record with fewer
+      // columns than the header gets "." for each missing one.
+      var width = headerLine ? headerLine.length : parts.length;
+      for (var c = 8; c < width; c++) row.push(parts[c] === undefined || parts[c] === "" ? "." : parts[c]);
+      rows.push(row);
     }
-    var cols = headerLine ? headerLine.slice(0, 8) : ["CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"];
-    var types = ["str", "num", "str", "seq", "seq", "str", "str", "str"];
+    var siteCols = ["CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"];
+    var cols = headerLine ? headerLine.slice(0, 8) : siteCols.slice();
+    var types = ["str", "num", "str", "seq", "seq", "num", "str", "str"];
+    var width = headerLine ? headerLine.length : rows.reduce(function(m, r) { return Math.max(m, r.length); }, 8);
+    for (var c = 8; c < width; c++) {
+      cols.push(headerLine ? headerLine[c] : (c === 8 ? "FORMAT" : "SAMPLE" + (c - 8)));
+      types.push("str");
+    }
+    rows.forEach(function(r) { while (r.length < width) r.push("."); });
     var v = vcfVariantStats(rows);
     var stats = {
       "Variants": rows.length - v.refOnly, "SNPs": v.snps, "Indels": v.indels, "Other": v.other,
@@ -437,7 +457,11 @@
     if (v.refOnly) stats["No-variant records"] = v.refOnly;
     stats["Meta lines"] = metaLines;
     stats["Chromosomes"] = new Set(rows.map(function(r) { return r[0]; })).size;
-    return { columns: cols, colTypes: types, rows: rows, stats: stats };
+    var samples = cols.slice(9);
+    if (samples.length) stats["Samples"] = samples.length;
+    // vcfColumns: how many of the columns are the file's own (site fields,
+    // FORMAT and samples); columns added later, such as INFO_ ones, come after.
+    return { columns: cols, colTypes: types, rows: rows, stats: stats, vcfColumns: width, vcfSamples: samples };
   }
 
   // BED's relatives share its first three columns: bedGraph adds a value
@@ -518,7 +542,7 @@
       if (!line || line.charAt(0) === "#") continue;
       var parts = line.split("\t");
       if (parts.length < 9) continue;
-      parts[3] = parseInt(parts[3]); parts[4] = parseInt(parts[4]);
+      parts[3] = parseInt(parts[3]); parts[4] = parseInt(parts[4]); parts[5] = exactNumber(parts[5]);
       rows.push(parts.slice(0, 9));
     }
     var featureTypes = {};
@@ -528,7 +552,7 @@
     topFeatures.forEach(function(f) { stats[f[0]] = f[1]; });
     return {
       columns: ["seqid", "source", "type", "start", "end", "score", "strand", "phase", "attributes"],
-      colTypes: ["str", "str", "str", "num", "num", "str", "str", "str", "str"],
+      colTypes: ["str", "str", "str", "num", "num", "num", "str", "str", "str"],
       rows: rows, stats: stats
     };
   }
@@ -1194,6 +1218,140 @@
     return decompressed;
   }
 
+  // A gzip or BGZF file's text, piece by piece: { next(), cancel() }, where
+  // next() gives { text, done, frac } and frac is how far into the
+  // compressed file it has read. Nothing but the current piece is kept.
+  async function openGzText(file) {
+    var first = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
+    if (BamReader.isBgzf(first)) {
+      // bgzip writes many gzip blocks one after another, read one by one
+      var rd = BamReader.blockReader(BamReader.fileSource(file), 0), dec = new TextDecoder();
+      return {
+        next: async function() {
+          var part = await rd.next();
+          if (!part) {
+            if (rd.problem) throw new Error(rd.problem);
+            return { text: dec.decode(), done: true, frac: 1 };
+          }
+          return { text: dec.decode(part.data, { stream: true }), done: false, frac: Math.min(1, rd.pos / file.size) };
+        },
+        cancel: function() { rd.done = true; }
+      };
+    }
+    var read = 0;
+    var counted = file.stream().pipeThrough(new TransformStream({
+      transform: function(chunk, out) { read += chunk.byteLength; out.enqueue(chunk); }
+    }));
+    var reader = counted.pipeThrough(new DecompressionStream("gzip")).pipeThrough(new TextDecoderStream()).getReader();
+    return {
+      next: async function() {
+        var r = await reader.read();
+        return r.done ? { text: "", done: true, frac: 1 } : { text: r.value, done: false, frac: Math.min(1, read / file.size) };
+      },
+      cancel: function() { reader.cancel().catch(function() {}); }
+    };
+  }
+
+
+  // Opens a compressed file: decompresses until there is a preview's worth
+  // of whole records, shows them, then counts the rest of the file in the
+  // background (with progress and a Stop button) without keeping it. A file
+  // smaller than the preview opens whole, as any small file does.
+  async function loadGzStreaming(file) {
+    var name = stripGzExtension(file.name);
+    var fail = function(err) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Decompression failed", "Could not decompress this gzip file in the browser.\n\nError: " + (err && err.message || err) + "\n\nTry decompressing locally:\n  gunzip " + file.name);
+      settled("could not decompress " + file.name);
+    };
+    var src;
+    try { src = await openGzText(file); } catch (e) { fail(e); return; }
+    updateLoadingOverlay("Decompressing...", 20);
+    var text = "", piece = null;
+    try {
+      while (text.length < STREAM_PREVIEW_BYTES) {
+        piece = await src.next();
+        text += piece.text;
+        updateLoadingOverlay("Decompressing... " + Math.round(text.length / 1024 / 1024) + " MB", 20 + Math.round(Math.min(1, text.length / STREAM_PREVIEW_BYTES) * 50));
+        if (piece.done) break;
+      }
+    } catch (e) { fail(e); return; }
+    if (piece && piece.done) {
+      updateLoadingOverlay("Parsing data...", 75);
+      setTimeout(function() { addFile(name, text.length, text, false, null); hideLoadingOverlay(); }, 10);
+      return;
+    }
+    var fmt = detectFormatFromName(name) || detectFormat(name, text);
+    var cut = core.wholeRecordsEnd(text, fmt);
+    var preview = text.slice(0, cut);
+    var counter = core.recordCounter(fmt);
+    counter.add(text);
+    text = null;
+    updateLoadingOverlay("Parsing preview...", 80);
+    var parsed = parseFile(name, preview);
+    validateParsed(parsed, name);
+    parsed._streaming = true;
+    parsed._totalRecords = 0;
+    if (parsed.stats) parsed.stats["Compressed size"] = formatBytes(file.size);
+    var entry = {
+      name: name, size: file.size, text: null, rawPreview: preview.substring(0, 500000), parsed: parsed,
+      truncated: true, fileRef: file, _gz: true, _fullText: null,
+      _previewLines: parsed.rows.length, _totalLines: null,
+      _scan: { state: "counting", frac: 0, cancel: src.cancel }
+    };
+    preview = null;
+    files.push(entry);
+    dropZone.style.display = "none";
+    workspace.classList.add("active");
+    activeTab = files.length - 1;
+    renderTabs();
+    updateToolbar();
+    hideLoadingOverlay();
+    renderView();
+    updateFooter(entry);
+    settled(null);
+    // The rest of the file: counted, not kept
+    var last = 0;
+    try {
+      while (entry._scan.state === "counting") {
+        piece = await src.next();
+        counter.add(piece.text);
+        entry._scan.frac = piece.frac;
+        if (piece.done) break;
+        if (Date.now() - last > 100) {
+          // Let the page paint and take clicks (Stop counting) between pieces
+          last = Date.now(); showScanStatus(entry);
+          await new Promise(function(r) { setTimeout(r, 0); });
+        }
+      }
+    } catch (e) {
+      if (entry._scan.state === "counting") { entry._scan.state = "failed"; entry._scan.problem = e && e.message || String(e); }
+    }
+    if (entry._scan.state === "counting") {
+      entry._scan.state = "done";
+      parsed._totalRecords = counter.end();
+    } else {
+      parsed._totalRecords = 0;
+      entry._scan.atLeast = counter.count();
+    }
+    entry._scan.cancel = null;
+    if (files[activeTab] === entry) { updateToolbar(); renderView(); updateFooter(entry); }
+  }
+
+  // The line under the preview banner while a compressed file is counted.
+  function scanStatusText(entry) {
+    var s = entry._scan, n = entry.parsed.rows.length.toLocaleString();
+    if (!s) return "";
+    if (s.state === "counting") return "Showing the first " + n + " records. Counting the rest of the file... " + Math.round(s.frac * 100) + "%";
+    if (s.state === "stopped") return "Showing the first " + n + " records. Counting stopped at " + Math.round(s.frac * 100) + "% of the file: at least " + (s.atLeast || 0).toLocaleString() + " records.";
+    if (s.state === "failed") return "Showing the first " + n + " records. The rest of the file could not be read: " + s.problem;
+    return "";
+  }
+  function showScanStatus(entry) {
+    var el = document.getElementById("vw-scan-status");
+    if (el && files[activeTab] === entry) el.textContent = scanStatusText(entry);
+  }
+
   function stripGzExtension(name) {
     return name.replace(/\.(gz|bgz)$/i, "");
   }
@@ -1211,42 +1369,19 @@
 
   // Count records by scanning file in chunks (memory-efficient)
   function streamCount(file, format, onProgress, onDone) {
-    var count = 0;
     var pos = 0;
     var fileSize = file.size;
-    var tail = "";
-    var lineInRecord = 0;
-    var headerRow = null;
+    var counter = core.recordCounter(format);
 
     function nextChunk() {
       if (pos >= fileSize) {
-        onDone({ totalRecords: count, headerRow: headerRow, format: format });
+        onDone({ totalRecords: counter.end(), headerRow: counter.headerRow(), format: format });
         return;
       }
       var end = Math.min(pos + STREAM_CHUNK, fileSize);
       var reader = new FileReader();
       reader.onload = function() {
-        var text = tail + reader.result;
-        tail = "";
-        var lines = text.split("\n");
-        if (text.charAt(text.length - 1) !== "\n" && end < fileSize) {
-          tail = lines.pop();
-        }
-        for (var i = 0; i < lines.length; i++) {
-          var line = lines[i];
-          if (format === "fasta") {
-            if (line.charAt(0) === ">") count++;
-          } else if (format === "fastq") {
-            if (lineInRecord === 0 && line.charAt(0) === "@") count++;
-            lineInRecord = (lineInRecord + 1) % 4;
-          } else {
-            if (line.charAt(0) === "#" || (!headerRow && count === 0 && /^[a-zA-Z]/.test(line))) {
-              if (!headerRow) headerRow = line;
-            } else if (line.trim()) {
-              count++;
-            }
-          }
-        }
+        counter.add(reader.result);
         pos = end;
         onProgress(Math.round(pos / fileSize * 100));
         setTimeout(nextChunk, 0);
@@ -1316,24 +1451,10 @@
           return;
         }
 
-        // Gzipped file — read entire file as ArrayBuffer, decompress in browser
+        // Gzipped file: decompressed as it is read; the first records show
+        // at once and the rest is counted in the background
         if (check.gzipped) {
-          var gzReader = new FileReader();
-          updateLoadingOverlay("Reading compressed file...", 20);
-          gzReader.onprogress = function(e) { if (e.lengthComputable) updateLoadingOverlay("Reading... " + Math.round(e.loaded / 1024 / 1024) + " MB", 15 + Math.round(e.loaded / e.total * 25)); };
-          gzReader.onload = function() {
-            updateLoadingOverlay("Decompressing...", 50);
-            decompressGz(gzReader.result).then(function(text) {
-              var decompName = stripGzExtension(file.name);
-              var decompSize = text.length;
-              updateLoadingOverlay("Parsing data...", 75);
-              setTimeout(function() { addFile(decompName, decompSize, text, false, null); hideLoadingOverlay(); }, 10);
-            }).catch(function(err) {
-              hideLoadingOverlay();
-              showFileError(file.name, "Decompression failed", "Could not decompress this gzip file in the browser.\n\nError: " + (err.message || err) + "\n\nTry decompressing locally:\n  gunzip " + file.name);
-            });
-          };
-          gzReader.readAsArrayBuffer(file);
+          loadGzStreaming(file);
           return;
         }
 
@@ -2325,8 +2446,26 @@
         "font-family:var(--vw-sans);font-size:13px;color:var(--vw-cyan);";
       var totalRecs = f.parsed._totalRecords || 0;
       var loadedRecs = f.parsed.rows.length;
-      sBanner.innerHTML = '<span>&#9889; Showing ' + loadedRecs.toLocaleString() + ' of ' + totalRecs.toLocaleString() +
-        ' total records (preview mode). Load all records to enable full sort/filter.</span>';
+      if (f._scan && f._scan.state !== "done") {
+        sBanner.innerHTML = '<span id="vw-scan-status"></span>';
+        sBanner.firstChild.textContent = scanStatusText(f);
+        if (f._scan.state === "counting") {
+          var stopBtn = document.createElement("button");
+          stopBtn.className = "vw-tbtn";
+          stopBtn.id = "vw-scan-stop";
+          stopBtn.textContent = "Stop counting";
+          stopBtn.addEventListener("click", function() {
+            var entry = f;
+            if (!entry._scan || entry._scan.state !== "counting") return;
+            entry._scan.state = "stopped";
+            if (entry._scan.cancel) entry._scan.cancel();
+          });
+          sBanner.appendChild(stopBtn);
+        }
+      } else {
+        sBanner.innerHTML = '<span>&#9889; Showing ' + loadedRecs.toLocaleString() + ' of ' + totalRecs.toLocaleString() +
+          ' total records (preview mode). Load all records to enable full sort/filter.</span>';
+      }
       var loadAllBtn = document.createElement("button");
       loadAllBtn.className = "vw-tbtn";
       loadAllBtn.style.cssText = "margin-left:12px;padding:4px 14px;border-radius:6px;border:1px solid var(--vw-cyan);" +
@@ -2338,6 +2477,29 @@
         if (!entry || !entry.fileRef) return;
         showLoadingOverlay(entry.name, entry.size);
         updateLoadingOverlay("Reading full file...", 20);
+        if (entry._gz) {
+          // All of it, as asked: decompressed whole, then parsed
+          if (entry._scan && entry._scan.cancel) { entry._scan.state = "stopped"; entry._scan.cancel(); }
+          entry.fileRef.arrayBuffer().then(decompressGz).then(function(text) {
+            if (activeTab !== idx) { hideLoadingOverlay(); return; }
+            var fullParsed = parseFile(entry.name, text);
+            validateParsed(fullParsed, entry.name);
+            entry.parsed = fullParsed;
+            entry.truncated = false;
+            entry._loadedInFull = true;
+            entry._scan = null;
+            entry.text = text.length <= 10 * 1024 * 1024 ? text : null;
+            entry.rawPreview = text.substring(0, 500000);
+            hideLoadingOverlay();
+            _cachedFile = null; _cachedAll = null; _filterCache = null;
+            heatmapCols = {};
+            renderTabs(); updateToolbar(); renderView(); updateFooter(entry);
+          }).catch(function(err) {
+            hideLoadingOverlay();
+            showToast("Could not load the whole file: " + (err && err.message || err));
+          });
+          return;
+        }
         var reader = new FileReader();
         reader.onload = function() {
           if (activeTab !== idx) { hideLoadingOverlay(); return; }
@@ -2705,23 +2867,17 @@
     });
     actions.appendChild(statsBtn);
 
-    // IGV/UCSC link for genomic columns
-    var colNameLower = colName.toLowerCase();
-    if (colNameLower === "chrom" || colNameLower === "chr" || colNameLower === "#chrom") {
+    // UCSC link for the sequence-name column: to the first record's place
+    var genomic = ["vcf", "bed", "gff", "sam"].indexOf(f.parsed.format) >= 0;
+    var nameCol = { vcf: 0, bed: 0, gff: 0, sam: 2 }[f.parsed.format];
+    if ((genomic && colIndex === nameCol) || (!genomic && /^(#?chrom|chr|seqname|seqid)$/i.test(colName))) {
       var ucscBtn = document.createElement("button");
       ucscBtn.textContent = "UCSC Browser";
       ucscBtn.style.cssText = "background:none;border:1px solid var(--vw-border);border-radius:4px;padding:2px 8px;color:var(--vw-cyan);cursor:pointer;font-size:12px;";
       ucscBtn.addEventListener("click", function() {
-        var row = f.parsed.rows[0];
-        if (row) {
-          var chromVal = row[colIndex];
-          var posIdx = f.parsed.columns.findIndex(function(c) { return /^(pos|start|chromstart)/i.test(c); });
-          var pos = posIdx >= 0 ? row[posIdx] : 1;
-          var endIdx = f.parsed.columns.findIndex(function(c) { return /^(end|chromend)/i.test(c); });
-          var endPos = endIdx >= 0 ? row[endIdx] : parseInt(pos) + 1000;
-          window.open("https://genome.ucsc.edu/cgi-bin/hgTracks?db=hg38&position=" + chromVal + ":" + pos + "-" + endPos, "_blank");
-        }
         drop.remove();
+        var row = f.parsed.rows[0];
+        if (row) openGenomeLink(f, "ucsc", recordSpan(f, row));
       });
       actions.appendChild(ucscBtn);
     }
@@ -2940,6 +3096,12 @@
       if (hasFilter) th.style.borderBottom = "2px solid var(--vw-green)";
       if (f.parsed.colTypes[ci] === "num") th.classList.add("num-col");
       th.title = "Click: sort | ▼ icon: filter | Double-click: column details";
+      // A VCF's site fields end at INFO; FORMAT and the samples are per sample.
+      if (vcfSampleStart(f) === ci) th.classList.add("vw-sample-start");
+      if (f.parsed.format === "vcf" && ci >= 8 && ci < (f.parsed.vcfColumns || 8)) {
+        th.classList.add("vw-sample-col");
+        th.title = (ci === 8 ? "Sample-level keys (FORMAT)" : "Sample " + col + ": its values for the FORMAT keys") + "\n" + th.title;
+      }
       th.addEventListener("click", function(e) {
         if (e.target.classList.contains("col-resizer")) return;
         if (e.target.closest && e.target.closest(".col-filter-icon")) return;
@@ -3106,41 +3268,8 @@
     if (!f.parsed._anomalyCache) f.parsed._anomalyCache = detectAnomalies(f);
     f.parsed._anomalyCache.forEach(function(a) { anomalySet[a.row] = a; });
 
-    // Sort — Feature 7: Multi-column sort
-    if (sortCols.length > 0) {
-      rows = rows.slice().sort(function(a, b) {
-        for (var si = 0; si < sortCols.length; si++) {
-          var sc = sortCols[si];
-          var va = a.row[sc.col], vb = b.row[sc.col];
-          var cmp = 0;
-          if (typeof va === "number" && typeof vb === "number") cmp = va - vb;
-          else cmp = String(va).localeCompare(String(vb));
-          if (cmp !== 0) return sc.asc ? cmp : -cmp;
-        }
-        return 0;
-      });
-    } else if (sortCol >= 0) {
-      rows = rows.slice().sort(function(a, b) {
-        var va = a.row[sortCol], vb = b.row[sortCol];
-        if (typeof va === "number" && typeof vb === "number") return sortAsc ? va - vb : vb - va;
-        va = String(va); vb = String(vb);
-        return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
-      });
-    }
-
-    // Sort by group column first if grouping is active
-    if (groupByCol >= 0 && groupByCol < f.parsed.columns.length) {
-      rows = rows.slice().sort(function(a, b) {
-        var ga = String(a.row[groupByCol]), gb = String(b.row[groupByCol]);
-        if (ga !== gb) return ga.localeCompare(gb);
-        if (sortCol >= 0) {
-          var va = a.row[sortCol], vb = b.row[sortCol];
-          if (typeof va === "number" && typeof vb === "number") return sortAsc ? va - vb : vb - va;
-          return sortAsc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
-        }
-        return 0;
-      });
-    }
+    // Sorted as the view says: grouping first, then the sort columns.
+    rows = core.sortView(describeView(f), rows);
 
     // Column name lookup for format-specific coloring
     var colIdx = {};
@@ -3266,8 +3395,10 @@
       if (!showRowNumbers) numTd.style.display = "none";
       row.appendChild(numTd);
 
+      var sampleStart = vcfSampleStart(f);
       for (var ci = 0; ci < f.parsed.columns.length; ci++) {
         var td = document.createElement("td");
+        if (ci === sampleStart) td.classList.add("vw-sample-start");
         var val = item.row[ci];
         var colType = f.parsed.colTypes[ci];
         var colName = f.parsed.columns[ci];
@@ -5392,19 +5523,11 @@
       }
     }
 
-    // UCSC Genome Browser link for genomic-coordinate formats
-    if (f.parsed.format === "vcf" || f.parsed.format === "bed" || f.parsed.format === "gff" || f.parsed.format === "sam") {
-      var chromIdx = f.parsed.columns.findIndex(function(c) { return /^(chrom|#chrom|chr|seqname|rname)/i.test(c); });
-      var posIdx = f.parsed.columns.findIndex(function(c) { return /^(pos|start|chromstart)/i.test(c); });
-      if (chromIdx >= 0 && posIdx >= 0) {
-        var ucscChrom = String(rowData[chromIdx]);
-        var ucscPos = parseInt(rowData[posIdx]) || 1;
-        var endIdx = f.parsed.columns.findIndex(function(c) { return /^(end|chromend)/i.test(c); });
-        var ucscEnd = endIdx >= 0 ? parseInt(rowData[endIdx]) || ucscPos + 100 : ucscPos + 100;
-        items.push({ label: "Open in UCSC Browser", key: "", action: function() {
-          window.open("https://genome.ucsc.edu/cgi-bin/hgTracks?db=hg38&position=" + ucscChrom + ":" + ucscPos + "-" + ucscEnd, "_blank");
-        }});
-      }
+    // Genome browser links, on the file's own assembly
+    var linkSpan = recordSpan(f, rowData);
+    if (linkSpan) {
+      items.push({ label: "Open in UCSC Browser", key: "", action: function() { openGenomeLink(f, "ucsc", linkSpan); } });
+      items.push({ label: "View in Ensembl", key: "", action: function() { openGenomeLink(f, "ensembl", linkSpan); } });
     }
 
     // Feature 13: dbSNP Lookup for rs IDs in VCF
@@ -5419,21 +5542,6 @@
       items.push({ label: "GeneCards: " + cellVal, key: "", action: function() {
         window.open("https://www.genecards.org/cgi-bin/carddisp.pl?gene=" + encodeURIComponent(cellVal), "_blank");
       }});
-    }
-
-    // Feature 15: Ensembl Region Link for genomic formats
-    if (f.parsed.format === "vcf" || f.parsed.format === "bed" || f.parsed.format === "gff" || f.parsed.format === "sam") {
-      var ensChromIdx = f.parsed.columns.findIndex(function(c) { return /^(chrom|#chrom|chr|seqname|seqid|rname)/i.test(c); });
-      var ensPosIdx = f.parsed.columns.findIndex(function(c) { return /^(pos|start|chromstart)/i.test(c); });
-      if (ensChromIdx >= 0 && ensPosIdx >= 0) {
-        var ensChrom = String(rowData[ensChromIdx]).replace(/^chr/i, "");
-        var ensStart = parseInt(rowData[ensPosIdx]) || 1;
-        var ensEndIdx = f.parsed.columns.findIndex(function(c) { return /^(end|chromend)/i.test(c); });
-        var ensEnd = ensEndIdx >= 0 ? (parseInt(rowData[ensEndIdx]) || ensStart + 100) : ensStart + 100;
-        items.push({ label: "View in Ensembl", key: "", action: function() {
-          window.open("https://ensembl.org/Homo_sapiens/Location/View?r=" + ensChrom + ":" + ensStart + "-" + ensEnd, "_blank");
-        }});
-      }
     }
 
     // Copy as BED interval for VCF rows
@@ -5793,6 +5901,55 @@
     return regionFilter;
   }
 
+  // The view of a file as one description: what the table filters, sorts
+  // and hides. The table, and the BioLang it copies, both come from it.
+  function describeView(f) {
+    var filters = Object.keys(colFilters).map(function(k) {
+      return { col: Number(k), values: Array.from(colFilters[k]) };
+    }).sort(function(a, b) { return a.col - b.col; });
+    var sort = [];
+    if (groupByCol >= 0 && groupByCol < f.parsed.columns.length) sort.push({ col: groupByCol, asc: true });
+    var keys = sortCols.length ? sortCols : (sortCol >= 0 ? [{ col: sortCol, asc: sortAsc }] : []);
+    keys.forEach(function(k) { if (k.col !== groupByCol) sort.push({ col: k.col, asc: k.asc }); });
+    var hidden = hiddenCols[activeTab] ? Array.from(hiddenCols[activeTab]) : [];
+    var picked = pickedOf(f);
+    return {
+      format: f.parsed.format, subtype: f.parsed.subtype || null, file: f.name,
+      columns: f.parsed.columns, colTypes: f.parsed.colTypes,
+      filters: filters, region: Object.keys(colFilters).length ? activeRegionFilter() : null,
+      search: { term: searchTerm || "", regex: !!regexSearch }, motif: motifTerm || "",
+      sort: sort, hidden: hidden,
+      picked: picked ? picked.mask : null,
+      bookmarks: bookmarkFilterActive && bookmarkedRows[activeTab] && bookmarkedRows[activeTab].size ? bookmarkedRows[activeTab] : null
+    };
+  }
+
+  // Read and set the open file's view, for tests and saved sessions.
+  window.BioPeekView = {
+    describe: function() { var f = files[activeTab]; return f ? describeView(f) : null; },
+    // The record numbers (0-based) the table shows, in its order.
+    shown: function() { var f = files[activeTab]; return f ? core.sortView(describeView(f), getFilteredRows(f)).map(function(it) { return it.idx; }) : []; },
+    code: function() { var f = files[activeTab]; return f ? core.bioLangFromView(describeView(f)) : null; },
+    // The given records' cells in the given columns, as text.
+    cells: function(idxs, cols) {
+      var f = files[activeTab];
+      return f ? idxs.map(function(i) { return cols.map(function(c) { return String(f.parsed.rows[i][c]); }); }) : [];
+    },
+    // { filters: [{col, values}], region: {col, name, start, end}, search, regex, sort: [{col, asc}], groupBy }
+    apply: function(v) {
+      colFilters = {};
+      (v.filters || []).forEach(function(fl) { colFilters[fl.col] = new Set(fl.values.map(String)); });
+      regionFilter = null;
+      if (v.region) { colFilters[v.region.col] = new Set([v.region.name]); regionFilter = v.region; }
+      searchTerm = v.search || ""; regexSearch = !!v.regex;
+      sortCols = (v.sort || []).map(function(k) { return { col: k.col, asc: k.asc }; });
+      sortCol = sortCols.length ? sortCols[0].col : -1; sortAsc = sortCols.length ? sortCols[0].asc : true;
+      groupByCol = v.groupBy === undefined ? -1 : v.groupBy;
+      currentPage = 0; _filterCache = null; _filterKey = "";
+      renderView();
+    }
+  };
+
   var _filterCache = null, _filterKey = "";
   function getFilteredRows(f) {
     // Cache key: avoid recomputing when called multiple times per render
@@ -5800,63 +5957,7 @@
     var key = activeTab + "|" + searchTerm + "|" + motifTerm + "|" + cfKey + "|" + f.parsed.rows.length + "|rx:" + regexSearch + "|bf:" + bookmarkFilterActive + "|pick:" + (pickedOf(f) ? f.picked.id : "");
     if (_filterCache && _filterKey === key) return _filterCache;
 
-    var rows = getAllWrapped(f);
-    if (pickedOf(f)) rows = rows.filter(function(item) { return f.picked.mask[item.idx] === 1; });
-    // Apply column filters, and the region asked for, if any
-    var hasColFilters = Object.keys(colFilters).length > 0;
-    if (hasColFilters) {
-      var region = activeRegionFilter();
-      rows = rows.filter(function(item) {
-        if (region) {
-          var at = core.rowSpan(f.parsed.format, item.row);
-          if (!at || at.start > region.end || at.end < region.start) return false;
-        }
-        for (var ci in colFilters) {
-          if (!colFilters[ci].has(String(item.row[ci]))) return false;
-        }
-        return true;
-      });
-    }
-    // Motif filter on sequence columns
-    if (motifTerm && motifTerm.length > 0) {
-      try {
-        var motifRe = new RegExp(motifTerm, "i");
-        var ff = files[activeTab];
-        var seqCols = ff ? ff.parsed.colTypes.map(function(t, i) { return isSeqType(t) ? i : -1; }).filter(function(i) { return i >= 0; }) : [];
-        if (seqCols.length > 0) {
-          rows = rows.filter(function(item) {
-            return seqCols.some(function(ci) {
-              return motifRe.test(String(item.row[ci]));
-            });
-          });
-        }
-      } catch (e) { /* invalid regex — skip filter */ }
-    }
-    if (searchTerm) {
-      if (regexSearch) {
-        // Feature 16: Regex search mode
-        try {
-          var searchRe = new RegExp(searchTerm, "i");
-          rows = rows.filter(function(item) {
-            return item.row.some(function(cell) {
-              return searchRe.test(String(cell));
-            });
-          });
-        } catch (e) { /* invalid regex — skip filter */ }
-      } else {
-        var term = searchTerm.toLowerCase();
-        rows = rows.filter(function(item) {
-          return item.row.some(function(cell) {
-            return String(cell).toLowerCase().indexOf(term) !== -1;
-          });
-        });
-      }
-    }
-    // Feature 17: Bookmark filter — show only starred rows
-    if (bookmarkFilterActive && bookmarkedRows[activeTab] && bookmarkedRows[activeTab].size > 0) {
-      var bms = bookmarkedRows[activeTab];
-      rows = rows.filter(function(item) { return bms.has(item.idx); });
-    }
+    var rows = core.filterView(describeView(f), getAllWrapped(f));
     _filterCache = rows;
     _filterKey = key;
     return rows;
@@ -6022,6 +6123,71 @@
   // ── Row detail panel ──
   var detailPanel = null;
 
+  // ── Genome browser links ───────────────────────────────────────
+  // A record's place, 1-based and closed: BED's 0-based start is moved on
+  // by one; VCF, GFF and SAM are 1-based already. A CSV or TSV with
+  // chrom/start/end columns is read as 1-based, which the link says.
+  function recordSpan(f, row) {
+    var fmt = f.parsed.format;
+    if (["vcf", "bed", "gff", "sam"].indexOf(fmt) >= 0) return core.rowSpan(fmt, row);
+    var cols = f.parsed.columns;
+    var ci = cols.findIndex(function(c) { return /^(#?chrom|chr|seqname|seqid)$/i.test(c); });
+    var si = cols.findIndex(function(c) { return /^(pos|position|start|chromstart)$/i.test(c); });
+    if (ci < 0 || si < 0) return null;
+    var ei = cols.findIndex(function(c) { return /^(end|chromend|stop)$/i.test(c); });
+    var start = Number(row[si]), end = ei >= 0 ? Number(row[ei]) : start;
+    return isFinite(start) ? { name: String(row[ci]), start: start, end: isFinite(end) ? end : start, assumed: true } : null;
+  }
+
+  // The assembly the file states (as the tracks view reads it), or the one
+  // chosen for this file; null when neither.
+  function fileAssembly(f) {
+    if (f.assemblyChoice) return f.assemblyChoice;
+    var header = f.parsed.format === "sam" ? f.parsed.headerText : (f.text || f.rawPreview || "").slice(0, 500000);
+    var named = typeof Tracks !== "undefined" && Tracks.statedReference ? Tracks.statedReference(f.parsed.format, header).assembly : "";
+    var a = core.assemblyFromName(named);
+    return a ? a.key : null;
+  }
+
+  function openGenomeLink(f, site, span) {
+    if (!span) { showToast("This record has no place on the genome"); return; }
+    var key = fileAssembly(f);
+    if (!key) {
+      askAssembly(f, function(chosen) { f.assemblyChoice = chosen; openGenomeLink(f, site, span); });
+      return;
+    }
+    var link = core.genomeLink(site, key, span);
+    if (!link.url) { showToast("No link: " + link.why); return; }
+    if (span.assumed) showToast("Start read as 1-based (the file does not say)");
+    window.open(link.url, "_blank", "noopener");
+  }
+
+  // The file does not say its assembly: ask, once per file.
+  function askAssembly(f, done) {
+    var d = document.createElement("dialog");
+    d.className = "vw-about vw-assembly-ask";
+    d.setAttribute("aria-labelledby", "vw-asm-title");
+    d.innerHTML = '<h2 id="vw-asm-title">Which assembly is this file on?</h2>' +
+      '<p>' + escapeHtml(f.displayName || f.name) + ' does not say. A link to the wrong assembly shows the wrong place, so choose the one the file was made on.</p>' +
+      '<form method="dialog"><label for="vw-asm-pick">Assembly</label> <select id="vw-asm-pick"></select>' +
+      '<p><button class="vw-tbtn" value="ok" autofocus>Open link</button> <button class="vw-tbtn" value="cancel">Cancel</button></p></form>';
+    var sel = d.querySelector("select");
+    core.ASSEMBLIES.forEach(function(a) {
+      var o = document.createElement("option");
+      o.value = a.key;
+      o.textContent = a.label;
+      sel.appendChild(o);
+    });
+    d.addEventListener("close", function() {
+      var ok = d.returnValue === "ok";
+      var chosen = sel.value;
+      d.remove();
+      if (ok) done(chosen);
+    });
+    document.body.appendChild(d);
+    d.showModal();
+  }
+
   function showDetailPanel(f, rowIdx) {
     closeDetailPanel();
     var row = f.parsed.rows[rowIdx];
@@ -6065,7 +6231,12 @@
     var body = document.createElement("div");
     body.className = "vw-detail-body";
 
+    var vcfSampleCols = f.parsed.format === "vcf" ? vcfSampleColumns(f) : [];
+    if (vcfSampleCols.length) body.appendChild(detailHeading("Site", "The variant itself, the same for every sample"));
+
     f.parsed.columns.forEach(function(col, ci) {
+      // FORMAT and the samples are shown, decoded, in the Samples section.
+      if (vcfSampleCols.length && ci >= 8 && ci < f.parsed.vcfColumns) return;
       var dr = document.createElement("div");
       dr.className = "vw-detail-row";
       var label = document.createElement("div");
@@ -6143,8 +6314,79 @@
       }
     }
 
+    if (vcfSampleCols.length) appendVcfSamples(f, row, body, vcfSampleCols);
+
     detailPanel.appendChild(body);
     document.body.appendChild(detailPanel);
+  }
+
+  // ── VCF samples ────────────────────────────────────────────────
+  // The index of FORMAT when the VCF has samples, else -1.
+  function vcfSampleStart(f) {
+    return f.parsed.format === "vcf" && (f.parsed.vcfColumns || 8) > 9 && f.parsed.columns[8] === "FORMAT" ? 8 : -1;
+  }
+  // The column indexes of the samples.
+  function vcfSampleColumns(f) {
+    if (vcfSampleStart(f) < 0) return [];
+    var out = [];
+    for (var c = 9; c < f.parsed.vcfColumns; c++) out.push(c);
+    return out;
+  }
+  function detailHeading(text, hint) {
+    var h = document.createElement("div");
+    h.className = "vw-detail-row vw-detail-section";
+    h.innerHTML = '<div class="vw-detail-label">' + escapeHtml(text) + '</div><div class="vw-detail-value">' + escapeHtml(hint || "") + '</div>';
+    return h;
+  }
+  // The chosen sample's GT, DP, GQ and AD, decoded, and the raw values of
+  // every key. The choice is kept per file, so Prev/Next stay on that sample.
+  function appendVcfSamples(f, row, body, sampleCols) {
+    var chosen = sampleCols.indexOf(f.vcfSample) >= 0 ? f.vcfSample : sampleCols[0];
+    f.vcfSample = chosen;
+    body.appendChild(detailHeading("Samples", sampleCols.length + (sampleCols.length === 1 ? " sample" : " samples") + "; FORMAT " + row[8]));
+    var pick = document.createElement("div");
+    pick.className = "vw-detail-row";
+    var label = document.createElement("label");
+    label.className = "vw-detail-label";
+    label.textContent = "Sample";
+    label.htmlFor = "vw-vcf-sample";
+    var sel = document.createElement("select");
+    sel.id = "vw-vcf-sample";
+    sel.className = "vw-vcf-sample";
+    sampleCols.forEach(function(c) {
+      var o = document.createElement("option");
+      o.value = String(c);
+      o.textContent = f.parsed.columns[c];
+      if (c === chosen) o.selected = true;
+      sel.appendChild(o);
+    });
+    var wrap = document.createElement("div");
+    wrap.className = "vw-detail-value";
+    wrap.appendChild(sel);
+    pick.appendChild(label);
+    pick.appendChild(wrap);
+    body.appendChild(pick);
+    var decoded = document.createElement("div");
+    decoded.className = "vw-vcf-sample-fields";
+    body.appendChild(decoded);
+    function show(c) {
+      var s = core.vcfSampleSummary(row, f.parsed.columns, c);
+      decoded.innerHTML = "";
+      if (!s) return;
+      var shown = [["GT", s.GT, "Genotype"], ["DP", s.DP, "Read depth"], ["GQ", s.GQ, "Genotype quality"], ["AD", s.AD, "Reads per allele"]];
+      Object.keys(s.fields).forEach(function(k) {
+        if (["GT", "DP", "GQ", "AD"].indexOf(k) < 0) shown.push([k, s.fields[k], ""]);
+      });
+      shown.forEach(function(e) {
+        var dr = document.createElement("div");
+        dr.className = "vw-detail-row";
+        dr.dataset.key = e[0];
+        dr.innerHTML = '<div class="vw-detail-label" title="' + escapeHtml(e[2]) + '">' + escapeHtml(e[0]) + '</div><div class="vw-detail-value">' + escapeHtml(e[1]) + '</div>';
+        decoded.appendChild(dr);
+      });
+    }
+    sel.addEventListener("change", function() { f.vcfSample = Number(sel.value); show(f.vcfSample); });
+    show(chosen);
   }
 
   function closeDetailPanel() {
@@ -6226,8 +6468,10 @@
       mime = "text/plain";
       ext = ".sam";
     } else if (format === "vcf" && f.parsed.format === "vcf") {
-      var lines = ["#" + f.parsed.columns.join("\t")];
-      rows.forEach(function(item) { lines.push(item.row.join("\t")); });
+      // Only the file's own columns: an expanded INFO_ column is not a sample.
+      var vcfWidth = f.parsed.vcfColumns || 8;
+      var lines = ["#" + f.parsed.columns.slice(0, vcfWidth).join("\t")];
+      rows.forEach(function(item) { lines.push(item.row.slice(0, vcfWidth).join("\t")); });
       text = lines.join("\n");
       mime = "text/plain";
       ext = ".vcf";
@@ -9242,26 +9486,7 @@
     if (colIdx < 0 || colIdx >= f.parsed.columns.length) return;
 
     // Get actual row index from filtered/sorted/paged rows
-    var rows = getFilteredRows(f);
-    if (sortCols.length > 0) {
-      rows = rows.slice().sort(function(a, b) {
-        for (var si = 0; si < sortCols.length; si++) {
-          var sc = sortCols[si];
-          var va = a.row[sc.col], vb = b.row[sc.col];
-          var cmp = 0;
-          if (typeof va === "number" && typeof vb === "number") cmp = va - vb;
-          else cmp = String(va).localeCompare(String(vb));
-          if (cmp !== 0) return sc.asc ? cmp : -cmp;
-        }
-        return 0;
-      });
-    } else if (sortCol >= 0) {
-      rows = rows.slice().sort(function(a, b) {
-        var va = a.row[sortCol], vb = b.row[sortCol];
-        if (typeof va === "number" && typeof vb === "number") return sortAsc ? va - vb : vb - va;
-        return sortAsc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
-      });
-    }
+    var rows = core.sortView(describeView(f), getFilteredRows(f));
     var pageStart = currentPage * pageSize;
     var actualIdx = pageStart + rowVisIdx;
     if (actualIdx >= rows.length) return;
@@ -10951,81 +11176,9 @@
 
   // ── Feature: Copy as BioLang Button ─────────────────────────────
   (function() {
-    function formatToReadFn(format, name) {
-      var map = {
-        vcf: "read_vcf", csv: "read_csv", tsv: "read_tsv",
-        fasta: "read_fasta", fastq: "read_fastq",
-        bed: "read_bed", gff: "read_gff", sam: "read_sam"
-      };
-      return (map[format] || "read_csv") + '("' + name + '")';
-    }
-
+    // The code comes from the same description of the view as the table.
     function generateBioLangSnippet(f) {
-      var lines = [];
-      lines.push("let data = " + formatToReadFn(f.parsed.format, f.name));
-
-      // Collect for stream formats
-      if (f.parsed.format === "fasta" || f.parsed.format === "fastq") {
-        lines.push("  |> collect()");
-      }
-
-      // Column filters -> filter pipes
-      var cols = f.parsed.columns;
-      for (var ci in colFilters) {
-        if (!colFilters.hasOwnProperty(ci)) continue;
-        var colName = cols[ci] || ("col" + ci);
-        var allowed = Array.from(colFilters[ci]);
-        if (allowed.length === 1) {
-          var val = allowed[0];
-          if (!isNaN(val) && val !== "") {
-            lines.push('  |> filter(|r| r.' + colName + ' == ' + val + ')');
-          } else {
-            lines.push('  |> filter(|r| r.' + colName + ' == "' + val.replace(/"/g, '\\"') + '")');
-          }
-        } else if (allowed.length <= 5) {
-          var vals = allowed.map(function(v) {
-            return !isNaN(v) && v !== "" ? v : '"' + v.replace(/"/g, '\\"') + '"';
-          });
-          lines.push('  |> filter(|r| [' + vals.join(", ") + '] |> contains(r.' + colName + '))');
-        }
-      }
-
-      // Search term -> filter pipe
-      if (searchTerm) {
-        lines.push('  |> filter(|r| str(r) |> contains("' + searchTerm.replace(/"/g, '\\"') + '"))');
-      }
-
-      // Sort -> sort_by pipe
-      if (sortCols.length > 0) {
-        var sc = sortCols[0];
-        var sName = cols[sc.col] || ("col" + sc.col);
-        if (sc.asc) {
-          lines.push('  |> sort_by(|a, b| a.' + sName + ' - b.' + sName + ')');
-        } else {
-          lines.push('  |> sort_by(|a, b| b.' + sName + ' - a.' + sName + ')');
-        }
-      } else if (sortCol >= 0) {
-        var sName = cols[sortCol] || ("col" + sortCol);
-        if (sortAsc) {
-          lines.push('  |> sort_by(|a, b| a.' + sName + ' - b.' + sName + ')');
-        } else {
-          lines.push('  |> sort_by(|a, b| b.' + sName + ' - a.' + sName + ')');
-        }
-      }
-
-      // Hidden columns -> select (show only visible)
-      var hidden = hiddenCols[activeTab];
-      if (hidden && hidden.size > 0) {
-        var visible = [];
-        for (var i = 0; i < cols.length; i++) {
-          if (!hidden.has(i)) visible.push('"' + cols[i] + '"');
-        }
-        if (visible.length > 0 && visible.length < cols.length) {
-          lines.push('  |> select(' + visible.join(", ") + ')');
-        }
-      }
-
-      return lines.join("\n");
+      return core.bioLangFromView(describeView(f));
     }
 
     var rightGroup = document.querySelector("#vw-toolbar > div:last-child");
@@ -11039,11 +11192,15 @@
     blBtn.addEventListener("click", function() {
       var f = files[activeTab];
       if (!f) { showToast("No file open"); return; }
-      var code = generateBioLangSnippet(f);
-      navigator.clipboard.writeText(code).then(function() {
-        showToast("BioLang code copied to clipboard");
+      var made = generateBioLangSnippet(f);
+      if (!made.code) { showToast(made.notes[0] || "No BioLang for this file"); return; }
+      var said = made.notes.length
+        ? "BioLang copied; it does not reproduce: " + made.notes.join("; ")
+        : "BioLang copied: it gives the records shown, in this order";
+      navigator.clipboard.writeText(made.code).then(function() {
+        showToast(said);
       }, function() {
-        prompt("Copy this BioLang code:", code);
+        prompt("Copy this BioLang code:", made.code);
       });
     });
     rightGroup.insertBefore(blBtn, rightGroup.firstChild);

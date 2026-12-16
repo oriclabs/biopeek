@@ -224,3 +224,11 @@ body { height: 100dvh !important; }
 /* A wider place to take hold of than the line between two headings */
 .vw-table th .col-resizer { width: 9px !important; }
 .vw-table th.vw-narrow .col-filter-icon { position: absolute; right: 9px; top: 0; bottom: 0; width: 14px !important; height: auto !important; margin: 0 !important; display: flex !important; align-items: center; justify-content: center; opacity: 1 !important; background: var(--vw-tab-bg); }
+
+/* VCF: site fields end at INFO; FORMAT and the samples are per sample */
+.vw-sample-start { border-left: 2px solid var(--vw-accent) !important; }
+th.vw-sample-col { font-style: italic; }
+.vw-detail-section .vw-detail-label { color: var(--vw-accent); font-weight: 700; }
+.vw-detail-section { border-top: 1px solid var(--vw-border); padding-top: 8px; margin-top: 4px; }
+.vw-detail-section .vw-detail-value { color: var(--vw-text-dim); font-family: var(--vw-sans); font-size: 12px; }
+.vw-vcf-sample { font: inherit; padding: 3px 6px; border: 1px solid var(--vw-border); border-radius: 4px; background: var(--vw-bg); color: var(--vw-text); max-width: 100%; }

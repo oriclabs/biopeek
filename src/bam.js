@@ -613,7 +613,7 @@
   }
 
   var api = {
-    fileSource: fileSource, isBgzf: isBgzf, isBam: isBam, bgzfText: bgzfText, openBam: openBam, readRecords: readRecords,
+    fileSource: fileSource, isBgzf: isBgzf, isBam: isBam, bgzfText: bgzfText, blockReader: blockReader, openBam: openBam, readRecords: readRecords,
     parseBai: parseBai, indexTotal: indexTotal, readRegion: readRegion, regionBytes: regionBytes, flagstat: flagstat,
     samLine: samLine, formatG: formatG
   };

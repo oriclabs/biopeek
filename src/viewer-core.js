@@ -518,6 +518,77 @@
    * Ti/Tv counts every single-base substitution allele with A, C, G or T on
    * both sides, so A>G,T adds one transition and one transversion.
    */
+  // ── VCF samples ────────────────────────────────────────────────
+  // A VCF's columns after INFO are FORMAT (the keys, such as GT:AD:DP:GQ)
+  // and one column per sample with that sample's values in the same order.
+  // The specification lets a sample drop trailing keys, and "." means missing.
+
+  // The sample's values by FORMAT key; a key the sample left off is ".".
+  function vcfSampleFields(format, sample) {
+    var keys = String(format || "").split(":");
+    var vals = String(sample === undefined || sample === null ? "" : sample).split(":");
+    var out = {};
+    for (var i = 0; i < keys.length; i++) {
+      if (!keys[i] || keys[i] === ".") continue;
+      var v = vals[i];
+      out[keys[i]] = v === undefined || v === "" ? "." : v;
+    }
+    return out;
+  }
+
+  // A GT value as alleles and words: "0/1" with REF A and ALT G is
+  // "het, A/G"; "1|1" is "hom alt, G|G (phased)". Alleles index REF (0)
+  // then each ALT in turn; "." is a missing allele.
+  function decodeGenotype(gt, ref, alt) {
+    var s = String(gt === undefined || gt === null ? "." : gt);
+    var alleles = [String(ref || "")].concat(String(alt || ".") === "." ? [] : String(alt).split(","));
+    var phased = s.indexOf("|") !== -1;
+    var parts = s.split(/[\/|]/);
+    var called = parts.filter(function(p) { return p !== "."; });
+    var bases = parts.map(function(p) {
+      if (p === ".") return ".";
+      var n = Number(p);
+      return /^\d+$/.test(p) && n < alleles.length ? alleles[n] : "?" + p;
+    });
+    var shown = bases.join(phased ? "|" : "/");
+    var kind;
+    if (!called.length) kind = "missing";
+    else if (called.length < parts.length) kind = "partly missing";
+    else if (parts.length === 1) kind = called[0] === "0" ? "haploid ref" : "haploid alt";
+    else {
+      var same = called.every(function(p) { return p === called[0]; });
+      if (same) kind = called[0] === "0" ? "hom ref" : "hom alt";
+      else kind = called.indexOf("0") !== -1 ? "het" : "het, two ALT alleles";
+    }
+    var text = kind === "missing" ? "missing" : kind + ", " + shown + (phased ? " (phased)" : "");
+    var bad = bases.some(function(b) { return b.charAt(0) === "?"; });
+    return { kind: kind, alleles: bases, phased: phased, text: bad ? text + " (allele not in REF/ALT)" : text };
+  }
+
+  // GT, DP, GQ and AD of one sample of a VCF record, decoded for reading.
+  // AD's depths are labelled with their alleles: "A 10, G 5".
+  function vcfSampleSummary(row, columns, sampleCol) {
+    var ci = function(name) { return columns.indexOf(name); };
+    var fmtIdx = ci("FORMAT");
+    if (fmtIdx < 0 || sampleCol <= fmtIdx || sampleCol >= columns.length) return null;
+    var ref = row[ci("REF")], alt = row[ci("ALT")];
+    var fields = vcfSampleFields(row[fmtIdx], row[sampleCol]);
+    var alleles = [String(ref || "")].concat(String(alt || ".") === "." ? [] : String(alt).split(","));
+    var ad = fields.AD;
+    var adText = ad === undefined ? "not given" : ad === "." ? "missing" : ad.split(",").map(function(d, i) {
+      return (alleles[i] !== undefined ? alleles[i] : "allele " + i) + " " + d;
+    }).join(", ");
+    var gtRaw = fields.GT;
+    return {
+      sample: columns[sampleCol],
+      fields: fields,
+      GT: gtRaw === undefined ? "not given" : gtRaw + " (" + decodeGenotype(gtRaw, ref, alt).text + ")",
+      DP: fields.DP === undefined ? "not given" : fields.DP === "." ? "missing" : fields.DP,
+      GQ: fields.GQ === undefined ? "not given" : fields.GQ === "." ? "missing" : fields.GQ,
+      AD: adText
+    };
+  }
+
   function vcfVariantStats(rows) {
     var out = { snps: 0, indels: 0, other: 0, refOnly: 0, ti: 0, tv: 0 };
     rows.forEach(function(r) {
@@ -653,14 +724,362 @@
     return isFinite(start) && isFinite(end) ? { name: String(name), start: start, end: end } : null;
   }
 
+  // ── The view: one description, used by the table and by its code ──
+  // A view is { format, file, columns, colTypes, filters: [{col, values}],
+  // region: {col, name, start, end} or null, search: {term, regex},
+  // motif, sort: [{col, asc}], hidden: [col], picked, bookmarks }.
+  // filterView and sortView give the rows the table shows; bioLangFromView
+  // writes BioLang that gives the same records in the same order.
+
+  // The order of two cells: numbers by value, anything else as text by
+  // character code, as BioLang, Python and `sort` order text.
+  function compareCells(a, b) {
+    if (typeof a === "number" && typeof b === "number") {
+      if (a !== a || b !== b) return (a !== a ? 1 : 0) - (b !== b ? 1 : 0);
+      return a < b ? -1 : a > b ? 1 : 0;
+    }
+    var x = String(a), y = String(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  }
+
+  function isSeqColType(t) { return t === "seq" || t === "pseq"; }
+
+  // rows: [{row, idx}]. Keeps those the view's filters let through.
+  function filterView(view, rows) {
+    var out = rows;
+    if (view.picked) out = out.filter(function(item) { return view.picked[item.idx] === 1; });
+    var filters = view.filters || [];
+    var region = view.region;
+    if (filters.length || region) {
+      var sets = filters.map(function(fl) { return { col: fl.col, set: new Set(fl.values.map(String)) }; });
+      out = out.filter(function(item) {
+        if (region) {
+          var at = rowSpan(view.format, item.row);
+          if (!at || at.start > region.end || at.end < region.start) return false;
+        }
+        for (var i = 0; i < sets.length; i++) if (!sets[i].set.has(String(item.row[sets[i].col]))) return false;
+        return true;
+      });
+    }
+    if (view.motif) {
+      var motifRe = null;
+      try { motifRe = new RegExp(view.motif, "i"); } catch (e) { motifRe = null; }
+      var seqCols = (view.colTypes || []).map(function(t, i) { return isSeqColType(t) ? i : -1; }).filter(function(i) { return i >= 0; });
+      if (motifRe && seqCols.length) out = out.filter(function(item) {
+        return seqCols.some(function(ci) { return motifRe.test(String(item.row[ci])); });
+      });
+    }
+    var search = view.search;
+    if (search && search.term) {
+      if (search.regex) {
+        var re = null;
+        try { re = new RegExp(search.term, "i"); } catch (e) { re = null; }
+        if (re) out = out.filter(function(item) { return item.row.some(function(c) { return re.test(String(c)); }); });
+      } else {
+        var term = search.term.toLowerCase();
+        out = out.filter(function(item) { return item.row.some(function(c) { return String(c).toLowerCase().indexOf(term) !== -1; }); });
+      }
+    }
+    if (view.bookmarks && view.bookmarks.size) out = out.filter(function(item) { return view.bookmarks.has(item.idx); });
+    return out;
+  }
+
+  // The rows in the view's order; equal rows keep the file's order.
+  function sortView(view, rows) {
+    var keys = view.sort || [];
+    if (!keys.length) return rows;
+    return rows.slice().sort(function(a, b) {
+      for (var i = 0; i < keys.length; i++) {
+        var c = compareCells(a.row[keys[i].col], b.row[keys[i].col]);
+        if (c !== 0) return keys[i].asc ? c : -c;
+      }
+      return a.idx - b.idx;
+    });
+  }
+
+  var BL_RESERVED = ["and", "as", "break", "continue", "else", "end", "false", "fn", "for", "given", "if", "import",
+    "in", "let", "match", "nil", "not", "or", "pipeline", "return", "true", "when", "while", "struct", "enum", "type"];
+
+  function blString(s) {
+    return '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\t/g, "\\t") + '"';
+  }
+  function blField(name) {
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && BL_RESERVED.indexOf(name) < 0 ? "r." + name : "r[" + blString(name) + "]";
+  }
+
+  // How each BioPeek column is read from BioLang's record, giving the value
+  // the table holds: numbers as numbers, text as the same text. null: the
+  // column has no counterpart in what BioLang's reader gives.
+  var BL_COLUMNS = {
+    vcf: { CHROM: "r.chrom", POS: "r.pos", ID: "r.id", REF: "r.ref", ALT: "r.alt",
+      QUAL: 'if r.qual == nil { "." } else { r.qual }', FILTER: "r.filter" },
+    gff: { seqid: "r.seqid", source: "r.source", type: 'r["type"]', start: "r.start", end: 'r["end"]',
+      score: 'if r.score == nil { "." } else { r.score }', strand: "r.strand", phase: "r.phase", attributes: "r.attributes" },
+    sam: { QNAME: "r.qname", FLAG: "r.flag", RNAME: "r.rname", POS: "r.pos", MAPQ: "r.mapq", CIGAR: "r.cigar",
+      RNEXT: "r.rnext", PNEXT: "r.pnext", TLEN: "r.tlen", SEQ: "str(r.seq)", QUAL: "r.qual" },
+    bed: { chrom: "r.chrom", start: "r.start", end: 'r["end"]', name: "r.name", score: "str(r.score)", strand: "r.strand" },
+    // BioPeek's description is the whole header line; BioLang splits off
+    // the id, and the two are joined again by the usual single space.
+    fasta: { id: "r.id", description: 'if r.description == "" { r.id } else { r.id + " " + r.description }', length: "r.length", sequence: "str(r.seq)" },
+    fastq: { id: "r.id", length: "r.length", sequence: "str(r.seq)", quality: "r.quality" }
+  };
+  var BL_READERS = { vcf: "read_vcf", csv: "read_csv", tsv: "read_tsv", fasta: "read_fasta", fastq: "read_fastq",
+    bed: "read_bed", gff: "read_gff", sam: "read_sam" };
+
+  function blColumn(view, ci) {
+    var name = view.columns[ci];
+    if (view.format === "csv" || view.format === "tsv") {
+      var f = blField(name);
+      return view.colTypes[ci] === "num" ? "if " + f + ' == nil { "" } else { ' + f + " }"
+        : "if " + f + ' == nil { "" } else { str(' + f + ") }";
+    }
+    if (view.format === "bed" && view.subtype && ci > 2) return null;
+    var map = BL_COLUMNS[view.format];
+    return map && Object.prototype.hasOwnProperty.call(map, name) ? map[name] : null;
+  }
+
+  // BioLang for a region test: the same span rowSpan gives each record.
+  function blRegion(format, start, end) {
+    var S = String(start), E = String(end);
+    if (format === "vcf") return "r.pos <= " + E + " and (if len(r.ref) > 1 { r.pos + len(r.ref) - 1 } else { r.pos }) >= " + S;
+    if (format === "bed") return "r.start + 1 <= " + E + " and (r[\"end\"] >= " + S + " or r.start + 1 >= " + S + ")";
+    if (format === "gff") return "r.start <= " + E + " and r[\"end\"] >= " + S;
+    if (format === "sam") return 'r.rname != "*" and r.pos >= 1 and r.pos <= ' + E + " and (if r.is_unmapped or r.end_pos < r.pos { r.pos } else { r.end_pos }) >= " + S;
+    return null;
+  }
+
+  function blValues(values) {
+    var nums = [], texts = [];
+    values.forEach(function(v) {
+      var s = String(v);
+      if (s !== "" && String(Number(s)) === s) nums.push(s); else texts.push(blString(s));
+    });
+    return { nums: nums, texts: texts };
+  }
+
+  // { code, notes }: BioLang that reads the file and keeps, in order, the
+  // records the view shows. A part of the view that BioLang cannot express
+  // is named in notes (and in a comment), never left out silently.
+  function bioLangFromView(view) {
+    var notes = [];
+    var reader = BL_READERS[view.format];
+    if (!reader) return { code: "", notes: ["BioLang has no reader for " + view.format + " files"] };
+    var pipes = [];
+    var col = function(ci, why) {
+      var e = blColumn(view, ci);
+      if (e === null) notes.push(why + " uses the column " + view.columns[ci] + ", which BioLang's " + reader + " does not give");
+      return e;
+    };
+    if (view.picked) notes.push("only the records picked in another view are shown");
+    if (view.bookmarks && view.bookmarks.size) notes.push("only starred records are shown");
+    (view.filters || []).forEach(function(fl) {
+      var e = col(fl.col, "a filter");
+      if (e === null) return;
+      var v = blValues(fl.values);
+      var tests = [];
+      if (v.nums.length) tests.push("[" + v.nums.join(", ") + "] |> contains(" + e + ")");
+      if (v.texts.length) tests.push("[" + v.texts.join(", ") + "] |> contains(" + e + ")");
+      pipes.push("  |> filter(|r| " + (tests.length ? tests.join(" or ") : "false") + ")");
+    });
+    if (view.region) {
+      var rt = blRegion(view.format, view.region.start, view.region.end);
+      if (rt) pipes.push("  |> filter(|r| " + rt + ")");
+      else notes.push("the region " + view.region.name + ":" + view.region.start + "-" + view.region.end + " is not reproduced");
+    }
+    if (view.motif) {
+      var seqs = (view.colTypes || []).map(function(t, i) { return isSeqColType(t) ? i : -1; }).filter(function(i) { return i >= 0; });
+      var exprs = seqs.map(function(ci) { return col(ci, "the motif search"); }).filter(function(e) { return e !== null; });
+      if (exprs.length) pipes.push("  |> filter(|r| " + exprs.map(function(e) { return "regex_match(" + e + ", " + blString("(?i)" + view.motif) + ")"; }).join(" or ") + ")");
+    }
+    if (view.search && view.search.term) {
+      var all = view.columns.map(function(_, ci) { return blColumn(view, ci); });
+      if (all.some(function(e) { return e === null; })) {
+        notes.push("the search for \"" + view.search.term + "\" looks in every column, and BioLang's " + reader + " does not give them all");
+      } else {
+        var test = view.search.regex ? "regex_match(str(c), " + blString("(?i)" + view.search.term) + ")"
+          : "lower(str(c)) |> contains(" + blString(view.search.term.toLowerCase()) + ")";
+        pipes.push("  |> filter(|r| [" + all.join(", ") + "] |> any(|c| " + test + "))");
+      }
+    }
+    var keys = (view.sort || []).map(function(k) { return { e: col(k.col, "the sort"), asc: k.asc }; })
+      .filter(function(k) { return k.e !== null; });
+    if (keys.length) {
+      var cmp = "0";
+      for (var i = keys.length - 1; i >= 0; i--) {
+        var a = keys[i].e.replace(/\br\b/g, "a"), b = keys[i].e.replace(/\br\b/g, "b");
+        var one = keys[i].asc ? "order(" + a + ", " + b + ")" : "order(" + b + ", " + a + ")";
+        cmp = i === keys.length - 1 ? one : "if " + one + " != 0 { " + one + " } else { " + cmp + " }";
+      }
+      pipes.push("  |> sort_by(|a, b| " + cmp + ")");
+    }
+    var hidden = view.hidden || [];
+    var isTable = ["csv", "tsv", "bed", "gff", "sam", "fasta", "fastq"].indexOf(view.format) >= 0;
+    if (hidden.length && isTable) {
+      var shownCols = [];
+      view.columns.forEach(function(c, ci) {
+        if (hidden.indexOf(ci) >= 0) return;
+        var e = blColumn(view, ci);
+        if (e === null) return;
+        var m = /^r\.(\w+)$/.exec(e) || /^r\["([^"]+)"\]$/.exec(e) || /^str\(r\.(\w+)\)$/.exec(e);
+        var field = view.format === "csv" || view.format === "tsv" ? c : m ? m[1] : null;
+        if (field) shownCols.push(blString(field));
+      });
+      if (shownCols.length) pipes.push("  |> select(" + shownCols.join(", ") + ")");
+    }
+    var lines = ["# The records BioPeek shows for " + view.file + ", in the order shown."];
+    notes.forEach(function(n) { lines.push("# Not reproduced: " + n + "."); });
+    if (keys.length) {
+      lines.push("# Order as the table sorts: numbers by value, text by character code.");
+      lines.push("fn order(x, y) {");
+      lines.push("  if is_num(x) and is_num(y) { if x < y { -1 } else if x > y { 1 } else { 0 } }");
+      lines.push("  else if str(x) < str(y) { -1 } else if str(x) > str(y) { 1 } else { 0 }");
+      lines.push("}");
+    }
+    var read = reader + "(" + blString(view.file) + ")";
+    if (view.format === "fasta" || view.format === "fastq") read += " |> collect()";
+    lines.push("let data = " + read);
+    pipes.forEach(function(p) { lines.push(p); });
+    lines.push("data");
+    return { code: lines.join("\n"), notes: notes };
+  }
+
+  // ── Genome browser links ───────────────────────────────────────
+  // Each assembly with its UCSC database and the Ensembl site and species
+  // that show the same assembly. Ensembl's main site shows only the newest
+  // assembly of a species, so the older ones point at the archive that
+  // still does; an assembly with no Ensembl browser has ensembl: null.
+  var ASSEMBLIES = [
+    { key: "hg38", label: "Human GRCh38 (hg38)", ucsc: "hg38", ensembl: "https://www.ensembl.org/Homo_sapiens", chr: true,
+      names: /^(hg38|grch38(\.p\d+)?|hs38(dh)?|gca_000001405\.(1[5-9]|2\d)|gcf_000001405\.(2[6-9]|[34]\d))$/i },
+    { key: "hg19", label: "Human GRCh37 (hg19)", ucsc: "hg19", ensembl: "https://grch37.ensembl.org/Homo_sapiens", chr: true,
+      names: /^(hg19|grch37(\.p\d+)?|b37|hs37d5|hs37|human_g1k_v37|gca_000001405\.(1[0-4]|[1-9])|gcf_000001405\.(1\d|2[0-5]))$/i },
+    { key: "hs1", label: "Human T2T-CHM13 (hs1)", ucsc: "hs1", ensembl: null, chr: true,
+      names: /^(hs1|t2t-chm13(v2(\.0)?)?|chm13(v2(\.0)?)?|gca_009914755\.\d)$/i },
+    { key: "mm39", label: "Mouse GRCm39 (mm39)", ucsc: "mm39", ensembl: "https://www.ensembl.org/Mus_musculus", chr: true,
+      names: /^(mm39|grcm39(\.p\d+)?|gca_000001635\.9)$/i },
+    { key: "mm10", label: "Mouse GRCm38 (mm10)", ucsc: "mm10", ensembl: "https://nov2020.archive.ensembl.org/Mus_musculus", chr: true,
+      names: /^(mm10|grcm38(\.p\d+)?|gca_000001635\.[2-8])$/i },
+    { key: "rn7", label: "Rat mRatBN7.2 (rn7)", ucsc: "rn7", ensembl: "https://www.ensembl.org/Rattus_norvegicus", chr: true,
+      names: /^(rn7|mratbn7\.2)$/i },
+    { key: "danRer11", label: "Zebrafish GRCz11 (danRer11)", ucsc: "danRer11", ensembl: "https://www.ensembl.org/Danio_rerio", chr: true,
+      names: /^(danrer11|grcz11)$/i },
+    { key: "dm6", label: "Fly BDGP Release 6 (dm6)", ucsc: "dm6", ensembl: "https://www.ensembl.org/Drosophila_melanogaster", chr: true,
+      names: /^(dm6|bdgp6(\.\d+)?|bdgp release 6)$/i },
+    { key: "ce11", label: "Worm WBcel235 (ce11)", ucsc: "ce11", ensembl: "https://www.ensembl.org/Caenorhabditis_elegans", chr: true,
+      names: /^(ce11|wbcel235)$/i },
+    { key: "sacCer3", label: "Yeast R64 (sacCer3)", ucsc: "sacCer3", ensembl: "https://www.ensembl.org/Saccharomyces_cerevisiae", chr: true,
+      names: /^(saccer3|r64(-1-1)?)$/i }
+  ];
+
+  // The assembly a name stands for (one of ASSEMBLIES), or null. A list of
+  // names, such as a header's "GRCh38, hg38", is read name by name; names
+  // that disagree give null.
+  function assemblyFromName(text) {
+    var found = null, clash = false;
+    String(text || "").split(/[,;]\s*/).forEach(function(n) {
+      var name = n.trim().replace(/\.(fa|fasta|fna)(\.gz)?$/i, "").replace(/^.*[\\/]/, "");
+      if (!name) return;
+      var a = ASSEMBLIES.filter(function(x) { return x.names.test(name); })[0];
+      if (!a) return;
+      if (found && found !== a) clash = true;
+      found = a;
+    });
+    return clash ? null : found;
+  }
+
+  function assemblyByKey(key) { return ASSEMBLIES.filter(function(a) { return a.key === key; })[0] || null; }
+
+  // A link to a place in a genome browser, or null with the reason.
+  // span: { name, start, end }, 1-based and closed, as rowSpan gives it (so
+  // a BED interval's start is already one more than the file's).
+  function genomeLink(site, assemblyKey, span) {
+    var a = assemblyByKey(assemblyKey);
+    if (!a) return { url: null, why: "the assembly is not known" };
+    if (!span || !isFinite(span.start) || !isFinite(span.end)) return { url: null, why: "the record has no place on the genome" };
+    var name = String(span.name);
+    var start = Math.max(1, Math.round(span.start)), end = Math.max(start, Math.round(span.end));
+    if (site === "ucsc") {
+      // UCSC names the chromosomes chr1 … chrX, chrY, chrM.
+      var u = name;
+      if (a.chr && !/^chr/i.test(u)) u = /^(MT|M)$/i.test(u) ? "chrM" : /^([0-9]+|[XYWZ]|[IVX]+|2L|2R|3L|3R|4)$/i.test(u) ? "chr" + u : u;
+      return { url: "https://genome.ucsc.edu/cgi-bin/hgTracks?db=" + a.ucsc + "&position=" + encodeURIComponent(u + ":" + start + "-" + end), why: "" };
+    }
+    if (site === "ensembl") {
+      if (!a.ensembl) return { url: null, why: "Ensembl has no browser for " + a.label };
+      // Ensembl names them without chr; the mitochondrion is MT.
+      var e = name.replace(/^chr/i, "");
+      if (/^M$/i.test(e)) e = "MT";
+      return { url: a.ensembl + "/Location/View?r=" + encodeURIComponent(e + ":" + start + "-" + end), why: "" };
+    }
+    return { url: null, why: "unknown site " + site };
+  }
+
+  // ── Reading a file in pieces ───────────────────────────────────
+  // How much of text is whole records: up to the last line end, and for
+  // FASTQ up to the end of the last whole 4-line record (the text must
+  // start at a record, as a file does).
+  function wholeRecordsEnd(text, format) {
+    var end = text.lastIndexOf("\n") + 1;
+    if (format !== "fastq") return end;
+    var lines = 0, cut = 0, i = -1;
+    while ((i = text.indexOf("\n", i + 1)) !== -1) {
+      lines++;
+      if (lines % 4 === 0) cut = i + 1;
+    }
+    return cut;
+  }
+
+  // Counts a file's records from pieces of its text, as they come; a line
+  // split between two pieces is counted once. FASTA counts ">" lines and
+  // FASTQ every fourth; other formats count lines that are not headers.
+  function recordCounter(format) {
+    var count = 0, tail = "", lineInRecord = 0, headerRow = null;
+    function line(l) {
+      if (l.charAt(l.length - 1) === "\r") l = l.slice(0, -1);
+      if (format === "fasta") { if (l.charAt(0) === ">") count++; return; }
+      if (format === "fastq") {
+        if (lineInRecord === 0 && l.charAt(0) === "@") count++;
+        lineInRecord = (lineInRecord + 1) % 4;
+        return;
+      }
+      if (format === "bed" && /^(track|browser)\b/.test(l)) return;
+      if (l.charAt(0) === "#" || (!headerRow && count === 0 && /^[a-zA-Z]/.test(l) && format !== "bed")) {
+        if (!headerRow) headerRow = l;
+      } else if (l.trim()) count++;
+    }
+    return {
+      add: function(text) {
+        var lines = (tail + text).split("\n");
+        tail = lines.pop();
+        for (var i = 0; i < lines.length; i++) line(lines[i]);
+      },
+      end: function() { if (tail) line(tail); tail = ""; return count; },
+      count: function() { return count; },
+      headerRow: function() { return headerRow; }
+    };
+  }
+
   var core = {
     matchSequenceName: matchSequenceName,
     sequenceMatcher: sequenceMatcher,
     parseRegion: parseRegion,
     cigarSpan: cigarSpan,
     rowSpan: rowSpan,
+    wholeRecordsEnd: wholeRecordsEnd,
+    recordCounter: recordCounter,
+    ASSEMBLIES: ASSEMBLIES,
+    assemblyFromName: assemblyFromName,
+    assemblyByKey: assemblyByKey,
+    genomeLink: genomeLink,
+    compareCells: compareCells,
+    filterView: filterView,
+    sortView: sortView,
+    bioLangFromView: bioLangFromView,
     distinctCounter: distinctCounter,
     vcfVariantStats: vcfVariantStats,
+    vcfSampleFields: vcfSampleFields,
+    decodeGenotype: decodeGenotype,
+    vcfSampleSummary: vcfSampleSummary,
     bedCoveredBases: bedCoveredBases,
     proxyUrl: proxyUrl,
     linkCarriesQuery: linkCarriesQuery,
