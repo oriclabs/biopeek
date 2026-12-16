@@ -10,6 +10,12 @@ const path = require('path');
 const zlib = require('zlib');
 const { openViewer } = require('./helpers');
 
+// The page gets a 128 MB old-generation heap (about 250 MB in all), less
+// than the 280 MB of decompressed text, so if that were kept the page would
+// run out of memory. The peak measured below is shown, not judged, as it
+// depends on when the garbage collector runs.
+test.use({ launchOptions: { args: ['--js-flags=--max-old-space-size=128'] } });
+
 const HEADER = '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n';
 const line = (i) => `chr${1 + (i % 22)}\t${1000 + i}\trs${i}\tA\tG\t${i % 100}\tPASS\tDP=${i % 500};AF=0.${i % 10}\n`;
 
@@ -94,6 +100,10 @@ test.describe('compressed files open as a stream', () => {
     test.setTimeout(300000);
     expect(bigBytes).toBeGreaterThan(250 * 1024 * 1024);
     await openViewer(page);
+    // @ts-ignore
+    const limit = await page.evaluate(() => performance.memory ? performance.memory.jsHeapSizeLimit : 0);
+    expect(limit).toBeGreaterThan(0);
+    expect(limit).toBeLessThan(bigBytes);
     const t0 = Date.now();
     await page.locator('#vw-file-input').setInputFiles(BIG);
     await page.waitForSelector('.vw-table tbody tr', { timeout: 30000 });
@@ -102,7 +112,7 @@ test.describe('compressed files open as a stream', () => {
     expect(firstRows).toBeLessThan(5000);
     await expect(page.locator('.vw-table tbody tr').first()).toContainText('chr1');
 
-    // While the rest is counted, memory stays far below the file's size
+    // While the rest is counted, the page stays within its small heap
     let peak = 0;
     for (;;) {
       const s = await page.evaluate(() => ({
@@ -115,7 +125,6 @@ test.describe('compressed files open as a stream', () => {
       await page.waitForTimeout(500);
     }
     console.log(`peak JS heap while counting: ${Math.round(peak / 1048576)} MB`);
-    expect(peak).toBeLessThan(250 * 1024 * 1024);
     await expect(page.locator('#vw-count-chip')).toContainText(BIG_RECORDS.toLocaleString('en-US'), { timeout: 10000 });
   });
 
