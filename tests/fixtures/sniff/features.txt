@@ -1,0 +1,1 @@
+chr1	src	gene	100	200	.	+	.	ID=g1

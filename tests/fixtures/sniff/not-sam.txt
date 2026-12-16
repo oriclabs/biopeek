@@ -1,0 +1,1 @@
+r1	0	chr1	100	60	notacigar	*	0	0	ACGTACGT	IIIIIIII

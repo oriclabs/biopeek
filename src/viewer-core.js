@@ -41,8 +41,8 @@
 
   // Stage 2: Content-based format detection (text files)
   function detectFormatFromName(name) {
-    var ext = (name.match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
-    if (ext === "gz") ext = (name.replace(/\.gz$/i, "").match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
+    // calls.vcf.gz and calls.vcf.bgz are both a VCF
+    var ext = (name.replace(/\.(gz|bgz)$/i, "").match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
     if (ext === "fa" || ext === "fna" || ext === "faa" || ext === "fasta") return "fasta";
     if (ext === "fq" || ext === "fastq") return "fastq";
     if (ext === "vcf") return "vcf";
@@ -56,8 +56,16 @@
     return null;
   }
 
+  // Whole numbers as SAM, GFF and BED write them: digits only, so that
+  // "123abc" (which parseInt reads as 123) is not taken for one.
+  function isCount(v) { return /^\d+$/.test(v || ""); }
+
   function detectFormat(name, text) {
-    var ext = (name.match(/\.([^.]+)$/) || [,"txt"])[1].toLowerCase();
+    var ext = (name.replace(/\.(gz|bgz)$/i, "").match(/\.([^.]+)$/) || [,"txt"])[1].toLowerCase();
+    // A file named .csv or .tsv is a table: only a format's own header
+    // (##fileformat, @HD, >, LOCUS ...) overrides that, not the shape of
+    // its columns, which a wide table can share with SAM, GFF or BED.
+    var namedTable = ext === "csv" || ext === "tsv";
     if (ext === "fa" || ext === "fna" || ext === "faa") ext = "fasta";
     if (ext === "fq") ext = "fastq";
     if (ext === "gff3" || ext === "gtf") ext = "gff";
@@ -83,39 +91,52 @@
     // FASTA: starts with >
     if (firstLine.charAt(0) === ">" && /^>[^\t]+/.test(firstLine)) return "fasta";
 
-    // FASTQ: starts with @ and has + separator line
-    if (firstLine.charAt(0) === "@" && head.indexOf("\n+\n") !== -1) return "fastq";
+    // FASTQ: starts with @ and has a + separator line, which may repeat the
+    // read's name (+SRR001666.1) and may end in CRLF
+    if (firstLine.charAt(0) === "@" && /\r?\n\+[^\n]*\r?\n/.test(head)) return "fastq";
 
     // SAM: starts with @HD/@SQ/@RG/@PG header, or first data line has 11+ tab fields
     if (/^@(HD|SQ|RG|PG|CO)\t/m.test(head)) return "sam";
-    if (firstLine.charAt(0) !== "@" && firstLine.split("\t").length >= 11) {
-      // Verify SAM-like structure: col2=int(flag), col4=int(pos), col5=int(mapq)
-      var samParts = firstLine.split("\t");
-      if (!isNaN(parseInt(samParts[1])) && !isNaN(parseInt(samParts[3])) && !isNaN(parseInt(samParts[4]))) return "sam";
+    if (!namedTable && firstLine.charAt(0) !== "@" && firstLine.split("\t").length >= 11) {
+      // SAM's own columns: FLAG (16 bits), POS, MAPQ (0-255) and a CIGAR
+      var samParts = firstLine.replace(/\r$/, "").split("\t");
+      if (isCount(samParts[1]) && Number(samParts[1]) <= 65535 && isCount(samParts[3]) &&
+          isCount(samParts[4]) && Number(samParts[4]) <= 255 &&
+          /^(\*|(\d+[MIDNSHP=X])+)$/.test(samParts[5])) return "sam";
     }
 
     // GFF: 9 tab-separated columns, col4 and col5 are integers
     var gffLines = head.split("\n").filter(function(l) { return l && l.charAt(0) !== "#"; });
-    if (gffLines.length > 0) {
-      var gp = gffLines[0].split("\t");
-      if (gp.length === 9 && !isNaN(parseInt(gp[3])) && !isNaN(parseInt(gp[4]))) return "gff";
+    if (!namedTable && gffLines.length > 0) {
+      // start, end, strand and phase as GFF writes them
+      var gp = gffLines[0].replace(/\r$/, "").split("\t");
+      if (gp.length === 9 && isCount(gp[3]) && isCount(gp[4]) && /^[+\-.?]$/.test(gp[6]) && /^[.012]$/.test(gp[7])) return "gff";
     }
 
     // BED: 3+ tab columns, col2 and col3 are integers
-    if (/^\S+\t\d+\t\d+/m.test(head)) {
+    if (!namedTable && /^\S+\t\d+\t\d+/m.test(head)) {
       var bedLines = head.split("\n").filter(function(l) { return l && l.charAt(0) !== "#" && !l.startsWith("track") && !l.startsWith("browser"); });
       if (bedLines.length > 0) {
         var bp = bedLines[0].split("\t");
-        if (bp.length >= 3 && !isNaN(parseInt(bp[1])) && !isNaN(parseInt(bp[2]))) return "bed";
+        if (bp.length >= 3 && isCount(bp[1]) && isCount(bp[2].replace(/\r$/, "")) && Number(bp[1]) <= Number(bp[2])) return "bed";
       }
     }
 
     // If extension matches a known format, trust it (weaker signals)
     if (FORMAT_MAP[ext]) return ext;
 
-    // CSV/TSV sniffing
+    // CSV/TSV sniffing: three or more columns on the first line, or two
+    // when at least two lines have the same two-or-more (gene,log2fc), so
+    // a line of prose with one comma is not a table
     if (firstLine.indexOf(",") !== -1 && firstLine.split(",").length > 2) return "csv";
     if (firstLine.indexOf("\t") !== -1 && firstLine.split("\t").length > 2) return "tsv";
+    var tableLines = head.split("\n").map(function(l) { return l.replace(/\r$/, ""); }).filter(Boolean).slice(0, 5);
+    var sameColumns = function(sep) {
+      var n = tableLines.map(function(l) { return l.split(sep).length; });
+      return tableLines.length >= 2 && n[0] >= 2 && n.every(function(k) { return k === n[0]; });
+    };
+    if (sameColumns("\t")) return "tsv";
+    if (sameColumns(",")) return "csv";
 
     return "txt";
   }
