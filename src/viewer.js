@@ -11186,8 +11186,9 @@
 
     var blBtn = document.createElement("button");
     blBtn.className = "vw-tbtn";
-    blBtn.textContent = "{ } BioLang";
-    blBtn.title = "Copy BioLang code for current view";
+    // "BioLang" is the console view; this copies code for the view shown
+    blBtn.textContent = "Copy .bl";
+    blBtn.title = "Copy BioLang code that gives the records shown";
     blBtn.id = "vw-biolang-btn";
     blBtn.addEventListener("click", function() {
       var f = files[activeTab];

@@ -1,0 +1,3 @@
+gene	log2fc
+TP53	1.5
+BRCA1	-0.8

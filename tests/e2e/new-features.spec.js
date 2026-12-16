@@ -138,15 +138,18 @@ test.describe('Copy as BioLang', () => {
     await openViewer(page);
   });
 
-  test('BioLang button exists in toolbar', async ({ page }) => {
+  test('Copy .bl button exists in toolbar, apart from the BioLang view', async ({ page }) => {
     await loadFixture(page, 'sample.vcf');
-    const blBtn = page.locator('button:has-text("BioLang"), #vw-biolang-btn');
-    await expect(blBtn.first()).toBeVisible();
+    const blBtn = page.locator('#vw-biolang-btn');
+    await expect(blBtn).toBeVisible();
+    await expect(blBtn).toHaveText('Copy .bl');
+    await expect(blBtn).toHaveAttribute('title', 'Copy BioLang code that gives the records shown');
+    await expect(page.locator('#vw-view-console')).toHaveText('BioLang');
   });
 
   test('clicking BioLang button shows toast', async ({ page }) => {
     await loadFixture(page, 'sample.vcf');
-    const blBtn = page.locator('button:has-text("BioLang"), #vw-biolang-btn');
+    const blBtn = page.locator('#vw-biolang-btn');
     if (await blBtn.count() > 0) {
       await blBtn.first().click();
       await page.waitForTimeout(500);
@@ -159,13 +162,13 @@ test.describe('Copy as BioLang', () => {
 
   test('BioLang button exists for CSV files', async ({ page }) => {
     await loadFixture(page, 'sample.csv');
-    const blBtn = page.locator('button:has-text("BioLang"), #vw-biolang-btn');
+    const blBtn = page.locator('#vw-biolang-btn');
     await expect(blBtn.first()).toBeVisible();
   });
 
   test('BioLang button exists for FASTA files', async ({ page }) => {
     await loadFixture(page, 'sample.fasta');
-    const blBtn = page.locator('button:has-text("BioLang"), #vw-biolang-btn');
+    const blBtn = page.locator('#vw-biolang-btn');
     await expect(blBtn.first()).toBeVisible();
   });
 });
