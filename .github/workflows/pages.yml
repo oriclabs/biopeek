@@ -30,7 +30,19 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx playwright install --with-deps chromium
+      # The BioLang CLI, to run the code "Copy .bl" gives, as in ci.yml: the
+      # view-code tests do not skip in CI, so without it nothing is published.
+      - name: Install BioLang 1.9.1
+        run: |
+          curl -fsSL -o bl.tar.gz https://github.com/oriclabs/biolang/releases/download/v1.9.1/biolang-linux-x86_64.tar.gz
+          echo "b52c4054adc35f0038ae7d45b3375dcb92c498a3f3db4071cc3541f60c36eb9f  bl.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/biolang"
+          tar xzf bl.tar.gz -C "$RUNNER_TEMP/biolang"
+          rm bl.tar.gz
+          echo "BIOLANG_CLI=$RUNNER_TEMP/biolang/bl" >> "$GITHUB_ENV"
       - run: npm run test:e2e
+        env:
+          DO_NOT_TRACK: "1"
 
       # Makes the project the first time; afterwards it already exists.
       - name: Create the Pages project if it is missing
