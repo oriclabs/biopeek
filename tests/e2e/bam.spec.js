@@ -90,8 +90,33 @@ test.describe('BAM', () => {
     await expect(bar(page)).toContainText('8 reads overlap');
   });
 
+  test('a large file opened alone asks once for its index', async ({ page }) => {
+    await page.locator('#vw-file-input').setInputFiles(asFile('long.bam', longBam()));
+    const ask = page.getByRole('dialog', { name: 'Add the index for long.bam?' });
+    await expect(ask).toBeVisible({ timeout: 30000 });
+    const chooser = page.waitForEvent('filechooser');
+    await ask.getByRole('button', { name: 'Choose index file' }).click();
+    await (await chooser).setFiles(asFile('long.bai', bytes('many.bam.bai')));
+    await expect(page.getByText('Index added to long.bam')).toBeVisible();
+
+    // Don't ask again: kept for the next visit.
+    await page.locator('#vw-file-input').setInputFiles(asFile('second.bam', longBam()));
+    const again = page.getByRole('dialog', { name: 'Add the index for second.bam?' });
+    await expect(again).toBeVisible({ timeout: 30000 });
+    await again.getByLabel("Don't ask again").check();
+    await again.getByRole('button', { name: 'Continue without' }).click();
+    await page.reload();
+    await page.locator('#vw-file-input').setInputFiles(asFile('third.bam', longBam()));
+    await expect(bar(page)).toContainText('Add the .bai index', { timeout: 30000 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
   test('a large file says it is partly loaded, and can be read in full', async ({ page }) => {
     await page.locator('#vw-file-input').setInputFiles(asFile('long.bam', longBam()));
+    const ask = page.getByRole('dialog', { name: 'Add the index for long.bam?' });
+    await expect(ask).toBeVisible({ timeout: 30000 });
+    await ask.getByRole('button', { name: 'Continue without' }).click();
+    await expect(ask).toHaveCount(0);
     await expect(bar(page)).toContainText('Showing the first 100,000 reads', { timeout: 30000 });
     await expect(bar(page)).toContainText('Add the .bai index');
     await expect(page.locator('#vw-footer, .vw-footer').first()).toContainText('PREVIEW');

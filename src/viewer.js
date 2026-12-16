@@ -1575,6 +1575,7 @@
       f.bam.first = { rows: res.rows, exactTags: res.exactTags, complete: res.complete, problem: res.problem, pos: res.pos };
       if (indexFile) await readBamIndex(f, indexFile);
       openTab(f, f.text);
+      if (f.truncated && !f.bam.index) askBamIndex(f);
     } catch (err) {
       showFileError(file.name, "Could not open this BAM file", String(err && err.message || err));
     }
@@ -6160,6 +6161,34 @@
     if (!link.url) { showToast("No link: " + link.why); return; }
     if (span.assumed) showToast("Start read as 1-based (the file does not say)");
     window.open(link.url, "_blank", "noopener");
+  }
+
+  // A BAM larger than what is shown, opened without its index: ask for the
+  // index once, as only with it can BioPeek go to any region. "Don't ask
+  // again" is kept between visits; "Add index (.bai)" stays above the reads.
+  var ASK_INDEX_KEY = "biopeek-ask-bam-index";
+  function askBamIndex(f) {
+    if (store.get(ASK_INDEX_KEY) === "no") return;
+    var d = document.createElement("dialog");
+    d.className = "vw-about vw-index-ask";
+    d.setAttribute("aria-labelledby", "vw-index-title");
+    d.innerHTML = '<h2 id="vw-index-title">Add the index for ' + escapeHtml(f.name) + '?</h2>' +
+      '<p>BioPeek shows the first reads of this file. With its .bai index (made by samtools index), it can go to any region.</p>' +
+      '<form method="dialog"><p><label><input type="checkbox" id="vw-index-never"> Don\'t ask again</label></p>' +
+      '<p><button class="vw-tbtn" value="choose" autofocus>Choose index file</button> <button class="vw-tbtn" value="skip">Continue without</button></p></form>';
+    d.addEventListener("close", function() {
+      if (d.querySelector("#vw-index-never").checked) store.set(ASK_INDEX_KEY, "no");
+      var choose = d.returnValue === "choose";
+      d.remove();
+      if (!choose) return;
+      var pick = document.createElement("input");
+      pick.type = "file";
+      pick.accept = ".bai";
+      pick.addEventListener("change", function() { if (pick.files[0]) attachBamIndex(pick.files[0]); });
+      pick.click();
+    });
+    document.body.appendChild(d);
+    d.showModal();
   }
 
   // The file does not say its assembly: ask, once per file.
