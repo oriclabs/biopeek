@@ -67,6 +67,9 @@
   <a href="#tracks">Tracks</a>
   <a href="#structures">3D structures</a>
   <a href="#scatter">Scatter plots</a>
+  <a href="#plots">Volcano and Manhattan plots</a>
+  <a href="#traces">Sanger traces</a>
+  <a href="#annotations">Variant annotations</a>
   <a href="#views">Views</a>
   <a href="#table">Table View</a>
   <a href="#features">Features</a>
@@ -179,6 +182,48 @@
 </details>
 
 <!-- ════════════════════════════════════════════════════ -->
+<h2 id="plots">Volcano, MA, Manhattan and QQ Plots</h2>
+
+<details open>
+  <summary>Plots for results tables BioPeek recognises</summary>
+  <div class="detail-body">
+    <p>BioPeek recognises two kinds of results tables by their column names, and adds plots for them at the top of <strong>Stats</strong>. A note says which columns it went by. If the guess is wrong, press <strong>Not this kind of table</strong>.</p>
+    <ul>
+      <li><strong>Differential expression</strong> (DESeq2, edgeR, limma: a log2 fold change and a p-value or adjusted p-value): a <strong>volcano plot</strong> with the most significant genes named, and an <strong>MA plot</strong> when there is a mean expression column. Change the adjusted p and fold-change thresholds in the note; the counts of up, down and not significant genes follow. Rows with NA (genes DESeq2 filtered) are counted as left out.</li>
+      <li><strong>GWAS</strong> (a chromosome, a position and a p-value, as in GWAS Catalog files): a <strong>Manhattan plot</strong> with lines at 5&times;10<sup>&minus;8</sup> and 10<sup>&minus;5</sup>, and a <strong>QQ plot</strong> with the genomic inflation factor &lambda;.</li>
+    </ul>
+    <p>Point at a dot to see its gene or p-value; click it to open its row in the table. For a large file the plots first cover the loaded rows; <strong>Compute Full-File Stats</strong> draws them from the whole file. The counts and &lambda; were checked against R (DESeq2 on the airway data, and a GWAS Catalog study).</p>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
+<h2 id="traces">Sanger Traces</h2>
+
+<details open>
+  <summary>ABIF chromatograms: .ab1, .abi and .fsa</summary>
+  <div class="detail-body">
+    <p>A Sanger trace file opens in the <strong>Trace</strong> view (<span class="kbd">8</span>): the four traces, each base call at its peak with its quality as a bar above it, and the ends that trimming would drop shaded. Scroll sideways, or use the arrow keys; <strong>+</strong> and <strong>&minus;</strong> zoom, and <strong>Taller</strong> and <strong>Shorter</strong> scale the peaks.</p>
+    <ul>
+      <li><strong>Find</strong> a base by its number, or a sequence; a sequence on the other strand is found as its reverse complement.</li>
+      <li><strong>FASTA</strong> and <strong>FASTQ</strong> save the trimmed read; <strong>Whole read</strong> saves all of it with its qualities.</li>
+      <li>The table lists each base with its quality and peak; <strong>Stats</strong> gives the mean quality, Q20 and Q30 bases, the trimmed length, and the run's sample, instrument and dates.</li>
+    </ul>
+    <p>Trimming is Richard Mott's algorithm, as Biopython's <code>abi-trim</code> does it; on Biopython's own test traces, the calls, qualities, peaks, traces and trimmed reads agree. A fragment analysis file (.fsa) has no base calls, so it shows its dye channels. Trace files are not kept in the browser's recent files; they open from disk again.</p>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
+<h2 id="annotations">Variant Annotations and Quick Filters</h2>
+
+<details open>
+  <summary>VEP, SnpEff and bcftools csq annotations; one-click VCF filters</summary>
+  <div class="detail-body">
+    <p>Above a VCF's table, <strong>quick filters</strong> narrow the rows with one click: <strong>PASS</strong>, <strong>QUAL &ge; 30</strong>, <strong>SNPs</strong>, <strong>Indels</strong>, <strong>High impact</strong> (when the file has VEP or SnpEff annotations), <strong>Pathogenic</strong> (when it has ClinVar's CLNSIG; conflicting reports are not counted), and a sample's genotype (het, hom-alt or hom-ref). Filters together all apply, and saved views keep them.</p>
+    <p><strong>Expand INFO</strong> (in the <strong>Display</strong> menu) gives each INFO field a column, typed as the header declares it; values such as <code>.</code> or one for each allele stay as written. VEP's CSQ (or gnomAD's vep), SnpEff's ANN and bcftools csq's BCSQ become the record's most severe annotation: its gene, consequence, impact, HGVS and how many annotations there were. The most severe is the one <code>bcftools +split-vep -s worst</code> picks; on bcftools' test files and gnomAD's chrY exomes (141,712 records) the two agree.</p>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
 <h2 id="views">View Modes</h2>
 
 <details>
@@ -189,7 +234,9 @@
       <li><strong>Stats</strong> (<span class="kbd">2</span>) &mdash; Format-specific statistics: N50, GC% (FASTA); Q30%, mean quality, quality histogram (FASTQ); Ti/Tv, SNP/indel breakdown, variant density chart, FILTER pie chart (VCF); where records fall along each chromosome (BED, GFF, VCF, SAM, BAM); read counts as <code>samtools flagstat</code> gives them (BAM); a feature map (GenBank, EMBL). A table gives the count, unique values, min, max, mean, median and standard deviation of each column. Every chart can be saved as a PNG. Export as JSON, TSV, or clipboard.</li>
       <li><strong>Raw</strong> (<span class="kbd">3</span>) &mdash; Line-numbered text view with search highlighting</li>
       <li><strong>BioLang</strong> (<span class="kbd">4</span>) &mdash; WASM-powered console with file pre-loaded as a <code>data</code> Table variable</li>
-      <li><strong>Tracks</strong> (<span class="kbd">5</span>), <strong>3D</strong> (<span class="kbd">6</span>) and <strong>Scatter</strong> (<span class="kbd">7</span>) appear when the open file has positions, a structure or two columns of numbers. Each has its own part of this page, above.</li>
+      <li><strong>Tracks</strong> (<span class="kbd">5</span>), <strong>3D</strong> (<span class="kbd">6</span>), <strong>Scatter</strong> (<span class="kbd">7</span>) and <strong>Trace</strong> (<span class="kbd">8</span>) appear when the open file has positions, a structure, two columns of numbers or a Sanger trace. Each has its own part of this page, above.</li>
+      <li><strong>What a figure means:</strong> the <strong>?</strong> beside each figure and chart in Stats says what it counts, how BioPeek works it out, which rows it covers and which tools or published figures it was checked against.</li>
+      <li><strong>From a chart to its rows:</strong> click a bar of a chart (or focus it and press Enter) to see its rows in the table. <strong>Back to the stats</strong> returns.</li>
     </ul>
     <div class="img-grid">
       <div><a href="screenshots/view-table.webp"><img src="screenshots/view-table.webp" alt="Table view" loading="lazy"></a><div class="img-cap">Table</div></div>
@@ -478,6 +525,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
         <tr><td><span class="btn">Tracks</span></td><td>Open files with positions, on one axis (<span class="kbd">5</span>)</td></tr>
         <tr><td><span class="btn">3D</span></td><td>A PDB or mmCIF structure (<span class="kbd">6</span>)</td></tr>
         <tr><td><span class="btn">Scatter</span></td><td>Two columns of numbers as points (<span class="kbd">7</span>)</td></tr>
+        <tr><td><span class="btn">Trace</span></td><td>A Sanger read's chromatogram (<span class="kbd">8</span>)</td></tr>
         <tr><td><span class="btn">Summary</span></td><td>Show the summary beside the table (<span class="kbd">S</span>)</td></tr>
         <tr class="cat-row"><td colspan="2">Find</td></tr>
         <tr><td><span class="btn">Search / filter</span></td><td>Keep the rows that contain a text; <code>.*</code> makes it a regular expression</td></tr>
@@ -518,7 +566,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
         <tr><td><span class="kbd">Ctrl+G</span></td><td>Go to specific row number</td></tr>
         <tr><td><span class="kbd">Tab</span></td><td>Switch to next file tab</td></tr>
         <tr class="cat-row"><td colspan="2">View Modes</td></tr>
-        <tr><td><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span> <span class="kbd">5</span> <span class="kbd">6</span> <span class="kbd">7</span></td><td>Table, Stats, Raw, BioLang, Tracks, 3D, Scatter</td></tr>
+        <tr><td><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span> <span class="kbd">5</span> <span class="kbd">6</span> <span class="kbd">7</span> <span class="kbd">8</span></td><td>Table, Stats, Raw, BioLang, Tracks, 3D, Scatter, Trace</td></tr>
         <tr><td><span class="kbd">S</span></td><td>Summary beside the table</td></tr>
         <tr><td><span class="kbd">Ctrl+T</span></td><td>Transpose (rows/columns swap)</td></tr>
         <tr><td><span class="kbd">F11</span></td><td>Fullscreen</td></tr>

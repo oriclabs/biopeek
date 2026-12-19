@@ -660,16 +660,159 @@
     return vcfAltAlleles(r).length > 0;
   }
 
+  // ── VCF header definitions and annotations ─────────────────────
+  // ##INFO=<ID=..,Number=..,Type=..,Description=".."> lines, by ID.
+  function vcfInfoDefs(metaLines) {
+    var defs = {};
+    (metaLines || []).forEach(function(line) {
+      var m = /^##INFO=<(.*)>\s*$/.exec(line);
+      if (!m) return;
+      var body = m[1], d = {}, re = /([A-Za-z_]+)=("((?:[^"\\]|\\.)*)"|[^,]*)/g, x;
+      while ((x = re.exec(body))) d[x[1]] = x[3] !== undefined ? x[3].replace(/\\(.)/g, "$1") : x[2];
+      if (d.ID) defs[d.ID] = { number: d.Number || "", type: d.Type || "", description: d.Description || "" };
+    });
+    return defs;
+  }
+
+  // The fields of VEP's CSQ or SnpEff's ANN, from their header line's
+  // description ("... Format: Allele|Consequence|IMPACT|SYMBOL|..." for VEP,
+  // "Functional annotations: 'Allele | Annotation | ...'" for SnpEff).
+  // VEP's CSQ, SnpEff's ANN, bcftools csq's BCSQ, and any other INFO field
+  // whose description lists its parts ("Format: Allele|Consequence|...",
+  // as gnomAD's vep does) with a consequence among them.
+  function vcfAnnotationFormat(defs) {
+    var out = [], ids = Object.keys(defs || {});
+    var known = ["CSQ", "ANN", "BCSQ"], order = known.filter(function(id) { return ids.indexOf(id) >= 0; })
+      .concat(ids.filter(function(id) { return known.indexOf(id) < 0; }));
+    order.forEach(function(id) {
+      var d = defs[id];
+      if (!d || d.type !== "String") return;
+      var m = /Format:\s*'?([^']+?)'?\s*"?$/.exec(d.description) || /annotations:\s*'([^']+)'/i.exec(d.description);
+      if (!m || m[1].indexOf("|") < 0) return;
+      var fields = m[1].split("|").map(function(s) { return s.trim(); });
+      if (fields.indexOf("Consequence") < 0 && fields.indexOf("Annotation") < 0) return;
+      out.push({ id: id, fields: fields });
+    });
+    return out;
+  }
+
+  // bcftools +split-vep's default severity scale, least severe first; terms
+  // on one line are equally severe. A consequence term is matched by the
+  // first of these it contains, in this order; a term with none ranks above
+  // them all, later new terms higher still, as bcftools ranks them.
+  var SEVERITY = ["intergenic", "feature_truncation feature_elongation", "regulatory", "TF_binding_site TFBS", "downstream upstream",
+    "non_coding_transcript non_coding", "intron NMD_transcript", "non_coding_transcript_exon", "5_prime_utr 3_prime_utr",
+    "coding_sequence mature_miRNA", "stop_retained start_retained synonymous", "incomplete_terminal_codon", "splice_region",
+    "missense inframe protein_altering", "transcript_amplification", "exon_loss", "disruptive",
+    "start_lost stop_lost stop_gained frameshift", "splice_acceptor splice_donor", "transcript_ablation"];
+  var SCALE = [];
+  SEVERITY.forEach(function(line, level) { line.split(" ").forEach(function(term) { SCALE.push([term.toLowerCase(), level + 1]); }); });
+  var newTerms = {}, newCount = 0;
+  function termSeverity(term) {
+    var key = String(term).toLowerCase();
+    for (var i = 0; i < SCALE.length; i++) if (key.indexOf(SCALE[i][0]) >= 0) return SCALE[i][1];
+    if (!newTerms[key]) newTerms[key] = 1000 + (++newCount);
+    return newTerms[key];
+  }
+  function consequenceSeverity(value) {
+    var top = -1;
+    String(value || "").split("&").forEach(function(term) { if (term) top = Math.max(top, termSeverity(term)); });
+    return top;
+  }
+
+  // The most severe of a record's annotations (one per transcript and
+  // allele, comma-separated), as bcftools +split-vep -s worst chooses it:
+  // by its consequence on the scale above, the first of equals kept. A
+  // format without a consequence is ranked by IMPACT (HIGH, MODERATE, LOW,
+  // MODIFIER). Returns the named fields of that one, and how many
+  // annotations there were.
+  var IMPACTS = { HIGH: 4, MODERATE: 3, LOW: 2, MODIFIER: 1 };
+  function vcfWorstAnnotation(value, format) {
+    if (!value || value === "." || !format) return null;
+    var f = format.fields, col = function(names) {
+      for (var i = 0; i < names.length; i++) { var c = f.indexOf(names[i]); if (c >= 0) return c; }
+      return -1;
+    };
+    var at = {
+      // VEP, SnpEff, then bcftools csq's BCSQ names
+      gene: col(["SYMBOL", "Gene_Name", "gene", "Gene"]), consequence: col(["Consequence", "Annotation"]),
+      impact: col(["IMPACT", "Annotation_Impact"]), hgvsc: col(["HGVSc", "HGVS.c", "dna_change"]), hgvsp: col(["HGVSp", "HGVS.p", "amino_acid_change"]),
+      transcript: col(["Feature", "Feature_ID", "transcript"]), allele: col(["Allele"])
+    };
+    var best = null, bestRank = -1, all = String(value).split(",");
+    all.forEach(function(one) {
+      var parts = one.split("|");
+      var rank = at.consequence >= 0 ? consequenceSeverity(parts[at.consequence]) : at.impact >= 0 ? (IMPACTS[parts[at.impact]] || 0) : 0;
+      if (rank > bestRank) { best = parts; bestRank = rank; }
+    });
+    var get = function(c) { return c >= 0 && best[c] !== undefined ? best[c] : ""; };
+    return { gene: get(at.gene), consequence: get(at.consequence).replace(/&/g, ", "), impact: get(at.impact),
+      hgvsc: get(at.hgvsc), hgvsp: get(at.hgvsp), transcript: get(at.transcript), allele: get(at.allele), count: all.length };
+  }
+
+  // ClinVar's significance in words: Pathogenic, Likely_pathogenic... with
+  // the underscores as spaces, conflicting reports kept as written
+  function clinvarSignificance(value) {
+    return value && value !== "." ? String(value).replace(/_/g, " ").replace(/\|/g, "; ").replace(/\/\s*/g, " / ") : "";
+  }
+
+  // A sample's genotype from its column (GT first, as the VCF specification
+  // puts it): "hom-ref", "het", "hom-alt", or "" when missing (./.)
+  function genotypeOf(cell) {
+    var gt = String(cell || "").split(":")[0];
+    if (!gt || gt === ".") return "";
+    var alleles = gt.split(/[\/|]/);
+    if (alleles.some(function(a) { return a === "." || a === ""; })) return "";
+    var alt = alleles.filter(function(a) { return a !== "0"; }).length;
+    if (!alt) return "hom-ref";
+    if (alt < alleles.length) return "het";
+    return alleles.every(function(a) { return a === alleles[0]; }) ? "hom-alt" : "het";
+  }
+
+  function infoValue(info, key) {
+    var m = new RegExp("(?:^|;)" + String(key).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:=([^;]*))?(?:;|$)").exec(String(info || ""));
+    return m ? (m[1] === undefined ? true : m[1]) : null;
+  }
+
+  // The VCF quick filters, by name; view.quick lists the ones turned on and
+  // view.annotation is the file's CSQ/ANN format (for "high").
+  var VCF_QUICK = {
+    pass: function(r) { return r[6] === "PASS"; },
+    qual30: function(r) { return typeof r[5] === "number" && r[5] >= 30; },
+    snp: function(r) { return vcfKind(r) === "SNPs"; },
+    indel: function(r) { return vcfKind(r) === "Indels"; },
+    high: function(r, q, view) {
+      return (view.annotation || []).some(function(fmt) {
+        var a = vcfWorstAnnotation(infoValue(r[7], fmt.id), fmt);
+        return a && a.impact === "HIGH";
+      });
+    },
+    pathogenic: function(r) { var s = infoValue(r[7], "CLNSIG"); return typeof s === "string" && /(^|[|,/_ ])(Likely_)?pathogenic/i.test(s) && !/conflicting/i.test(s); },
+    gt: function(r, q) { return genotypeOf(r[q.col]) === q.want; }
+  };
+  function quickTest(view, q, row) { var t = VCF_QUICK[q.id]; return t ? t(row, q, view) : true; }
+
+  // A record's kind as the Variant Types chart counts it: "SNPs", "Indels",
+  // "Other", or null when it has no alternate allele.
+  function vcfKind(r, alts) {
+    var ref = String(r[3]).toUpperCase();
+    alts = alts || vcfAltAlleles(r);
+    if (!alts.length) return null;
+    if (alts.some(function(a) { return a.charAt(0) === "<" || /[\[\]]/.test(a); })) return "Other";
+    if (ref.length === 1 && alts.every(function(a) { return a.length === 1; })) return "SNPs";
+    if (alts.some(function(a) { return a.length !== ref.length; })) return "Indels";
+    return "Other";
+  }
+
   function vcfVariantStats(rows) {
     var out = { snps: 0, indels: 0, other: 0, refOnly: 0, ti: 0, tv: 0 };
     rows.forEach(function(r) {
       var ref = String(r[3]).toUpperCase();
       var alts = vcfAltAlleles(r);
-      if (!alts.length) { out.refOnly++; return; }
-      var structural = alts.some(function(a) { return a.charAt(0) === "<" || /[\[\]]/.test(a); });
-      if (structural) out.other++;
-      else if (ref.length === 1 && alts.every(function(a) { return a.length === 1; })) out.snps++;
-      else if (alts.some(function(a) { return a.length !== ref.length; })) out.indels++;
+      var kind = vcfKind(r, alts);
+      if (!kind) { out.refOnly++; return; }
+      if (kind === "SNPs") out.snps++;
+      else if (kind === "Indels") out.indels++;
       else out.other++;
       alts.forEach(function(a) {
         if (ref.length === 1 && a.length === 1 && a !== ref && /^[ACGT]$/.test(ref) && /^[ACGT]$/.test(a)) {
@@ -1207,6 +1350,9 @@
       }
     }
     if (view.bookmarks && view.bookmarks.size) out = out.filter(function(item) { return view.bookmarks.has(item.idx); });
+    if (view.quick && view.quick.length) out = out.filter(function(item) {
+      return view.quick.every(function(q) { return quickTest(view, q, item.row); });
+    });
     return out;
   }
 
@@ -1620,6 +1766,14 @@
     distinctCounter: distinctCounter,
     vcfVariantStats: vcfVariantStats,
     vcfHasAlt: vcfHasAlt,
+    vcfKind: vcfKind,
+    genotypeOf: genotypeOf,
+    infoValue: infoValue,
+    quickTest: quickTest,
+    vcfInfoDefs: vcfInfoDefs,
+    vcfAnnotationFormat: vcfAnnotationFormat,
+    vcfWorstAnnotation: vcfWorstAnnotation,
+    clinvarSignificance: clinvarSignificance,
     vcfSampleFields: vcfSampleFields,
     decodeGenotype: decodeGenotype,
     vcfSampleSummary: vcfSampleSummary,

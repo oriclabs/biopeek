@@ -22,6 +22,10 @@
   var BamReader = window.BioPeekBam; // bam.js and tracks.js are loaded before this file
   var Tracks = window.BioPeekTracks;
   var Structure = window.BioPeekStructure; // structure.js
+  var Abif = window.BioPeekAbif; // abif.js: Sanger trace files
+  var Trace = window.BioPeekTrace; // trace.js: their chromatogram
+  var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
+  var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
   var Scatter = window.BioPeekScatter; // scatter.js
 
   // Saved settings. A browser can refuse storage outright (private windows,
@@ -290,7 +294,7 @@
 
   // Known bioinformatics data extensions (allowed even if not in FORMAT_MAP directly)
   var BIO_EXTS = {
-    fa: 1, fna: 1, faa: 1, fasta: 1, fq: 1, fastq: 1,
+    fa: 1, fna: 1, faa: 1, fasta: 1, fq: 1, fastq: 1, ab1: 1, abi: 1, fsa: 1,
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
     gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1,
@@ -509,11 +513,11 @@
     var rows = [];
     var lines = text.split("\n");
     var headerLine = null;
-    var metaLines = 0;
+    var metaLines = 0, infoLines = [];
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trimEnd();
       if (!line) continue;
-      if (line.substring(0, 2) === "##") { metaLines++; continue; }
+      if (line.substring(0, 2) === "##") { metaLines++; if (line.substring(0, 7) === "##INFO=") infoLines.push(line); continue; }
       if (line.charAt(0) === "#") { headerLine = line.substring(1).split("\t"); continue; }
       var parts = line.split("\t");
       if (parts.length < 8) continue;
@@ -536,7 +540,8 @@
     var samples = cols.slice(9);
     // vcfColumns: how many of the columns are the file's own (site fields,
     // FORMAT and samples); columns added later, such as INFO_ ones, come after.
-    return { columns: cols, colTypes: types, rows: rows, stats: vcfStatsOf(rows, metaLines, samples), vcfColumns: width, vcfSamples: samples };
+    return { columns: cols, colTypes: types, rows: rows, stats: vcfStatsOf(rows, metaLines, samples), vcfColumns: width, vcfSamples: samples,
+      vcfInfo: core.vcfInfoDefs(infoLines) };
   }
 
   function vcfStatsOf(rows, metaLines, samples) {
@@ -1588,6 +1593,11 @@
       // Stage 1: Read the first bytes as ArrayBuffer for magic byte check
       var headerReader = new FileReader();
       headerReader.onload = function() {
+        // A Sanger trace (ABIF): read whole, they are a few hundred KB
+        if (Abif && Abif.isAbif(new Uint8Array(headerReader.result.slice(0, 4)))) {
+          openAbif(file);
+          return;
+        }
         if (/\.bam$/i.test(file.name)) {
           loadBam(file, indexes.filter(function(index) { return index._bam === file; })[0]);
           return;
@@ -2399,6 +2409,7 @@
     document.getElementById("vw-view-tracks").style.display = hasTracks(f) ? "" : "none";
     document.getElementById("vw-view-structure").style.display = f.parsed.structure ? "" : "none";
     document.getElementById("vw-view-scatter").style.display = hasScatter(f) ? "" : "none";
+    document.getElementById("vw-view-trace").style.display = f.parsed.abif ? "" : "none";
 
     // Show diff button when 2+ same-format files are open
     var diffBtn = document.getElementById("vw-diff-btn");
@@ -2463,6 +2474,50 @@
     });
   }
 
+  // ── Sanger traces ──────────────────────────────────────────────
+  // An ABIF file opens as a table of its base calls (position, base,
+  // quality, peak) and a Trace view of its chromatogram. It is binary, so
+  // the recent files keep a way back to it on disk, not its content.
+  function openAbif(file) {
+    file.arrayBuffer().then(function(buffer) {
+      var r;
+      try { r = Abif.read(buffer); } catch (e) {
+        hideLoadingOverlay();
+        showFileError(file.name, "Not a readable trace file", e.message + "\n\nBioPeek reads Applied Biosystems ABIF files (.ab1, .abi, .fsa).");
+        settled(e);
+        return;
+      }
+      var rows = r.fragment ? [] : r.sequence.split("").map(function(ch, i) { return [i + 1, ch, r.qualities[i], r.peaks[i] !== undefined ? r.peaks[i] : ""]; });
+      var stats = Abif.stats(r);
+      r.details.forEach(function(d) { stats[d[0]] = d[1]; });
+      var parsed = {
+        format: "abi", columns: ["position", "base", "quality", "peak"], colTypes: ["num", "str", "num", "num"], rows: rows,
+        stats: stats, abif: r, warnings: r.fragment ? ["A fragment analysis file: no base calls, so its table is empty. The Trace view shows its dye channels."] : []
+      };
+      var f = { name: file.name, size: file.size, text: null, rawPreview: abifSummary(file.name, r), parsed: parsed, fileRef: file };
+      hideLoadingOverlay();
+      openTab(f, null);
+      applyView("trace");
+      renderView();
+    }, function(e) { hideLoadingOverlay(); showFileError(file.name, "Could not read the file", String(e && e.message || e)); settled(e); });
+  }
+
+  // The Raw view of a trace file: its details, then the read as FASTQ
+  function abifSummary(name, r) {
+    var lines = r.details.map(function(d) { return d[0] + ": " + d[1]; });
+    lines.push("Channels: " + r.channels.map(function(c) { return c.name; }).join(", ") + " (" + (r.channels[0] ? r.channels[0].data.length : 0) + " points)");
+    if (!r.fragment) lines.push("Trimmed (Mott, as Biopython's abi-trim): bases " + (r.trim[0] + 1) + "\u2013" + r.trim[1], "", Abif.fastq(r, name.replace(/\.[^.]+$/, ""), false));
+    return lines.join("\n");
+  }
+
+  function renderTraceView(f) {
+    var r = f.parsed.abif, short = (f.displayName || f.name).replace(/\.[^.]+$/, "");
+    liveView = Trace.mount(contentEl, {
+      read: r, name: f.displayName || f.name, state: (f._trace = f._trace || {}), save: downloadBlob,
+      fastq: function(trimmed) { return Abif.fastq(r, short, trimmed); }
+    });
+  }
+
   // ── Scatter plot ───────────────────────────────────────────────
   // scatter.js draws two number columns of a CSV or TSV. The points selected
   // there are kept with the tab (f.picked) and narrow its table.
@@ -2495,9 +2550,12 @@
   function pickedBanner(f) {
     var bar = document.createElement("div"), text = document.createElement("span");
     bar.className = "vw-bam-bar vw-picked-bar";
-    text.textContent = "Showing the " + f.picked.count.toLocaleString() + (f.picked.count === 1 ? " row" : " rows") + " selected in the scatter plot.";
+    var chart = f.picked.from === "chart", rows = f.picked.count.toLocaleString() + (f.picked.count === 1 ? " row" : " rows");
+    text.textContent = chart ? "Showing the " + rows + " in " + f.picked.label + (f.truncated ? ", of the records loaded." : ".")
+      : "Showing the " + rows + " selected in the scatter plot.";
     bar.appendChild(text);
-    [["Back to the plot", function() { applyView("scatter"); }], ["Show every row", function() { f.picked = null; currentPage = 0; }]].forEach(function(b) {
+    [chart ? ["Back to the stats", function() { applyView("stats"); }] : ["Back to the plot", function() { applyView("scatter"); }],
+      ["Show every row", function() { f.picked = null; currentPage = 0; }]].forEach(function(b) {
       var button = document.createElement("button");
       button.type = "button";
       button.className = "vw-tbtn";
@@ -2530,7 +2588,7 @@
   function applyView(v) {
     currentView = v;
     document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.toggle("active", b.getAttribute("data-view") === v); });
-    searchInput.style.display = ["console", "tracks", "structure", "scatter"].indexOf(v) !== -1 ? "none" : "";
+    searchInput.style.display = ["console", "tracks", "structure", "scatter", "trace"].indexOf(v) !== -1 ? "none" : "";
   }
   function syncModeButtons() {
     var tb = document.getElementById("vw-transpose-btn");
@@ -2627,6 +2685,7 @@
     }
 
     if (pickedOf(f) && currentView === "table") contentEl.appendChild(pickedBanner(f));
+    if (f.parsed.format === "vcf" && currentView === "table") contentEl.appendChild(vcfQuickBar(f));
 
     if (f._paged) {
       contentEl.appendChild(pagedBanner(f));
@@ -2796,6 +2855,7 @@
         case "tracks": renderTracksView(f); break;
         case "structure": renderStructureView(f); break;
         case "scatter": renderScatterView(f); break;
+        case "trace": renderTraceView(f); break;
       }
     }
     updateFooter(f);
@@ -4003,6 +4063,8 @@
 
     var cw = w - pad.left - pad.right, ch = h - pad.top - pad.bottom;
     var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h });
+    // How a value finds its bar, for a click that shows a bar's records
+    svg.setAttribute("data-hist", JSON.stringify({ min: min, max: max, binW: binW, bins: bins, constant: constant }));
 
     // Bars
     var bw = cw / bins;
@@ -4011,7 +4073,7 @@
       var bar = svgEl("rect", {
         x: pad.left + i * bw + 0.5, y: pad.top + ch - bh,
         width: Math.max(bw - 1, 1), height: bh,
-        fill: barColor, rx: 1
+        fill: barColor, rx: 1, "data-bin": i
       });
       // Bins hold [start, end); the last one holds its end too
       bar.innerHTML = "<title>" + (constant ? edge(min) : "[" + edge(min + i * binW) + ", " + edge(i === bins - 1 ? max : min + (i + 1) * binW) + (i === bins - 1 ? "]" : ")")) + ": " + counts[i] + "</title>";
@@ -4088,6 +4150,7 @@
 
       // Bar, with its full label and value on hover
       var rect = svgEl("rect", { x: pad.left, y: y, width: Math.max(bw, 2), height: barH, fill: color, rx: 3, opacity: 0.85 });
+      rect.setAttribute("data-label", d.label);
       rect.innerHTML = "<title>" + escapeHtml(d.label) + ": " + d.value.toLocaleString("en-US") + "</title>";
       svg.appendChild(rect);
 
@@ -4210,6 +4273,22 @@
   // GC% per sequence, counted from the sequence column as the whole-file
   // chart counts it (the gc_pct column is rounded to 0.1, which moves
   // values across bar edges); gc_pct only when there is no sequence.
+  // A row's GC %, as svgGcContent works it out, for a click on its bar
+  function rowGc(parsed) {
+    var gcCol = parsed.columns.indexOf("gc_pct"), seqCol = parsed.colTypes.indexOf("seq");
+    if (gcCol >= 0 && seqCol < 0) return function(r) { return Number(r[gcCol]); };
+    if (seqCol < 0) return function() { return NaN; };
+    return function(r) {
+      var seq = String(r[seqCol] || ""), gc = 0, total = 0;
+      for (var j = 0; j < seq.length; j++) {
+        var c = seq.charAt(j).toUpperCase();
+        if (c === "G" || c === "C") { gc++; total++; }
+        else if (c === "A" || c === "T" || c === "U") total++;
+      }
+      return total > 0 ? (gc / total) * 100 : NaN;
+    };
+  }
+
   function svgGcContent(parsed) {
     var rows = parsed.rows;
     var gcCol = parsed.columns.indexOf("gc_pct");
@@ -4508,6 +4587,7 @@
       var angle = (d.value / total) * Math.PI * 2;
       var endAngle = startAngle + angle;
       var p = svgEl("path", { d: donutSlicePath(cx, cy, r, ir, startAngle, endAngle), fill: d.color, opacity: 0.85 });
+      p.setAttribute("data-label", d.label);
       p.innerHTML = "<title>" + d.label + ": " + d.value.toLocaleString() + " (" + (d.value / total * 100).toFixed(1) + "%)</title>";
       svg.appendChild(p);
 
@@ -4804,6 +4884,7 @@
         var spark = svgSparkline(sparkData[key], 50, 16, "#a78bfa");
         if (spark) valueDiv.appendChild(spark);
       }
+      addAbout(card, Metrics && Metrics.about(f.bam ? "bam" : f.parsed.structure ? "structure" : f.parsed.format, key), figureScope(f, key));
       container.appendChild(card);
     });
 
@@ -4831,12 +4912,17 @@
       return v && v.seen > v.kept.length ? " (" + v.kept.length.toLocaleString() + " of " + v.seen.toLocaleString() + " records, sampled from the whole file)" : " (whole file)";
     };
 
+    // What a click on a bar picks: by chromosome, by width
+    var byChromPick = function(col) { return { label: function(r) { var c = String(r[col] || ""); return c && c !== "*" ? c : null; } }; };
+    var widthPick = { value: function(r) { return r[2] - r[1]; } };
+
     // FASTA: Length distribution + GC content
     if (f.parsed.format === "fasta") {
       var lenVals = valuesOf("length", function() { return f.parsed.rows.map(function(r) { return r[2]; }); });
-      addChartCard(container, "Length Distribution" + valueNote("length"), svgHistogram(lenVals, { color: "#34d399", label: "Sequence length (bp)" }), 3);
+      addChartCard(container, "Length Distribution" + valueNote("length"), svgHistogram(lenVals, { color: "#34d399", label: "Sequence length (bp)" }), 3,
+        { value: function(r) { return r[2]; } });
       if (f.parsed.seqType !== "protein") addChartCard(container, "GC Content Distribution" + valueNote("gc"),
-        whole ? svgHistogram(valuesOf("gc"), { color: "#22d3ee", label: "GC %", bins: 30 }) : svgGcContent(f.parsed), 3);
+        whole ? svgHistogram(valuesOf("gc"), { color: "#22d3ee", label: "GC %", bins: 30 }) : svgGcContent(f.parsed), 3, { value: rowGc(f.parsed) });
 
       // GC sliding window plot (first sequence only, if long enough)
       if (f.parsed.seqType !== "protein") {
@@ -4862,16 +4948,18 @@
       addChartCard(container, "Per-Base Quality" + (whole ? " (whole file)" : firstOnly),
         whole ? svgPerBaseQuality([], { totals: whole.perBase }) : svgPerBaseQuality(f.parsed.rows), 3);
       var fqLens = valuesOf("length", function() { return f.parsed.rows.map(function(r) { return r[1]; }); });
-      addChartCard(container, "Read Length Distribution" + valueNote("length"), svgHistogram(fqLens, { color: "#60a5fa", label: "Read length (bp)" }), 3);
+      addChartCard(container, "Read Length Distribution" + valueNote("length"), svgHistogram(fqLens, { color: "#60a5fa", label: "Read length (bp)" }), 3,
+        { value: function(r) { return r[1]; } });
       var fqQuals = valuesOf("quality", function() { return f.parsed.rows.map(function(r) { return parseFloat(r[2]); }); });
-      addChartCard(container, "Mean Quality Distribution" + valueNote("quality"), svgHistogram(fqQuals, { color: "#34d399", label: "Mean Phred score" }), 3);
+      addChartCard(container, "Mean Quality Distribution" + valueNote("quality"), svgHistogram(fqQuals, { color: "#34d399", label: "Mean Phred score" }), 3,
+        { value: function(r) { return parseFloat(r[2]); } });
     }
 
     // VCF: Variant type donut + Chromosome distribution
     if (f.parsed.format === "vcf") {
-      addChartCard(container, "Variant Types" + exactly, svgVariantDonut(whole ? whole.cards : f.parsed.stats), 2);
+      addChartCard(container, "Variant Types" + exactly, svgVariantDonut(whole ? whole.cards : f.parsed.stats), 2, { label: function(r) { return core.vcfKind(r); } });
       var variantRows = f.parsed.rows.filter(core.vcfHasAlt);
-      addChartCard(container, "Variants by Chromosome" + exactly, byChrom(variantRows, 0), 3);
+      addChartCard(container, "Variants by Chromosome" + exactly, byChrom(variantRows, 0), 3, { label: function(r) { return core.vcfHasAlt(r) ? r[0] : null; } });
       addChartCard(container, "Variants along Chromosomes" + exactly, along(variantRows, { chrom: 0, start: 1, end: 1, oneBased: true, noun: "variants" }), "full");
     }
 
@@ -4882,18 +4970,21 @@
       var bedSizes = chartRows.map(function(r) { return r[2] - r[1]; });
       if (bedSub === "bedgraph") {
         addChartCard(container, "Signal along Chromosomes" + exactly, along(bedRows, { chrom: 0, start: 1, end: 2, value: 3, noun: "intervals" }), "full");
-        addChartCard(container, "Value Distribution" + sampled, svgHistogram(chartRows.map(function(r) { return r[3]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "Value" }), 3);
-        addChartCard(container, "Intervals by Chromosome" + exactly, byChrom(bedRows, 0), 3);
+        addChartCard(container, "Value Distribution" + sampled, svgHistogram(chartRows.map(function(r) { return r[3]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "Value" }), 3,
+          { value: function(r) { return r[3]; } });
+        addChartCard(container, "Intervals by Chromosome" + exactly, byChrom(bedRows, 0), 3, byChromPick(0));
       } else if (bedSub === "narrowpeak" || bedSub === "broadpeak") {
         addChartCard(container, "Peaks along Chromosomes" + exactly, along(bedRows, { chrom: 0, start: 1, end: 2, noun: "peaks" }), "full");
-        addChartCard(container, "Peak Width Distribution" + sampled, svgHistogram(bedSizes, { color: "#fbbf24", label: "Peak width (bp)" }), 3);
-        addChartCard(container, "Signal Value Distribution" + sampled, svgHistogram(chartRows.map(function(r) { return r[6]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "signalValue" }), 3);
+        addChartCard(container, "Peak Width Distribution" + sampled, svgHistogram(bedSizes, { color: "#fbbf24", label: "Peak width (bp)" }), 3, widthPick);
+        addChartCard(container, "Signal Value Distribution" + sampled, svgHistogram(chartRows.map(function(r) { return r[6]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "signalValue" }), 3,
+          { value: function(r) { return r[6]; } });
         var qs = chartRows.map(function(r) { return r[8]; }).filter(function(v) { return !isNaN(v) && v >= 0; });
-        if (qs.length) addChartCard(container, "q-value Distribution (-log10)" + sampled, svgHistogram(qs, { color: "#22d3ee", label: "-log10 q" }), 3);
-        addChartCard(container, "Peaks by Chromosome" + exactly, byChrom(bedRows, 0), 3);
+        if (qs.length) addChartCard(container, "q-value Distribution (-log10)" + sampled, svgHistogram(qs, { color: "#22d3ee", label: "-log10 q" }), 3,
+          { value: function(r) { return r[8] >= 0 ? r[8] : NaN; } });
+        addChartCard(container, "Peaks by Chromosome" + exactly, byChrom(bedRows, 0), 3, byChromPick(0));
       } else {
-        addChartCard(container, "Region Size Distribution" + sampled, svgHistogram(bedSizes, { color: "#fbbf24", label: "Region size (bp)" }), 3);
-        addChartCard(container, "Regions by Chromosome" + exactly, byChrom(bedRows, 0), 3);
+        addChartCard(container, "Region Size Distribution" + sampled, svgHistogram(bedSizes, { color: "#fbbf24", label: "Region size (bp)" }), 3, widthPick);
+        addChartCard(container, "Regions by Chromosome" + exactly, byChrom(bedRows, 0), 3, byChromPick(0));
         addChartCard(container, "Regions along Chromosomes" + exactly, along(bedRows, { chrom: 0, start: 1, end: 2, noun: "regions" }), "full");
       }
     }
@@ -4906,15 +4997,16 @@
       var gbEntries = Object.entries(gbTypes).sort(function(a, b) { return b[1] - a[1]; }).slice(0, 12);
       if (gbEntries.length) addChartCard(container, "Feature Types", svgBarChart(gbEntries.map(function(e) {
         return { label: e[0], value: e[1], color: featureColour(e[0]) };
-      }), { labelWidth: 100 }), 3);
+      }), { labelWidth: 100 }), 3, { label: function(r) { return r[1] !== "source" ? r[1] : null; } });
       var gbLens = f.parsed.rows.filter(function(r) { return r[1] !== "source"; }).map(function(r) { return r[5]; });
-      if (gbLens.length) addChartCard(container, "Feature Lengths", svgHistogram(gbLens, { color: "#7c3aed", label: "Length (bp)" }), 3);
+      if (gbLens.length) addChartCard(container, "Feature Lengths", svgHistogram(gbLens, { color: "#7c3aed", label: "Length (bp)" }), 3,
+        { value: function(r) { return r[1] !== "source" ? r[5] : NaN; } });
     }
 
     // GFF: Feature types + Chromosome distribution
     if (f.parsed.format === "gff") {
-      addChartCard(container, "Feature Types" + exactly, whole ? svgFeatureTypeBars(whole.types) : svgFeatureTypes(f.parsed.rows), 3);
-      addChartCard(container, "Features by Chromosome" + exactly, byChrom(f.parsed.rows, 0), 3);
+      addChartCard(container, "Feature Types" + exactly, whole ? svgFeatureTypeBars(whole.types) : svgFeatureTypes(f.parsed.rows), 3, { label: function(r) { return r[2]; } });
+      addChartCard(container, "Features by Chromosome" + exactly, byChrom(f.parsed.rows, 0), 3, byChromPick(0));
       addChartCard(container, "Features along Chromosomes" + exactly, along(f.parsed.rows, { chrom: 0, start: 3, end: 4, oneBased: true, noun: "features" }), "full");
     }
 
@@ -4922,19 +5014,28 @@
     if (f.parsed.format === "sam") {
       var samWhole = whole && !f.bam;
       var mapqs = (samWhole ? chartRows : f.parsed.rows).map(function(r) { return r[4]; });
-      addChartCard(container, "Mapping Quality Distribution" + (samWhole ? sampled : firstOnly), svgHistogram(mapqs, { color: "#a78bfa", label: "MAPQ", bins: 30 }), 3);
-      addChartCard(container, "Alignments by Chromosome" + (samWhole ? exactly : firstOnly), samWhole ? svgChromBars(whole.chrom) : svgChromDistribution(f.parsed.rows, 2), 3);
+      addChartCard(container, "Mapping Quality Distribution" + (samWhole ? sampled : firstOnly), svgHistogram(mapqs, { color: "#a78bfa", label: "MAPQ", bins: 30 }), 3,
+        { value: function(r) { return r[4]; } });
+      addChartCard(container, "Alignments by Chromosome" + (samWhole ? exactly : firstOnly), samWhole ? svgChromBars(whole.chrom) : svgChromDistribution(f.parsed.rows, 2), 3, byChromPick(2));
       var readLens = (samWhole ? chartRows : f.parsed.rows).filter(function(r) { return r[9] && r[9] !== "*"; }).map(function(r) { return r[9].length; });
-      if (readLens.length) addChartCard(container, "Read Length Distribution" + (samWhole ? sampled : firstOnly), svgHistogram(readLens, { color: "#22d3ee", label: "Read length (bp)" }), 3);
+      if (readLens.length) addChartCard(container, "Read Length Distribution" + (samWhole ? sampled : firstOnly), svgHistogram(readLens, { color: "#22d3ee", label: "Read length (bp)" }), 3,
+        { value: function(r) { return r[9] && r[9] !== "*" ? r[9].length : NaN; } });
       addChartCard(container, "Alignments along Chromosomes" + (samWhole ? exactly : firstOnly), samWhole ? svgPositionTrackFromBins(whole.positions, { chrom: 2, start: 3, end: 3, noun: "alignments" }) : svgPositionTrack(f.parsed.rows, { chrom: 2, start: 3, end: 3, oneBased: true, noun: "alignments" }), "full");
       if (f.bam) addBamCharts(container, f);
     }
 
-    // CSV/TSV: Histograms for numeric columns (up to 4)
+    // CSV/TSV: plots for a table BioPeek recognises, then histograms for
+    // numeric columns (up to 4)
+    if ((f.parsed.format === "csv" || f.parsed.format === "tsv") && Plots && f._recognised !== "off") {
+      var known = Plots.recognise(f.parsed.columns, f.parsed.colTypes);
+      if (known) addRecognisedPlots(container, f, known, whole && whole.plots ? " (whole file)" : firstOnly, whole && whole.plots);
+    }
     if (f.parsed.format === "csv" || f.parsed.format === "tsv") {
       var numCharts = svgNumericColumns(whole ? { parsed: { columns: f.parsed.columns, colTypes: f.parsed.colTypes, rows: chartRows } } : f);
       numCharts.slice(0, 4).forEach(function(nc) {
-        addChartCard(container, nc.col + " Distribution" + (whole ? sampled : (nc.sampled ? " (10,000 rows sampled evenly)" : "") + firstOnly), nc.svg, 2);
+        var ci = f.parsed.columns.indexOf(nc.col);
+        addChartCard(container, nc.col + " Distribution" + (whole ? sampled : (nc.sampled ? " (10,000 rows sampled evenly)" : "") + firstOnly), nc.svg, 2,
+          ci < 0 ? null : { value: function(r) { return typeof r[ci] === "number" ? r[ci] : NaN; } });
       });
     }
 
@@ -5311,6 +5412,21 @@
   // feature type and position (in POSITION_BIN bins), a VCF's variant types,
   // and a uniform sample of records (CHART_SAMPLE) for the distributions.
   var CHART_SAMPLE = 10000;
+  // A VCF's site columns (CHROM to INFO): all the whole-file pass needs. A
+  // file with thousands of samples (1000 Genomes: 2,504) would otherwise be
+  // split into every genotype and keep them for the chart sample, which ran
+  // the page out of memory.
+  var VCF_SITE = 8;
+  function vcfSiteText(text) {
+    var out = [], at = 0;
+    while (at < text.length) {
+      var nl = text.indexOf("\n", at), end = nl === -1 ? text.length : nl, cut = at;
+      for (var k = 0; k < VCF_SITE && cut !== -1 && cut < end; k++) { cut = text.indexOf("\t", cut) ; if (cut === -1 || cut >= end) { cut = -1; break; } cut++; }
+      out.push(text.substring(at, cut === -1 ? end : cut - 1));
+      at = end + 1;
+    }
+    return out.join("\n") + (text.charAt(text.length - 1) === "\n" ? "\n" : "");
+  }
   var MAX_QUALITY_POSITIONS = 50000;
   var POSITION_BIN = 5000;
   // Starts of VCF, GFF and SAM are 1-based; BED's are 0-based.
@@ -5391,7 +5507,7 @@
           text = text.substring(at);
           if (!text) return;
         }
-        var parsed = parseFile(f.name, header + text);
+        var parsed = parseFile(f.name, fmt === "vcf" ? vcfSiteText(header + text) : header + text);
         var rows = parsed.rows;
         if (fmt === "vcf") {
           var v = vcfVariantStats(rows);
@@ -5469,6 +5585,10 @@
     var leftover = ""; // partial line from previous chunk
     var totalRows = 0;
     var headerSkipped = false;
+
+    // A recognised table's plot columns (volcano, Manhattan, QQ)
+    var plotKnown = (fmt === "csv" || fmt === "tsv") && Plots && f._recognised !== "off" ? Plots.recognise(f.parsed.columns, colTypes) : null;
+    var plotRows = plotKnown ? Plots.collector(plotKnown) : null;
 
     // Per-column accumulators
     var colStats = [];
@@ -5601,9 +5721,10 @@
       if (isHeaderLine(line)) return;
 
       // CSV cells may be quoted and hold commas
-      var fields = fmt === "csv" ? splitCsvLine(line, ",") : line.split(delim);
+      var fields = fmt === "csv" ? splitCsvLine(line, ",") : fmt === "vcf" ? line.split(delim, VCF_SITE) : line.split(delim);
       if (fmt === "sam" && fields.length > 12) fields = fields.slice(0, 11).concat(fields.slice(11).join(" "));
       totalRows++;
+      if (plotRows) plotRows.row(fields);
 
       for (var ci = 0; ci < Math.min(fields.length, colCount); ci++) {
         var raw = fields[ci];
@@ -5688,6 +5809,9 @@
         columns: []
       };
       results.charts = charts.result();
+      if (plotRows) results.charts.plots = plotRows.result();
+      // A VCF's FORMAT and sample columns are counted, not summarised
+      if (fmt === "vcf") for (var vc = VCF_SITE; vc < colStats.length; vc++) { colStats[vc].count = totalRows; colStats[vc].onlyCounted = true; }
       for (var ci = 0; ci < colStats.length; ci++) {
         var cs = colStats[ci];
         var col = {
@@ -5722,6 +5846,8 @@
     // Start
     onProgress("Starting stream...", 0);
     readAll().catch(function(e) {
+      // also a failure while the view is drawn again with the results
+      if (window.console) console.error(e);
       var problem = e && e.message || String(e);
       onProgress("Stopped: " + problem, 100);
       if (onError) onError(problem);
@@ -5857,7 +5983,10 @@
     });
   }
 
-  function addChartCard(container, title, svgNode, span) {
+  // pick, when given, lets a click on a bar show its records in the table:
+  // { value: row -> number } for a histogram, { label: row -> text } for bars
+  // and slices; null or NaN for a record the chart leaves out.
+  function addChartCard(container, title, svgNode, span, pick) {
     var card = document.createElement("div");
     card.className = "vw-stat-card";
     // span "full": the whole row, whatever the number of grid columns
@@ -5888,7 +6017,240 @@
       saveSingleChartPng(svg, title.replace(/[^a-zA-Z0-9]+/g, "_").toLowerCase());
     });
     card.appendChild(saveBtn);
+    if (pick) pickable(svgNode, title, pick);
+    var scope = /\(([^()]*)\)\s*$/.exec(title);
+    addAbout(card, Metrics && Metrics.aboutChart(title), scope ? scope[1].charAt(0).toUpperCase() + scope[1].slice(1) : "The records loaded", true);
     container.appendChild(card);
+  }
+
+  // ── Recognised tables ─────────────────────────────────────────
+  // Differential expression results get a volcano and an MA plot, GWAS
+  // results a Manhattan and a QQ plot. A note says which columns led to the
+  // guess, with the thresholds to change and a way to turn the plots off.
+  function addRecognisedPlots(container, f, known, scopeNote, wholeFile) {
+    var o = f._plotOptions = f._plotOptions || { alpha: 0.05, lfc: 1 };
+    var cols = known.cols, columns = f.parsed.columns;
+    // the whole file's columns once Compute Full-File Stats has read them
+    var src = wholeFile || Plots.fromRows(f.parsed.rows, cols);
+    var note = document.createElement("div");
+    note.className = "vw-stat-card vw-recognised";
+    note.style.gridColumn = "1 / -1";
+    var text = document.createElement("p");
+    text.textContent = (known.kind === "de" ? "This table looks like differential expression results" : "This table looks like GWAS results") +
+      ", from " + known.why + ". The plots below follow from that; they are a first look, not a finding.";
+    note.appendChild(text);
+    var controls = document.createElement("div");
+    controls.className = "vw-recognised-controls";
+    var number = function(label, key, step) {
+      var l = document.createElement("label"), input = document.createElement("input");
+      l.textContent = label + " ";
+      input.type = "number"; input.step = step; input.value = o[key]; input.min = "0";
+      input.addEventListener("change", function() { var v = Number(input.value); if (isFinite(v) && v >= 0) { o[key] = v; renderView(); } });
+      l.appendChild(input);
+      controls.appendChild(l);
+    };
+    if (known.kind === "de") {
+      number((cols.adjusted ? "Adjusted p below" : "p below"), "alpha", "0.01");
+      number("|log2 fold change| at least", "lfc", "0.5");
+    }
+    var off = document.createElement("button");
+    off.type = "button";
+    off.className = "vw-tbtn";
+    off.textContent = "Not this kind of table";
+    off.addEventListener("click", function() { f._recognised = "off"; renderView(); });
+    controls.appendChild(off);
+    note.appendChild(controls);
+    if (f.truncated && !wholeFile) {
+      var partial = document.createElement("p");
+      partial.className = "vw-recognised-partial";
+      partial.textContent = "These plots cover the records loaded. Compute Full-File Stats, at the end of this page, draws them from the whole file.";
+      note.appendChild(partial);
+    }
+    container.appendChild(note);
+
+    var name = function(d) {
+      var g = src.name(d.i);
+      return (g ? String(g) + "  " : "") + (d.p !== undefined ? "p = " + Number(d.p).toPrecision(3) : "");
+    };
+    // a point opens its row in the table, when that row is loaded
+    var pick = function(d) { if (d.row >= 0) openAtRow(activeTab, d.row); };
+    var w = chartWidth(560);
+    if (known.kind === "de") {
+      var v = Plots.volcano(src, o);
+      var labels = Plots.topRows(v.points, 10).map(function(d) { return { x: d.x, y: d.y, text: String(src.name(d.i) || "") }; });
+      var pLabel = cols.adjusted ? "adjusted p" : "p";
+      addCanvasCard(container, "Volcano Plot" + scopeNote, Plots.draw({
+        points: v.points, xLabel: "log2 fold change (" + columns[cols.lfc] + ")", yLabel: "\u2212log10 " + pLabel + " (" + columns[cols.p] + ")", yFromZero: true,
+        hlines: [[-Math.log10(o.alpha), pLabel + " = " + o.alpha]], vlines: o.lfc > 0 ? [[-o.lfc], [o.lfc]] : [], labels: labels, name: name, pick: pick,
+        summary: "Volcano plot: " + v.counts.up + " up, " + v.counts.down + " down, " + v.counts.ns + " not significant"
+      }, w, 340), [["Up", v.counts.up], ["Down", v.counts.down], ["Not significant", v.counts.ns], ["Left out (NA)", v.counts.missing]]);
+      if (cols.mean >= 0) {
+        var m = Plots.ma(src, cols.meanLog, { alpha: o.alpha });
+        addCanvasCard(container, "MA Plot" + scopeNote, Plots.draw({
+          points: m.points, xLabel: (cols.meanLog ? "" : "log10 ") + columns[cols.mean], yLabel: "log2 fold change", hlines: [[0, ""]], name: name, pick: pick,
+          summary: "MA plot of " + m.points.length + " genes"
+        }, w, 300), [["Significant up", m.counts.up], ["Significant down", m.counts.down], ["Left out", m.counts.missing]]);
+      }
+    } else {
+      var man = Plots.manhattan(src);
+      addCanvasCard(container, "Manhattan Plot" + scopeNote, Plots.draw({
+        points: man.points, xLabel: "Chromosome", yLabel: "\u2212log10 p", yFromZero: true, xMin: 0,
+        xTicks: man.chroms.map(function(c) { return [(c.start + c.end) / 2, c.name.replace(/^chr/i, "")]; }),
+        hlines: [[-Math.log10(5e-8), "5\u00d710\u207b\u2078"], [5, "10\u207b\u2075"]], name: name, pick: pick,
+        summary: "Manhattan plot: " + man.genomeWide + " variants below 5e-8"
+      }, w, 320), [["p < 5\u00d710\u207b\u2078", man.genomeWide], ["p < 10\u207b\u2075", man.suggestive], ["Left out", man.missing]]);
+      var q = Plots.qq(src);
+      addCanvasCard(container, "QQ Plot" + scopeNote, Plots.draw({
+        points: q.points.map(function(d) { return { x: d.x, y: d.y, group: "one" }; }), xLabel: "Expected \u2212log10 p", yLabel: "Observed \u2212log10 p",
+        yFromZero: true, xMin: 0, diagonal: true, summary: "QQ plot, lambda " + q.lambda.toFixed(3)
+      }, Math.min(w, 380), 320), [["\u03bb (genomic inflation)", Number.isFinite(q.lambda) ? q.lambda.toFixed(3) : "N/A"], ["p-values", q.n]]);
+    }
+  }
+
+  // A canvas plot in a card, with its figures under it and a Save PNG
+  function addCanvasCard(container, title, canvas, figures) {
+    var card = document.createElement("div");
+    card.className = "vw-stat-card";
+    card.style.gridColumn = "span 3";
+    var label = document.createElement("div");
+    label.className = "vw-stat-label";
+    label.textContent = title;
+    card.appendChild(label);
+    card.appendChild(canvas);
+    var list = document.createElement("dl");
+    list.className = "vw-plot-figures";
+    (figures || []).forEach(function(fg) {
+      var dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = fg[0];
+      dd.textContent = typeof fg[1] === "number" ? fg[1].toLocaleString("en-US") : fg[1];
+      list.appendChild(dt);
+      list.appendChild(dd);
+    });
+    card.appendChild(list);
+    var save = document.createElement("button");
+    save.className = "vw-chart-save";
+    save.textContent = "Save PNG";
+    save.addEventListener("click", function() {
+      canvas.toBlob(function(b) { if (b) downloadBlob(b, title.replace(/\s*\(.*$/, "").replace(/[^a-zA-Z0-9]+/g, "_").toLowerCase() + ".png"); });
+    });
+    card.appendChild(save);
+    addAbout(card, Metrics && Metrics.aboutChart(title), (/\(([^()]*)\)\s*$/.exec(title) || [0, "The records loaded"])[1], true);
+    container.appendChild(card);
+  }
+
+  // ── Chart to table ────────────────────────────────────────────
+  // A bar's records, the same ones the bar counts (the histogram's own rule
+  // finds each value's bar), shown in the table with a note saying so.
+  function pickable(svg, title, pick) {
+    if (!svg || svg.nodeType !== 1) return;
+    var marks = svg.querySelectorAll(pick.value ? "[data-bin]" : "[data-label]");
+    if (!marks.length) return;
+    var chart = title.replace(/\s*\(.*$/, "");
+    var nameOf = function(m) { var t = m.querySelector("title"); return t ? t.textContent.replace(/: [\d,.]+( \([^)]*\))?$/, "") : ""; };
+    marks.forEach(function(m) {
+      m.classList.add("vw-pickable");
+      m.setAttribute("tabindex", "0");
+      m.setAttribute("role", "button");
+      m.setAttribute("aria-label", chart + ", " + (m.querySelector("title") || { textContent: "" }).textContent + ": show these records in the table");
+    });
+    var show = function(m) {
+      var f = files[activeTab];
+      if (!f) return;
+      var test;
+      if (pick.value) {
+        var h = JSON.parse(svg.getAttribute("data-hist")), bin = Number(m.getAttribute("data-bin"));
+        test = function(r) {
+          var v = pick.value(r);
+          if (typeof v !== "number" || isNaN(v) || v < h.min || v > h.max) return false;
+          return h.constant ? v === h.min : Math.min(Math.floor((v - h.min) / h.binW), h.bins - 1) === bin;
+        };
+      } else {
+        var want = m.getAttribute("data-label");
+        test = function(r) { var l = pick.label(r); return l !== null && l !== undefined && String(l) === want; };
+      }
+      var rows = f.parsed.rows, mask = new Uint8Array(rows.length), count = 0;
+      for (var i = 0; i < rows.length; i++) if (test(rows[i])) { mask[i] = 1; count++; }
+      var name = nameOf(m);
+      if (!count) { showToast("None of the loaded records are in " + name + "."); return; }
+      f.picked = { rows: rows, mask: mask, count: count, id: ++pickCount, from: "chart", label: chart + ": " + name };
+      currentPage = 0;
+      applyView("table");
+      renderView();
+    };
+    svg.addEventListener("click", function(e) { var m = e.target.closest && e.target.closest(".vw-pickable"); if (m) show(m); });
+    svg.addEventListener("keydown", function(e) {
+      if ((e.key === "Enter" || e.key === " ") && e.target.classList && e.target.classList.contains("vw-pickable")) { e.preventDefault(); show(e.target); }
+    });
+  }
+
+  // ── About this metric ─────────────────────────────────────────
+  // Figures read from the header are the whole file's, however much of it
+  // is loaded.
+  var HEADER_FIGURES = { "Samples": 1, "Meta lines": 1, "Header lines": 1, "Columns": 1, "Comment lines": 1, "Entry": 1, "Method": 1,
+    "Resolution": 1, "File size": 1, "Compressed size": 1, "Topology": 1, "Organism": 1 };
+  function figureScope(f, key) {
+    if (key === "Records loaded") return "";
+    if (HEADER_FIGURES[key]) return "The whole file (from its header)";
+    var b = f.bam, full = f._fullStats && f._fullStats.charts && f._fullStats.charts.cards;
+    if (b && b.region) return "The region read through the index";
+    if (b && b.counts && !b.counts.problem && /^(Alignments|Mapped|Unmapped|Map rate|Paired)$/.test(key)) return "The whole file: every read counted";
+    if (full && key in full) return "The whole file (Compute Full-File Stats)";
+    if (f._paged) return "Records " + (f._paged.start + 1).toLocaleString() + "\u2013" + (f._paged.start + f.parsed.rows.length).toLocaleString() + ", the page loaded";
+    if (f.truncated) return "The first " + f.parsed.rows.length.toLocaleString() + " records, the part loaded; Compute Full-File Stats counts the whole file";
+    return "The whole file";
+  }
+
+  // A ? beside a card's title opens what the figure means, how it is worked
+  // out, what part of the file it covers and what it has been checked
+  // against. It sits beside the title, not in it, so the title's text stays
+  // the figure's name.
+  var aboutCount = 0;
+  function addAbout(card, info, scope, chart) {
+    if (!info) return;
+    var btn = document.createElement("button"), id = "vw-about-" + (++aboutCount), panel = null, span = card.style.gridColumn;
+    btn.type = "button";
+    btn.className = "vw-about-btn" + (chart ? " vw-about-chart" : "");
+    btn.textContent = "?";
+    btn.title = "How " + info.key + " is worked out";
+    btn.setAttribute("aria-label", "About " + info.key);
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-controls", id);
+    btn.addEventListener("click", function() {
+      if (panel) {
+        panel.remove();
+        panel = null;
+        card.style.gridColumn = span;
+        btn.setAttribute("aria-expanded", "false");
+        return;
+      }
+      panel = document.createElement("div");
+      panel.className = "vw-about";
+      panel.id = id;
+      var list = document.createElement("dl");
+      var add = function(term, text) {
+        if (!text) return;
+        var dt = document.createElement("dt"), dd = document.createElement("dd");
+        dt.textContent = term;
+        dd.textContent = text;
+        list.appendChild(dt);
+        list.appendChild(dd);
+      };
+      add("What", info.what);
+      add("Worked out", info.how);
+      add("Covers", scope);
+      add("Agrees with", info.checked.length ? info.checked.join("; ") : "Not yet checked against another tool");
+      add("Note", info.note);
+      panel.appendChild(list);
+      if (info.checked.length) {
+        var foot = document.createElement("p");
+        foot.textContent = "Checked on test and public files: this is how BioPeek counts, not a check of this file's content.";
+        panel.appendChild(foot);
+      }
+      card.appendChild(panel);
+      if (!chart) card.style.gridColumn = "span 2";
+      btn.setAttribute("aria-expanded", "true");
+    });
+    card.appendChild(btn);
   }
 
   // Chart labels are coloured by the theme (fill: var(--vw-text...)); a saved
@@ -6774,6 +7136,8 @@
       search: { term: searchTerm || "", regex: !!regexSearch }, motif: motifTerm || "",
       sort: sort, hidden: hidden,
       picked: picked ? picked.mask : null,
+      quick: f.quick && f.quick.length ? f.quick : null,
+      annotation: f.quick && f.quick.length && f.parsed.format === "vcf" ? core.vcfAnnotationFormat(vcfInfoOf(f)) : null,
       bookmarks: bookmarkFilterActive && bookmarkedRows[activeTab] && bookmarkedRows[activeTab].size ? bookmarkedRows[activeTab] : null
     };
   }
@@ -6808,7 +7172,7 @@
   function getFilteredRows(f) {
     // Cache key: avoid recomputing when called multiple times per render
     var cfKey = JSON.stringify(activeRegionFilter()) + Object.keys(colFilters).map(function(k) { return k + ":" + Array.from(colFilters[k]).sort().join("+"); }).join(",");
-    var key = activeTab + "|" + searchTerm + "|" + motifTerm + "|" + cfKey + "|" + f.parsed.rows.length + "|rx:" + regexSearch + "|bf:" + bookmarkFilterActive + "|pick:" + (pickedOf(f) ? f.picked.id : "");
+    var key = activeTab + "|" + searchTerm + "|" + motifTerm + "|" + cfKey + "|" + f.parsed.rows.length + "|rx:" + regexSearch + "|bf:" + bookmarkFilterActive + "|pick:" + (pickedOf(f) ? f.picked.id : "") + "|q:" + JSON.stringify(f.quick || []);
     if (_filterCache && _filterKey === key) return _filterCache;
 
     var rows = core.filterView(describeView(f), getAllWrapped(f));
@@ -6820,7 +7184,8 @@
   function updateFooter(f) {
     var ff = files[activeTab];
     var hasColFilters = Object.keys(colFilters).length > 0;
-    var filtered = (searchTerm || hasColFilters || pickedOf(f)) ? getFilteredRows(f) : getAllWrapped(f);
+    var quickOn = !!(f.quick && f.quick.length);
+    var filtered = (searchTerm || hasColFilters || pickedOf(f) || quickOn) ? getFilteredRows(f) : getAllWrapped(f);
     var total = filtered.length;
     var totalPages = Math.ceil(total / pageSize) || 1;
     // Show row range for current page
@@ -6846,7 +7211,7 @@
     footerRows.textContent = total.toLocaleString() + " rows" + pageLabel + groupLabel + hlLabel + truncLabel;
     if (ff && ff.truncated) footerRows.style.color = "var(--vw-amber)";
     else footerRows.style.color = "";
-    if ((searchTerm || hasColFilters) && total !== f.parsed.rows.length) {
+    if ((searchTerm || hasColFilters || quickOn) && total !== f.parsed.rows.length) {
       footerFilter.style.display = "";
       footerFilter.textContent = "(filtered from " + f.parsed.rows.length.toLocaleString() + ")";
     } else {
@@ -8813,6 +9178,7 @@
     var toast = document.createElement("div");
     toast.style.cssText = "position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:400;background:var(--vw-accent);color:white;padding:8px 20px;border-radius:8px;font-family:var(--vw-sans);font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,0.3);animation:fadeIn 0.2s;";
     toast.textContent = msg;
+    toast.setAttribute("role", "status"); // read out by screen readers
     document.body.appendChild(toast);
     setTimeout(function() { toast.style.opacity = "0"; toast.style.transition = "opacity 0.3s"; }, 2000);
     setTimeout(function() { toast.remove(); }, 2500);
@@ -9342,7 +9708,7 @@
   });
 
   // View mode buttons (with transition animation - Feature 9)
-  ["table", "stats", "raw", "console", "tracks", "structure", "scatter"].forEach(function(v) {
+  ["table", "stats", "raw", "console", "tracks", "structure", "scatter", "trace"].forEach(function(v) {
     document.getElementById("vw-view-" + v).addEventListener("click", function() {
       if (currentView === v && !diffMode) return;
       applyView(v);
@@ -9507,7 +9873,7 @@
   // Number keys to switch views
   document.addEventListener("keydown", function(e) {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure", "7": "scatter" };
+    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure", "7": "scatter", "8": "trace" };
     if (viewMap[e.key] && activeTab >= 0 && document.getElementById("vw-view-" + viewMap[e.key]).style.display !== "none") {
       var v = viewMap[e.key];
       if (currentView === v && !diffMode) return;
@@ -10188,7 +10554,7 @@
     bar.style.cssText = "display:flex;align-items:center;gap:16px;padding:6px 12px;background:var(--vw-tab-bg);border-top:1px solid var(--vw-border);font-family:var(--vw-mono);font-size:12px;color:var(--vw-text-dim);flex-shrink:0;";
     var fmt = function(n) { return n.toLocaleString(undefined, {maximumFractionDigits: 2}); };
     bar.innerHTML =
-      '<span style="color:var(--vw-accent);font-weight:600">' + f.parsed.columns[numCol] + '</span>' +
+      '<span style="color:var(--vw-accent);font-weight:600">' + escapeHtml(f.parsed.columns[numCol]) + '</span>' +
       '<span>Count: <b style="color:var(--vw-text)">' + count + '</b></span>' +
       '<span>Sum: <b style="color:var(--vw-cyan)">' + fmt(sum) + '</b></span>' +
       '<span>Mean: <b style="color:var(--vw-text)">' + fmt(mean) + '</b></span>' +
@@ -10208,60 +10574,145 @@
   };
 
   // ── Feature 11: VCF INFO Field Parser ──────────────────────────
+  // The header's INFO definitions: from the parse, or read again from the
+  // start of the text for files read another way (streamed, paged)
+  function vcfInfoOf(f) {
+    if (f.parsed.vcfInfo) return f.parsed.vcfInfo;
+    var lines = String(f.text || f.rawPreview || "").slice(0, 2000000).split("\n").filter(function(l) { return l.substring(0, 7) === "##INFO="; });
+    return (f.parsed.vcfInfo = core.vcfInfoDefs(lines));
+  }
+
+  // INFO's keys as columns, typed as the header declares them (a value
+  // that is not a number, such as . or a list for each allele, stays as
+  // written). VEP's CSQ and SnpEff's ANN become the most severe
+  // annotation's gene, consequence, impact and HGVS; their raw text stays
+  // in INFO.
   function expandVcfInfo(f) {
     if (f.parsed.format !== "vcf") return;
     var infoIdx = f.parsed.columns.indexOf("INFO");
-    if (infoIdx === -1) infoIdx = f.parsed.columns.indexOf("info");
     if (infoIdx < 0) { showToast("No INFO column found"); return; }
+    if (f.parsed._infoExpanded) { showToast("INFO is already in columns"); return; }
+    var defs = vcfInfoOf(f), formats = core.vcfAnnotationFormat(defs);
+    var annotated = {};
+    formats.forEach(function(fm) { annotated[fm.id] = fm; });
 
-    // Collect unique keys from loaded rows
-    var keys = {};
-    var n = f.parsed.rows.length;
+    var keys = {}, n = f.parsed.rows.length;
     for (var i = 0; i < n; i++) {
-      var infoPairs = parseInfoField(f.parsed.rows[i][infoIdx]);
-      for (var j = 0; j < infoPairs.length; j++) {
-        keys[infoPairs[j].key] = 1;
-      }
+      var pairs = parseInfoField(f.parsed.rows[i][infoIdx]);
+      for (var j = 0; j < pairs.length; j++) if (!annotated[pairs[j].key]) keys[pairs[j].key] = 1;
     }
     var keyList = Object.keys(keys);
-    if (keyList.length === 0) { showToast("No INFO fields found"); return; }
+    if (!keyList.length && !formats.length) { showToast("No INFO fields found"); return; }
 
     pushUndo();
-    // Add new columns for each INFO key
-    keyList.forEach(function(key) {
-      f.parsed.columns.push("INFO_" + key);
-      // Determine type: check if all values are numeric
-      var isNum = true;
-      for (var ri = 0; ri < Math.min(n, 100); ri++) {
-        var pairs = parseInfoField(f.parsed.rows[ri][infoIdx]);
-        var found = false;
-        for (var pi = 0; pi < pairs.length; pi++) {
-          if (pairs[pi].key === key) { if (isNaN(parseFloat(pairs[pi].value))) isNum = false; found = true; break; }
-        }
+    var single = function(v) { return v !== "" && v !== "." && String(Number(v)) === String(v).trim() ? Number(v) : v; };
+    var types = keyList.map(function(key) {
+      var d = defs[key];
+      if (d) return d.number === "1" && (d.type === "Integer" || d.type === "Float") ? "num" : "str";
+      for (var ri = 0; ri < Math.min(n, 200); ri++) {
+        var v = core.infoValue(f.parsed.rows[ri][infoIdx], key);
+        if (typeof v === "string" && v !== "." && typeof single(v) !== "number") return "str";
       }
-      f.parsed.colTypes.push(isNum ? "num" : "str");
+      return "num";
+    });
+    var annCols = ["Gene", "Consequence", "Impact", "HGVS.c", "HGVS.p", "Annotations"];
+    keyList.forEach(function(key, k) { f.parsed.columns.push("INFO_" + key); f.parsed.colTypes.push(types[k]); });
+    formats.forEach(function(fm) {
+      annCols.forEach(function(c) {
+        f.parsed.columns.push(formats.length > 1 ? fm.id + " " + c : c);
+        f.parsed.colTypes.push(c === "Annotations" ? "num" : "str");
+      });
     });
 
-    // Populate values
     for (var ri = 0; ri < n; ri++) {
-      var infoPairs = parseInfoField(f.parsed.rows[ri][infoIdx]);
-      var infoMap = {};
-      for (var pi = 0; pi < infoPairs.length; pi++) infoMap[infoPairs[pi].key] = infoPairs[pi].value;
-      for (var ki = 0; ki < keyList.length; ki++) {
-        var val = infoMap[keyList[ki]] || "";
-        var colType = f.parsed.colTypes[f.parsed.columns.length - keyList.length + ki];
-        f.parsed.rows[ri].push(colType === "num" && val !== "" ? parseFloat(val) || 0 : val);
-      }
+      var row = f.parsed.rows[ri], info = row[infoIdx], map = {};
+      parseInfoField(info).forEach(function(p) { map[p.key] = p.value; });
+      keyList.forEach(function(key, k) {
+        var val = map[key];
+        if (val === undefined) row.push("");
+        else if (val === "true" && defs[key] && defs[key].type === "Flag") row.push("yes");
+        else row.push(types[k] === "num" ? single(val) : val);
+      });
+      formats.forEach(function(fm) {
+        var a = core.vcfWorstAnnotation(map[fm.id], fm);
+        if (!a) { annCols.forEach(function(c) { row.push(c === "Annotations" ? 0 : ""); }); return; }
+        row.push(a.gene, a.consequence, a.impact, a.hgvsc, a.hgvsp, a.count);
+      });
     }
+    f.parsed._infoExpanded = true;
 
-    // Invalidate caches
     f.parsed._colHints = null;
     f.parsed._summaryCache = null;
     f.parsed._anomalyCache = null;
     _cachedFile = null;
     _filterCache = null;
-    showToast("Expanded " + keyList.length + " INFO fields");
+    showToast("Expanded " + keyList.length + " INFO fields" + (formats.length ? " and the " + formats.map(function(fm) { return fm.id; }).join(" and ") + " annotations" : ""));
     renderView();
+  }
+
+  // ── VCF quick filters ──────────────────────────────────────────
+  // Chips above a VCF's table: PASS, QUAL 30 or more, SNPs, indels, high
+  // impact (with VEP or SnpEff annotations), pathogenic (with ClinVar's
+  // CLNSIG), and a sample's genotype. Each one narrows the rows; together
+  // they all apply.
+  function vcfQuickBar(f) {
+    var bar = document.createElement("div"), quick = f.quick || [];
+    bar.className = "vw-quick-bar";
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "Quick filters");
+    var defs = vcfInfoOf(f), hasAnn = core.vcfAnnotationFormat(defs).length > 0;
+    var some = function(test) { for (var i = 0; i < Math.min(f.parsed.rows.length, 5000); i++) if (test(f.parsed.rows[i])) return true; return false; };
+    var hasClin = !!defs.CLNSIG || some(function(r) { return /(^|;)CLNSIG=/.test(String(r[7])); });
+    var chips = [["pass", "PASS"], ["qual30", "QUAL \u2265 30"], ["snp", "SNPs"], ["indel", "Indels"]];
+    if (hasAnn) chips.push(["high", "High impact"]);
+    if (hasClin) chips.push(["pathogenic", "Pathogenic"]);
+    var set = function(next) { f.quick = next; _filterCache = null; currentPage = 0; renderView(); updateFooter(f); };
+    chips.forEach(function(c) {
+      var on = quick.some(function(q) { return q.id === c[0]; });
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "vw-chip";
+      b.textContent = c[1];
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.addEventListener("click", function() {
+        set(on ? quick.filter(function(q) { return q.id !== c[0]; }) : quick.concat([{ id: c[0] }]));
+      });
+      bar.appendChild(b);
+    });
+    var samples = f.parsed.vcfSamples || [];
+    if (samples.length) {
+      var gt = quick.filter(function(q) { return q.id === "gt"; })[0];
+      var who = document.createElement("select"), what = document.createElement("select");
+      who.setAttribute("aria-label", "Sample");
+      what.setAttribute("aria-label", "Genotype");
+      [["", "Any sample"]].concat(samples.slice(0, 5000).map(function(s, i) { return [String(9 + i), s]; })).forEach(function(o) {
+        var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; who.appendChild(op);
+      });
+      [["het", "het"], ["hom-alt", "hom-alt"], ["hom-ref", "hom-ref"]].forEach(function(o) {
+        var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; what.appendChild(op);
+      });
+      if (gt) { who.value = String(gt.col); what.value = gt.want; }
+      var pick = function() {
+        var rest = quick.filter(function(q) { return q.id !== "gt"; });
+        set(who.value ? rest.concat([{ id: "gt", col: Number(who.value), want: what.value }]) : rest);
+      };
+      who.addEventListener("change", pick);
+      what.addEventListener("change", pick);
+      var label = document.createElement("span");
+      label.textContent = "Genotype";
+      bar.appendChild(label);
+      bar.appendChild(who);
+      bar.appendChild(what);
+    }
+    if (quick.length) {
+      var clear = document.createElement("button");
+      clear.type = "button";
+      clear.className = "vw-chip vw-chip-clear";
+      clear.textContent = "Clear";
+      clear.addEventListener("click", function() { set([]); });
+      bar.appendChild(clear);
+    }
+    return bar;
   }
 
   // ── Feature 13: GC% Auto-Offer ─────────────────────────────────

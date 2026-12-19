@@ -572,6 +572,10 @@ def eva_file(cache, file_name):
 # from the file independently (plain Python/awk); they are kept under
 # "disputed", not compared.
 DISPUTED = {
+    "ALL.chr22.phase3_shapeit2_mvncall_integrated_v3plus_nounphased.rsID.genotypes.vcf.gz": {
+        "Ti/Tv ratio": "bcftools stats 1.25 on this file gives 2.39 (750,034 transitions, 314,468 transversions), as BioPeek does; "
+                       "EVA's 2.29 counts them another way it does not document",
+    },
     "GCF_000002985.6.fna": {
         "GC %": "NCBI's per-chromosome gc_count does not match its FASTA: chromosome I has 5,388,045 G+C, the report 5,558,428 "
                 "(the file gives 35.40% over all seven sequences)",

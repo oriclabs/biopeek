@@ -2,7 +2,18 @@
 
 ## Unreleased
 
+### Added
+- **What a figure means.** Each figure and chart in Stats has a **?** that says what it counts, how BioPeek works it out, which rows it covers (the loaded part or the whole file) and which tools or published figures it was checked against (`src/metrics.js`).
+- **From a chart to its rows.** A bar of a histogram, bar chart or pie opens its rows in the table, by mouse or keyboard, with Back to the stats.
+- **VCF quick filters**: PASS, QUAL ≥ 30, SNPs, indels, high impact, pathogenic (ClinVar), and a sample's genotype, one click each.
+- **Variant annotations in Expand INFO.** VEP's CSQ (and gnomAD's vep), SnpEff's ANN and bcftools csq's BCSQ give each record its most severe annotation: gene, consequence, impact, HGVS.c, HGVS.p and the number of annotations. It is the one `bcftools +split-vep -s worst` picks; all 141,712 records of bcftools' test files and gnomAD v4.1's chrY exomes agree (`scripts/annotation-reference.py`, `scripts/check-annotations.mjs`).
+- **Volcano, MA, Manhattan and QQ plots** for differential expression and GWAS results tables, recognised by their columns, with the guess explained, thresholds to change and a way to turn it off. Compute Full-File Stats draws them from the whole file. Checked against R: DESeq2's results on the airway data, and λ for a GWAS Catalog study (558,610 p-values) (`scripts/check-plots.mjs`).
+- **Sanger traces (ABIF: .ab1, .abi, .fsa)** open in a Trace view: the chromatogram with base calls, qualities and the trimmed ends, find by base or sequence, and FASTA/FASTQ export. Calls, qualities, peaks, traces and Mott trimming agree with Biopython on its test traces (`scripts/abif-reference.py`, `scripts/check-abif.mjs`).
+
 ### Fixed
+- **Compute Full-File Stats on a VCF with thousands of samples** (1000 Genomes' chr22, 2,504 samples) ran the page out of memory and stopped. The whole-file pass reads a VCF's eight site columns only. Its records, samples and Ti/Tv agree with bcftools stats.
+- **A VCF's Expand INFO** keeps `.` and values for each allele as written (they became 0), types fields as the header declares them, and does nothing the second time.
+- **Messages are read out by screen readers.**
 - **Stats are checked against Biopython, pandas and the format specifications.** `scripts/check-stats.mjs` opens files in the viewer and compares every figure of the Stats view with `scripts/reference-stats.py`; the test fixtures' figures are kept in `tests/reference/fixtures.json` (with the tool versions and each file's checksum) and checked on every test run. On the test fixtures, the sample files and 39 real files (ClinVar's 1.9 GB VCF among them) every figure now agrees.
 - **Compute Full-File Stats updates the summary figures too** (sequences, total length, N50, GC, reads, regions, features, rows and so on), and Save and Copy give them. Only the charts changed; the figures above them stayed those of the preview.
 - **A preview no longer passes a cut record off as whole.** It ends at the last whole record; a FASTA file whose first sequence is longer than the preview (a chromosome) says its length and GC are of the loaded part.
