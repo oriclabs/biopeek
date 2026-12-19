@@ -5248,7 +5248,8 @@
         count: 0,
         numCount: 0,
         sum: 0,
-        sumSq: 0, // for Welford's variance
+        mean: 0, // running mean and sum of squared differences (Welford),
+        m2: 0,   // so large coordinates keep their variance
         min: Infinity,
         max: -Infinity,
         // Reservoir sample for median approximation (keep 10000)
@@ -5264,6 +5265,8 @@
       if (fmt === "sam") return line.charAt(0) === "@";
       if (fmt === "fasta") return line.charAt(0) === ">";
       if (fmt === "fastq") return false; // handled differently
+      // BED and its kinds: comments and UCSC track / browser lines
+      if (fmt === "bed") return line.charAt(0) === "#" || /^(track|browser)(\s|$)/.test(line);
       return false;
     }
 
@@ -5277,12 +5280,25 @@
     var isFasta = (fmt === "fasta");
     var isFastq = (fmt === "fastq");
     var fastqLineInRecord = 0; // 0=header, 1=seq, 2=plus, 3=qual
-    var fastaSeqLen = 0, fastaGc = 0, fastaAt = 0;
+    var fastaSeqLen = 0, fastaGc = 0, fastaAt = 0, fastaOpen = false;
     var charts = chartAccumulator(f);
+    // Each column by its name: the FASTA and FASTQ readers give
+    // [id, description, length, (gc_pct,) sequence] and
+    // [id, length, avg_qual, sequence, quality].
+    function columnOf(name) { return f.parsed.columns.indexOf(name); }
+    var COL = {
+      id: columnOf("id"), description: columnOf("description"), length: columnOf("length"),
+      gc: columnOf("gc_pct"), avgQual: columnOf("avg_qual"), sequence: columnOf("sequence"), quality: columnOf("quality")
+    };
     function finishFasta() {
-      accumulateValue(1, fastaSeqLen); // col 1 = sequence (track length)
+      accumulateValue(COL.length, fastaSeqLen);
+      if (fastaGc + fastaAt > 0) {
+        var gcPct = Math.round(fastaGc / (fastaGc + fastaAt) * 1000) / 10;
+        accumulateValue(COL.gc, gcPct);
+        charts.value("gc", fastaGc / (fastaGc + fastaAt) * 100);
+      }
+      countValue(COL.sequence);
       charts.value("length", fastaSeqLen);
-      if (fastaGc + fastaAt > 0) charts.value("gc", fastaGc / (fastaGc + fastaAt) * 100);
       totalRows++;
     }
 
@@ -5292,12 +5308,14 @@
       // FASTA: special handling — track sequence lengths
       if (isFasta) {
         if (line.charAt(0) === ">") {
-          if (fastaSeqLen > 0) finishFasta();
+          if (fastaOpen) finishFasta(); // also a record with no sequence
+          fastaOpen = true;
           fastaSeqLen = 0; fastaGc = 0; fastaAt = 0;
-          // col 0 = name
-          var fastaName = line.substring(1).split(/\s/)[0];
-          accumulateValue(0, fastaName);
+          var fastaHeader = line.substring(1);
+          accumulateValue(COL.id, fastaHeader.split(/\s/)[0]);
+          accumulateValue(COL.description, fastaHeader);
         } else {
+          fastaOpen = true;
           fastaSeqLen += line.length;
           for (var gi = 0; gi < line.length; gi++) {
             var ch = line.charCodeAt(gi) | 32; // lower case
@@ -5313,21 +5331,21 @@
         if (fastqLineInRecord === 0) {
           // header line
           if (line.charAt(0) === "@") {
-            accumulateValue(0, line.substring(1).split(/\s/)[0]);
+            accumulateValue(COL.id, line.substring(1).split(/\s/)[0]);
           }
         } else if (fastqLineInRecord === 1) {
           // sequence
-          accumulateValue(1, line);
-          accumulateValue(1, line.length); // also track length as numeric
+          accumulateValue(COL.sequence, line);
+          accumulateValue(COL.length, line.length);
           charts.value("length", line.length);
         } else if (fastqLineInRecord === 3) {
           // quality
-          accumulateValue(3, line);
-          // Compute mean quality
+          countValue(COL.quality);
+          // Mean quality, as the table's avg_qual (one decimal)
           var qSum = 0;
           for (var qi = 0; qi < line.length; qi++) qSum += line.charCodeAt(qi) - 33;
           var meanQ = line.length > 0 ? qSum / line.length : 0;
-          accumulateValue(3, meanQ);
+          accumulateValue(COL.avgQual, Math.round(meanQ * 10) / 10);
           charts.value("quality", meanQ);
           charts.quality(line);
           totalRows++;
@@ -5343,7 +5361,8 @@
       }
       if (isHeaderLine(line)) return;
 
-      var fields = line.split(delim);
+      // CSV cells may be quoted and hold commas
+      var fields = fmt === "csv" ? splitCsvLine(line, ",") : line.split(delim);
       if (fmt === "sam" && fields.length > 12) fields = fields.slice(0, 11).concat(fields.slice(11).join(" "));
       totalRows++;
 
@@ -5358,15 +5377,22 @@
       }
     }
 
+    // A value seen, without keeping it (a whole sequence or quality string).
+    function countValue(ci) {
+      if (ci >= 0 && ci < colStats.length) { colStats[ci].count++; colStats[ci].onlyCounted = true; }
+    }
+
     function accumulateValue(ci, val) {
-      if (ci >= colStats.length) return;
+      if (ci < 0 || ci >= colStats.length) return;
       var cs = colStats[ci];
       cs.count++;
 
       if (typeof val === "number" && !isNaN(val)) {
         cs.numCount++;
         cs.sum += val;
-        cs.sumSq += val * val;
+        var delta = val - cs.mean;
+        cs.mean += delta / cs.numCount;
+        cs.m2 += delta * (val - cs.mean);
         if (val < cs.min) cs.min = val;
         if (val > cs.max) cs.max = val;
 
@@ -5429,18 +5455,15 @@
           name: f.parsed.columns[ci],
           type: colTypes[ci],
           count: cs.count,
-          unique: cs.uniq.result()
+          unique: cs.onlyCounted ? undefined : cs.uniq.result()
         };
         if (cs.numCount > 0) {
           col.numCount = cs.numCount;
           col.sum = cs.sum;
-          col.mean = cs.sum / cs.numCount;
+          col.mean = cs.mean;
           col.min = cs.min;
           col.max = cs.max;
-          // Variance via E[X^2] - (E[X])^2
-          var meanSq = cs.sumSq / cs.numCount;
-          var sqMean = col.mean * col.mean;
-          col.variance = Math.max(0, meanSq - sqMean);
+          col.variance = Math.max(0, cs.m2 / cs.numCount);
           col.stdev = Math.sqrt(col.variance);
           // Approximate median from reservoir
           if (cs.reservoir.length > 0) {
@@ -5700,8 +5723,8 @@
     out.id = "vw-console-output";
     out.innerHTML = '<span style="color:var(--vw-green)">BioLang Console</span>\n' +
       '<span style="color:var(--vw-text-dim)">File loaded as variable: data (Table with ' + f.parsed.rows.length + ' rows)</span>\n' +
-      '<span style="color:var(--vw-text-dim)">Columns: ' + f.parsed.columns.join(", ") + '</span>\n' +
-      '<span style="color:var(--vw-text-dim)">Try: data |> head(5), mean(col(data, "' + (f.parsed.columns.find(function(c) { return f.parsed.colTypes[f.parsed.columns.indexOf(c)] === "num"; }) || f.parsed.columns[0]) + '")), etc.</span>\n\n';
+      '<span style="color:var(--vw-text-dim)">Columns: ' + escapeHtml(f.parsed.columns.join(", ")) + '</span>\n' +
+      '<span style="color:var(--vw-text-dim)">Try: data |> head(5), mean(col(data, ' + escapeHtml(core.blString(f.parsed.columns.find(function(c) { return f.parsed.colTypes[f.parsed.columns.indexOf(c)] === "num"; }) || f.parsed.columns[0])) + ')), etc.</span>\n\n';
     con.appendChild(out);
 
     var inputRow = document.createElement("div");
@@ -5794,7 +5817,7 @@
 
   // ── Motif highlighting ─────────────────────────────────────────
   function colorSequenceWithMotif(seq, pattern) {
-    if (!seqColorEnabled) return seq;
+    if (!seqColorEnabled) return escapeHtml(seq);
     try {
       var re = new RegExp(pattern, "gi");
     } catch (e) {
@@ -5820,9 +5843,9 @@
       var ntClass = (c === "A" || c === "T" || c === "C" || c === "G" || c === "U" || c === "N")
         ? ' class="nt-' + (c === "U" ? "T" : c) + '"' : "";
       if (inMotif) {
-        parts.push('<span' + ntClass + ' style="background:rgba(52,211,153,0.3);border-radius:2px">' + seq.charAt(i) + '</span>');
+        parts.push('<span' + ntClass + ' style="background:rgba(52,211,153,0.3);border-radius:2px">' + htmlChar(seq.charAt(i)) + '</span>');
       } else {
-        parts.push(ntClass ? '<span' + ntClass + '>' + seq.charAt(i) + '</span>' : seq.charAt(i));
+        parts.push(ntClass ? '<span' + ntClass + '>' + seq.charAt(i) + '</span>' : htmlChar(seq.charAt(i)));
       }
     }
     return parts.join("");
@@ -6093,15 +6116,9 @@
         showToast("Copied as FASTA");
       }});
     }
-    // BLAST option for sequence columns
-    if (colType === "seq" && cellVal.length >= 10) {
-      items.push({ label: "BLAST this sequence", key: "", action: function() { openBLAST(cellVal); } });
-    }
-    // Also offer BLAST for FASTA sequence column
-    if (f.parsed.format === "fasta" && colIndex === 1 && cellVal.length >= 10) {
-      if (colType !== "seq") { // avoid duplicate if already added above
-        items.push({ label: "BLAST this sequence", key: "", action: function() { openBLAST(cellVal); } });
-      }
+    // BLAST for sequence columns: blastn for DNA, blastp for protein
+    if ((colType === "seq" || colType === "pseq") && cellVal.length >= 10) {
+      items.push({ label: "BLAST this sequence", key: "", action: function() { openBLAST(cellVal, colType === "pseq"); } });
     }
 
     // Genome browser links, on the file's own assembly
@@ -6112,16 +6129,16 @@
     }
 
     // Feature 13: dbSNP Lookup for rs IDs in VCF
-    if (f.parsed.format === "vcf" && /^rs\d+/.test(cellVal)) {
+    if (f.parsed.format === "vcf" && /^rs\d+$/.test(cellVal)) {
       items.push({ label: "Lookup in dbSNP: " + cellVal, key: "", action: function() {
-        window.open("https://www.ncbi.nlm.nih.gov/snp/" + cellVal, "_blank");
+        window.open("https://www.ncbi.nlm.nih.gov/snp/" + encodeURIComponent(cellVal), "_blank", "noopener");
       }});
     }
 
     // Feature 14: GeneCards link for gene names
     if (/^[A-Z][A-Z0-9]{1,9}$/.test(cellVal)) {
       items.push({ label: "GeneCards: " + cellVal, key: "", action: function() {
-        window.open("https://www.genecards.org/cgi-bin/carddisp.pl?gene=" + encodeURIComponent(cellVal), "_blank");
+        window.open("https://www.genecards.org/cgi-bin/carddisp.pl?gene=" + encodeURIComponent(cellVal), "_blank", "noopener");
       }});
     }
 
@@ -6582,11 +6599,12 @@
   }
 
   // ── Helpers ────────────────────────────────────────────────────
+  // Text as HTML, quotes too, so it is safe in an attribute as well.
+  var HTML_CHARS = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   function escapeHtml(s) {
-    var d = document.createElement("div");
-    d.textContent = s;
-    return d.innerHTML;
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function(c) { return HTML_CHARS[c]; });
   }
+  function htmlChar(c) { return HTML_CHARS[c] || c; }
 
   function formatBytes(b) {
     if (b < 1024) return b + " B";
@@ -6598,8 +6616,10 @@
   // Helper: check if colType is any sequence type (DNA or protein)
   function isSeqType(t) { return t === "seq" || t === "pseq"; }
 
+  // Each colouring below returns HTML: every character of the value is
+  // escaped (VCF's <DEL>, quality's < and >, anything a file holds).
   function colorSequence(seq, colType) {
-    if (!seqColorEnabled) return seq;
+    if (!seqColorEnabled) return escapeHtml(seq);
     if (colType === "pseq") return colorProtein(seq);
     var parts = [];
     for (var i = 0; i < seq.length; i++) {
@@ -6607,7 +6627,7 @@
       if (c === "A" || c === "T" || c === "C" || c === "G" || c === "U" || c === "N") {
         parts.push('<span class="nt-' + (c === "U" ? "T" : c) + '">' + seq.charAt(i) + '</span>');
       } else {
-        parts.push(seq.charAt(i));
+        parts.push(htmlChar(seq.charAt(i)));
       }
     }
     return parts.join("");
@@ -6631,7 +6651,7 @@
   };
 
   function colorProtein(seq) {
-    if (!seqColorEnabled) return seq;
+    if (!seqColorEnabled) return escapeHtml(seq);
     var parts = [];
     for (var i = 0; i < seq.length; i++) {
       var c = seq.charAt(i).toUpperCase();
@@ -6641,14 +6661,14 @@
       } else if (c === "*") {
         parts.push('<span class="aa-stop">*</span>');
       } else {
-        parts.push(seq.charAt(i));
+        parts.push(htmlChar(seq.charAt(i)));
       }
     }
     return parts.join("");
   }
 
   function colorSequenceWithCodons(seq) {
-    if (!seqColorEnabled) return seq;
+    if (!seqColorEnabled) return escapeHtml(seq);
     if (seq.length <= 6) return colorSequence(seq);
     var parts = [];
     for (var i = 0; i < seq.length; i++) {
@@ -6659,7 +6679,7 @@
       if (c === "A" || c === "T" || c === "C" || c === "G" || c === "U" || c === "N") {
         inner = '<span class="nt-' + (c === "U" ? "T" : c) + '">' + seq.charAt(i) + '</span>';
       } else {
-        inner = seq.charAt(i);
+        inner = htmlChar(seq.charAt(i));
       }
       parts.push('<span style="background:rgba(100,116,139,' + bgOpacity + ')">' + inner + '</span>');
     }
@@ -6671,16 +6691,19 @@
     for (var i = 0; i < qual.length; i++) {
       var q = qual.charCodeAt(i) - 33;
       var cls = q >= 30 ? "q-hi" : q >= 20 ? "q-md" : q >= 10 ? "q-lo" : "q-bad";
-      parts.push('<span class="' + cls + '">' + qual.charAt(i) + '</span>');
+      parts.push('<span class="' + cls + '">' + htmlChar(qual.charAt(i)) + '</span>');
     }
     return parts.join("");
   }
 
   function colorCigar(cigar) {
     if (!cigar || cigar === "*") return '<span class="cigar-S">*</span>';
-    return cigar.replace(/(\d+)([MIDNSHP=X])/g, function(_, n, op) {
-      return '<span class="cigar-' + op + '">' + n + op + '</span>';
-    });
+    var out = "", at = 0, re = /(\d+)([MIDNSHP=X])/g, m;
+    while ((m = re.exec(cigar)) !== null) {
+      out += escapeHtml(cigar.substring(at, m.index)) + '<span class="cigar-' + m[2] + '">' + m[1] + m[2] + '</span>';
+      at = re.lastIndex;
+    }
+    return out + escapeHtml(cigar.substring(at));
   }
 
   function colorFlag(flag) {
@@ -6692,7 +6715,7 @@
       if (flag & 2048) parts.push('<span class="flag-secondary">supplementary</span>');
       if (flag & 16) parts.push('reverse');
     }
-    return flag + (parts.length ? ' <span style="font-size:12px;color:var(--vw-text-muted)">(' + parts.join(", ") + ')</span>' : '');
+    return escapeHtml(flag) + (parts.length ? ' <span style="font-size:12px;color:var(--vw-text-muted)">(' + parts.join(", ") + ')</span>' : '');
   }
 
   function colorFilter(val) {
@@ -7294,9 +7317,15 @@
   // ── Feature: Sequence Tools Popup (2) ────────────────────────
   var seqPopup = null;
 
+  // IUPAC codes too (R/Y, K/M, B/V, D/H); U pairs with A.
+  var COMPLEMENT = { A: "T", T: "A", U: "A", C: "G", G: "C", R: "Y", Y: "R", K: "M", M: "K", B: "V", V: "B", D: "H", H: "D", S: "S", W: "W", N: "N" };
   function reverseComplement(seq) {
-    var comp = { A: "T", T: "A", C: "G", G: "C", a: "t", t: "a", c: "g", g: "c", N: "N", n: "n" };
-    return seq.split("").reverse().map(function(c) { return comp[c] || c; }).join("");
+    var out = new Array(seq.length);
+    for (var i = 0; i < seq.length; i++) {
+      var c = seq.charAt(seq.length - 1 - i), up = c.toUpperCase(), comp = COMPLEMENT[up];
+      out[i] = comp ? (c === up ? comp : comp.toLowerCase()) : c;
+    }
+    return out.join("");
   }
 
   function calcGC(seq) {
@@ -7625,10 +7654,13 @@
           lines.push([r[0], "GenBank", r[1], p[0], p[1], ".", r[4], ".", attrs.join(";")].join("\t"));
         });
       });
-    } else if (targetFormat === "fasta-rc" && f.parsed.format === "fasta") {
+    } else if (targetFormat === "fasta-rc" && f.parsed.format === "fasta" && f.parsed.seqType !== "protein") {
+      // The sequence column (not the description), 60 letters a line.
+      var seqCol = f.parsed.columns.indexOf("sequence"), descCol = f.parsed.columns.indexOf("description");
       rows.forEach(function(r) {
-        lines.push(">" + r[0] + " reverse_complement");
-        lines.push(reverseComplement(r[1] || ""));
+        lines.push(">" + (descCol >= 0 && r[descCol] ? r[descCol] : r[0]) + " reverse_complement");
+        var rc = reverseComplement(String(r[seqCol] || ""));
+        for (var i = 0; i < rc.length; i += 60) lines.push(rc.substring(i, i + 60));
       });
     }
 
@@ -8012,10 +8044,11 @@
   var splitMode = store.get("vw-summary-panel") === "1";
 
   // ── Feature: BLAST Search (6) ────────────────────────────────
-  function openBLAST(seq) {
+  function openBLAST(seq, protein) {
     var clean = seq.replace(/\s/g, "").substring(0, 8000);
-    var url = "https://blast.ncbi.nlm.nih.gov/Blast.cgi?PROGRAM=blastn&DATABASE=nt&QUERY=" + encodeURIComponent(clean);
-    window.open(url, "_blank");
+    var url = "https://blast.ncbi.nlm.nih.gov/Blast.cgi?PROGRAM=" + (protein ? "blastp&DATABASE=nr" : "blastn&DATABASE=nt") +
+      "&QUERY=" + encodeURIComponent(clean);
+    window.open(url, "_blank", "noopener");
   }
 
   // ── Feature: Anomaly Detection (7) ───────────────────────────
@@ -8688,23 +8721,27 @@
   }
 
   // ── Feature: Regex Capture Groups (12) ───────────────────────
+  // At most MAX_CAPTURES + 1 matches (the one past says "more"). A pattern
+  // that can match nothing, such as () or (.*), moves on a character
+  // after an empty match instead of matching there for ever.
+  var MAX_CAPTURES = 10000;
   function searchWithCaptures(f, pattern) {
     try {
       var re = new RegExp(pattern, "g");
       var groups = [];
-      f.parsed.rows.forEach(function(row, ri) {
-        row.forEach(function(val, ci) {
-          var s = String(val || "");
+      var rows = f.parsed.rows;
+      for (var ri = 0; ri < rows.length && groups.length <= MAX_CAPTURES; ri++) {
+        var row = rows[ri];
+        for (var ci = 0; ci < row.length && groups.length <= MAX_CAPTURES; ci++) {
+          var s = String(row[ci] == null ? "" : row[ci]);
           var m;
           re.lastIndex = 0;
-          while ((m = re.exec(s)) !== null) {
-            if (m.length > 1) {
-              groups.push({ row: ri, col: ci, match: m[0], captures: m.slice(1) });
-            }
-            if (!re.global) break;
+          while ((m = re.exec(s)) !== null && groups.length <= MAX_CAPTURES) {
+            if (m.length > 1) groups.push({ row: ri, col: ci, match: m[0], captures: m.slice(1) });
+            if (m[0].length === 0) re.lastIndex++;
           }
-        });
-      });
+        }
+      }
       return groups;
     } catch (e) { return []; }
   }
@@ -9012,7 +9049,7 @@
       // Regex capture groups: show results panel if pattern has capture groups
       var capturePanel = document.getElementById("vw-capture-panel");
       if (capturePanel) capturePanel.remove();
-      if (val && val.indexOf("(") !== -1 && activeTab >= 0) {
+      if (regexSearch && val && val.indexOf("(") !== -1 && activeTab >= 0) {
         try {
           new RegExp(val); // validate
           var f = files[activeTab];
@@ -9025,7 +9062,7 @@
                 "border:1px solid var(--vw-border);border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,0.3);" +
                 "max-height:300px;max-width:420px;overflow:auto;font-family:var(--vw-mono);font-size:12px;";
               panel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
-                '<span style="font-family:var(--vw-sans);font-weight:600;color:var(--vw-accent)">Capture Groups (' + captures.length + ')</span>' +
+                '<span style="font-family:var(--vw-sans);font-weight:600;color:var(--vw-accent)">Capture Groups (' + (captures.length > MAX_CAPTURES ? MAX_CAPTURES.toLocaleString() + "+" : captures.length) + ')</span>' +
                 '<button style="background:none;border:none;color:var(--vw-text-muted);cursor:pointer;font-size:14px">&times;</button></div>';
               var tbl = '<table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:2px 6px;color:var(--vw-text-dim)">Row</th><th style="text-align:left;padding:2px 6px;color:var(--vw-text-dim)">Match</th><th style="text-align:left;padding:2px 6px;color:var(--vw-text-dim)">Groups</th></tr></thead><tbody>';
               captures.slice(0, 50).forEach(function(c) {
@@ -9034,7 +9071,7 @@
                   '<td style="padding:2px 6px;color:var(--vw-cyan)">' + c.captures.map(function(g) { return escapeHtml(String(g || "").substring(0, 20)); }).join(", ") + '</td></tr>';
               });
               tbl += '</tbody></table>';
-              if (captures.length > 50) tbl += '<div style="color:var(--vw-text-muted);padding:4px 6px">...and ' + (captures.length - 50) + ' more</div>';
+              if (captures.length > 50) tbl += '<div style="color:var(--vw-text-muted);padding:4px 6px">...and ' + (captures.length > MAX_CAPTURES ? 'more than ' + (MAX_CAPTURES - 50).toLocaleString() : (captures.length - 50)) + ' more</div>';
               panel.innerHTML += tbl;
               document.body.appendChild(panel);
               panel.querySelector("button").addEventListener("click", function() { panel.remove(); });
@@ -9434,7 +9471,7 @@
     // Format conversion options
     if (f.parsed.format === "vcf") formats.push({ label: "Convert to BED", fmt: "convert:bed" });
     if (f.parsed.format === "gff") formats.push({ label: "Convert to BED", fmt: "convert:bed" });
-    if (f.parsed.format === "fasta") formats.push({ label: "Reverse complement FASTA", fmt: "convert:fasta-rc" });
+    if (f.parsed.format === "fasta" && f.parsed.seqType !== "protein") formats.push({ label: "Reverse complement FASTA", fmt: "convert:fasta-rc" });
     if (f.parsed.format === "genbank" && (f.parsed.records || []).some(function(r) { return r.sequence; })) formats.push({ label: "Sequence as FASTA", fmt: "convert:fasta" });
     if (f.parsed.format === "genbank") formats.push({ label: "Features as GFF3", fmt: "convert:gff" });
 
@@ -9487,7 +9524,7 @@
     if (!f || !BROWSER_FORMATS[f.parsed.format]) return;
     if (!f.text) {
       tellUser("Drop the file in BioBrowser", "This file (" + formatBytes(f.size) + ") is too large to pass along. BioBrowser opens in a new tab: drop the file there.");
-      window.open("browser.html", "_blank");
+      window.open("browser.html", "_blank", "noopener");
       return;
     }
     try {
@@ -9497,13 +9534,13 @@
         text: f.text,
         format: f.parsed.format
       }));
-      window.open("browser.html", "_blank");
+      window.open("browser.html", "_blank", "noopener");
     } catch (e) {
       // sessionStorage may fail for very large files (>5MB quota)
       if (e.name === "QuotaExceededError") {
         // Fallback: open browser and let user re-drop
         tellUser("Drop the file in BioBrowser", "This file (" + formatBytes(f.size) + ") is too large to pass along. BioBrowser opens in a new tab: drop the file there.");
-        window.open("browser.html", "_blank");
+        window.open("browser.html", "_blank", "noopener");
       }
     }
   });
@@ -11945,7 +11982,7 @@
       var header = document.createElement("div");
       header.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-shrink:0;";
       header.innerHTML =
-        '<span style="font-weight:600;color:var(--vw-accent);font-size:13px">Motif: ' + escapeHtml(motif) + ' \u2014 ' + results.length + ' match' + (results.length !== 1 ? 'es' : '') + '</span>' +
+        '<span style="font-weight:600;color:var(--vw-accent);font-size:13px">Motif: ' + escapeHtml(motif) + ' \u2014 ' + (results.more ? 'the first ' + results.length.toLocaleString() + ' matches (there are more)' : results.length + ' match' + (results.length !== 1 ? 'es' : '')) + '</span>' +
         '<span style="cursor:pointer;color:var(--vw-text-dim);font-size:16px" id="vw-motif-close">&times;</span>';
       overlay.appendChild(header);
 
@@ -12103,7 +12140,7 @@
       var seqCols = [];
       if (f.parsed.colTypes) {
         f.parsed.colTypes.forEach(function(t, i) {
-          if (t === "seq") seqCols.push(i);
+          if (t === "seq" || t === "pseq") seqCols.push(i);
         });
       }
       if (seqCols.length === 0) {
@@ -12118,20 +12155,27 @@
         return;
       }
 
+      // The pattern as typed ("gi" already ignores case; upper-casing it
+      // would turn \d into \D). At most MAX_MOTIF_MATCHES are listed: "A" in
+      // a chromosome would otherwise make millions.
+      var MAX_MOTIF_MATCHES = 10000;
       var results = [];
+      results.more = false;
       try {
-        var re = new RegExp(motif.toUpperCase(), "gi");
-        f.parsed.rows.forEach(function(row, i) {
+        var re = new RegExp(motif, "gi");
+        var rows = f.parsed.rows;
+        search: for (var i = 0; i < rows.length; i++) {
           for (var sc = 0; sc < seqCols.length; sc++) {
-            var seq = String(row[seqCols[sc]]).toUpperCase();
+            var seq = String(rows[i][seqCols[sc]] == null ? "" : rows[i][seqCols[sc]]).toUpperCase();
             re.lastIndex = 0;
             var match;
             while ((match = re.exec(seq)) !== null) {
+              if (results.length >= MAX_MOTIF_MATCHES) { results.more = true; break search; }
               results.push({ row: i, position: match.index, match: match[0], seqCol: seqCols[sc] });
               if (match[0].length === 0) { re.lastIndex++; }
             }
           }
-        });
+        }
       } catch (e) {
         showToast("This is not a pattern BioPeek can search for: " + e.message);
         return;
@@ -12329,7 +12373,7 @@
         var bw = (entry[1] / maxCount) * chartAreaW;
         var pct = (entry[1] / totalVariants * 100).toFixed(1);
         var color = colors[i % colors.length];
-        svgParts.push('<text x="' + (labelW - 4) + '" y="' + (y + barH / 2 + 4) + '" fill="#94a3b8" font-size="10" text-anchor="end" font-family="var(--vw-mono)">' + entry[0] + '</text>');
+        svgParts.push('<text x="' + (labelW - 4) + '" y="' + (y + barH / 2 + 4) + '" fill="#94a3b8" font-size="10" text-anchor="end" font-family="var(--vw-mono)">' + escapeHtml(entry[0]) + '</text>');
         svgParts.push('<rect x="' + labelW + '" y="' + y + '" width="' + bw + '" height="' + barH + '" fill="' + color + '" rx="3" opacity="0.85"/>');
         svgParts.push('<text x="' + (labelW + chartAreaW + 4) + '" y="' + (y + barH / 2 + 4) + '" fill="#c0caf5" font-size="10" font-family="var(--vw-mono)">' + entry[1].toLocaleString() + ' (' + pct + '%)</text>');
       });
