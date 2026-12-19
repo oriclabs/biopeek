@@ -647,16 +647,24 @@
   }
 
   // True when a VCF row has an ALT allele: a reference-only record (ALT
-  // "." or "*", as in gVCF and all-sites files) is not a variant.
+  // "." or "*", as in gVCF and all-sites files, or the REF again) is not
+  // a variant.
+  // The ALT alleles that are variants: not ".", "*" or the REF itself
+  // (an ALT equal to REF changes nothing; bcftools counts it as no-ALT)
+  function vcfAltAlleles(r) {
+    var ref = String(r[3]).toUpperCase();
+    return String(r[4]).toUpperCase().split(",").filter(function(a) { return a && a !== "." && a !== "*" && a !== ref; });
+  }
+
   function vcfHasAlt(r) {
-    return String(r[4]).split(",").some(function(a) { return a && a !== "." && a !== "*"; });
+    return vcfAltAlleles(r).length > 0;
   }
 
   function vcfVariantStats(rows) {
     var out = { snps: 0, indels: 0, other: 0, refOnly: 0, ti: 0, tv: 0 };
     rows.forEach(function(r) {
       var ref = String(r[3]).toUpperCase();
-      var alts = String(r[4]).toUpperCase().split(",").filter(function(a) { return a && a !== "." && a !== "*"; });
+      var alts = vcfAltAlleles(r);
       if (!alts.length) { out.refOnly++; return; }
       var structural = alts.some(function(a) { return a.charAt(0) === "<" || /[\[\]]/.test(a); });
       if (structural) out.other++;

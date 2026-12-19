@@ -5792,7 +5792,9 @@
     card.innerHTML = '<div class="vw-stat-label">' + escapeHtml(title) + '</div>';
     // Fill the card: scale with it, up to 1.35 times the drawn size (the
     // width/height attributes stay, for Save PNG and screenshots)
-    var w0 = parseFloat(svgNode.getAttribute("width")), h0 = parseFloat(svgNode.getAttribute("height"));
+    // A chart with nothing to draw is a line of text ("(no positions)")
+    var drawn = svgNode.nodeType === 1;
+    var w0 = drawn ? parseFloat(svgNode.getAttribute("width")) : 0, h0 = drawn ? parseFloat(svgNode.getAttribute("height")) : 0;
     if (w0 > 0 && h0 > 0) {
       if (!svgNode.getAttribute("viewBox")) svgNode.setAttribute("viewBox", "0 0 " + w0 + " " + h0);
       svgNode.style.width = "100%";

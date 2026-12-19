@@ -33,6 +33,13 @@ Load a browser directory as an unpacked extension, or serve `dist/web` with any 
 
 To check the Stats view against figures computed independently (Biopython, pandas and the format specifications), run `node scripts/check-stats.mjs FILE_OR_FOLDER...` after a build; it needs Python with Biopython and pandas, and prints each figure that differs. The test fixtures' reference figures are in `tests/reference/fixtures.json`; make them again with `--write-reference` after a fixture changes.
 
+Two more sources of figures can stand in for the Python one, with `--reference FILE`:
+
+- `python3 scripts/tool-stats.py FILE... > tools.json` runs seqkit, bcftools and samtools on your files (on PATH, or in the folder `BIOTOOLS` names).
+- `python -I scripts/published-stats.py --cache DIR > published.json` downloads real files whose figures their source published: NCBI RefSeq genomes with NCBI's sequence reports, the SAM and VCF cases of samtools' and bcftools' test suites with the outputs those tests expect, and ENA runs with ENA's read and base counts (md5 checked). Then `node scripts/check-stats.mjs DIR --reference published.json`.
+
+Where a tool defines a figure differently (seqkit's GC counts N, bcftools puts AT>G under "others"), the difference is listed under "also" and not compared.
+
 The web app's PNG icons (192 and 512 px, and a maskable 512 px one) are drawn from `src/web/assets/favicon.svg` by `node scripts/make-icons.mjs`, with the same Playwright Chromium. Run it again after changing the SVG.
 
 ## Source layout

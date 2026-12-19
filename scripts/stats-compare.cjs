@@ -10,11 +10,16 @@ function shownNumber(text) {
 }
 
 // Counts must be equal; other numbers equal at the precision shown (half a
-// unit of the last decimal shown); text must be the same.
+// unit of the last decimal shown); text must be the same. A reference
+// number given as text (as a tool printed it) sets the precision when it
+// has fewer decimals.
 function agree(shown, expected) {
   const a = shownNumber(shown), b = shownNumber(expected);
   if (a && b) {
-    const tolerance = 0.5 * Math.pow(10, -a.decimals) + 1e-9 * Math.abs(b.value);
+    // A reference given as printed text is compared at its own precision
+    // too, whichever is coarser
+    const decimals = typeof expected === "string" ? Math.min(a.decimals, b.decimals) : a.decimals;
+    const tolerance = 0.5 * Math.pow(10, -decimals) + 1e-9 * Math.abs(b.value);
     return Math.abs(a.value - b.value) <= tolerance;
   }
   return String(shown).trim() === String(expected).trim();

@@ -36,9 +36,12 @@ const option = (name, fallback) => {
 const jsonOut = option("--json", null);
 const python = option("--python", "python");
 const writeReference = option("--write-reference", null);
+// Figures made already, by scripts/tool-stats.py (samtools, bcftools,
+// seqkit) or reference-stats.py, in place of running reference-stats.py
+const referenceFile = option("--reference", null);
 
-const KNOWN = /\.(fa|fasta|fna|faa|fas|fq|fastq|vcf|sam|bed|bedgraph|bdg|narrowpeak|broadpeak|gff|gff3|gtf|csv|tsv|gb|gbk|gbff|embl|pdb|ent|cif)(\.gz)?$/i;
-const files = args.flatMap((given) => {
+const KNOWN = /\.(fa|fasta|fna|faa|fas|fq|fastq|vcf|sam|bam|bed|bedgraph|bdg|narrowpeak|broadpeak|gff|gff3|gtf|csv|tsv|gb|gbk|gbff|embl|pdb|ent|cif)(\.gz)?$/i;
+let files = args.flatMap((given) => {
   const full = path.resolve(given);
   if (fs.statSync(full).isDirectory()) {
     return fs.readdirSync(full).filter((n) => KNOWN.test(n)).sort().map((n) => path.join(full, n));
@@ -51,14 +54,21 @@ if (!files.length) {
 }
 
 // ── Reference figures ──────────────────────────────────────────────────
-const ran = spawnSync(python, ["-I", path.join(root, "scripts", "reference-stats.py"), ...files], {
-  encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
-});
-if (ran.status !== 0) {
-  console.error(ran.stderr || "the reference script failed");
-  process.exit(2);
+let reference;
+if (referenceFile) {
+  reference = JSON.parse(fs.readFileSync(referenceFile, "utf8"));
+  // only the files it has figures for
+  files = files.filter((file) => (reference[path.basename(file)] || {}).figures);
+} else {
+  const ran = spawnSync(python, ["-I", path.join(root, "scripts", "reference-stats.py"), ...files], {
+    encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  });
+  if (ran.status !== 0) {
+    console.error(ran.stderr || "the reference script failed");
+    process.exit(2);
+  }
+  reference = JSON.parse(ran.stdout);
 }
-const reference = JSON.parse(ran.stdout);
 if (writeReference) {
   fs.writeFileSync(writeReference, JSON.stringify(reference, null, 2) + "\n");
   console.log(`wrote ${writeReference}`);

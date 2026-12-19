@@ -210,7 +210,8 @@ def vcf(path):
                 continue
             chroms.add(f[0])
             ref = f[3].upper()
-            alts = [a for a in f[4].upper().split(",") if a and a not in (".", "*")]
+            # ".", "*" and an ALT equal to REF are no variant (bcftools: no-ALT)
+            alts = [a for a in f[4].upper().split(",") if a and a not in (".", "*", ref)]
             if not alts:
                 ref_only += 1
                 continue

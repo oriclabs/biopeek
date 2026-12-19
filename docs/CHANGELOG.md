@@ -13,13 +13,14 @@
 - **Charts along chromosomes** put VCF, GFF and SAM positions in the same bins as the Tracks view, and a VCF's charts count variants only, as its summary does. Per-base quality covers every loaded read and reads longer than 150 bases, and its scale goes past Q41.
 - **GenBank and EMBL:** a record's length is its sequence's when the LOCUS or ID line says otherwise (with a warning), and protein translations are protein sequences.
 - **Structures:** a PDB file whose values sit outside their columns, and an mmCIF atom list whose rows are short by whole rows, are reported instead of drawn wrong; MODEL 0 stays model 0; CIF values such as loop_1 are values.
-- **Tables:** comment lines before a header are passed over, a UTF-8 byte order mark is not part of the first column's name, a BED score is a number, NA or . in a number column stays as written (it showed NaN, and a blank 0), and RNA's U counts in GC.
+- **Tables:** comment lines before a header are passed over, a UTF-8 byte order mark is not part of the first column's name, a VCF record whose ALT is its REF again is no variant (as bcftools counts it), a BED score is a number, NA or . in a number column stays as written (it showed NaN, and a blank 0), and RNA's U counts in GC.
 - **Saved files follow the table's sort**, CSV column names with commas are quoted, and Excel's column stats follow moved columns.
 - **The Reverse Complement FASTA export** writes the sequences (it wrote the descriptions), and BLAST is offered for protein sequences too.
 - **No freezes:** a search for an empty match (`()` or `.*`), a motif found millions of times, and a scatter axis of one value no longer hang the page.
 - **Values from a file are always shown as text**, never read as page markup, in the table, colours, console and charts.
 - **Closing a tab** keeps the other tabs' sort, hidden columns and stars; Ctrl+G opens Go to row once and goes to the row's page; Ctrl+Shift+G reaches the coordinate box; two quick view switches draw once.
 - **A file loaded from a link** is no longer marked as partly loaded, and a read of the whole file that fails leaves the preview with a message.
+- **A chart with nothing to draw no longer stops the Stats view.** A SAM file whose reads are all unmapped broke off at the position chart, and the charts after it were missing.
 - **Small numbers are shown in full in the table.** A p-value of 0.000012345 showed as 0, as numbers were cut to three decimals. The 1,234 button now turns separators off and on (it did nothing), and conditional formatting compares a cell's value, not its text (1,234 was read as 1).
 - **The BioLang console** loads every table, values as they are; columns of the same name are named as R names them (b, b.1); code made from the view keeps columns named r; and a console opened while another tab's was loading gets its own file.
 - **Questions and messages use BioPeek's own dialogs**, not the browser's boxes.

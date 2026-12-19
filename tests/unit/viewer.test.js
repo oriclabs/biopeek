@@ -266,8 +266,10 @@ test("vcfVariantStats — counts SNPs, indels and others; no-ALT and * are not v
     rec("AC", "GT"),          // MNP: other
     rec("N", "<DEL>"),        // symbolic structural variant: other
     rec("G", "G]17:198982]"), // breakend: other
+    rec("CC", "CC"),          // ALT the same as REF: no variant (bcftools' stats.counts.vcf)
+    rec("C", "C,T"),          // C>C is no allele; C>T a transition
   ]);
-  assert.deepStrictEqual({ ...s }, { snps: 4, indels: 3, other: 3, refOnly: 2, ti: 4, tv: 2 });
+  assert.deepStrictEqual({ ...s }, { snps: 5, indels: 3, other: 3, refOnly: 3, ti: 5, tv: 2 });
 });
 
 test("bedCoveredBases — overlapping regions count their shared bases once", () => {
