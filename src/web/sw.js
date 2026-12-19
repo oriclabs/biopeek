@@ -19,6 +19,7 @@ const SHELL = [
   "plots.js?v=__BIOPEEK_BUILD__",
   "abif.js?v=__BIOPEEK_BUILD__",
   "trace.js?v=__BIOPEEK_BUILD__",
+  "tabix.js?v=__BIOPEEK_BUILD__",
   "receive-file.js?v=__BIOPEEK_BUILD__",
   "3dmol.js",
   "viewer.js?v=__BIOPEEK_BUILD__",

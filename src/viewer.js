@@ -23,6 +23,7 @@
   var Tracks = window.BioPeekTracks;
   var Structure = window.BioPeekStructure; // structure.js
   var Abif = window.BioPeekAbif; // abif.js: Sanger trace files
+  var Tabix = window.BioPeekTabix; // tabix.js: .tbi and .csi region reads
   var Trace = window.BioPeekTrace; // trace.js: their chromatogram
   var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
   var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
@@ -1448,6 +1449,8 @@
     };
     preview = null;
     files.push(entry);
+    if (file._tabix) readTabixIndex(entry, file._tabix).then(function() { if (files[activeTab] === entry) updateToolbar(); },
+      function(err) { showFileError(file._tabix.name, "Could not use this index", String(err && err.message || err)); });
     dropZone.style.display = "none";
     workspace.classList.add("active");
     activeTab = files.length - 1;
@@ -1577,6 +1580,13 @@
       if (bam) index._bam = bam; else attachBamIndex(index);
     });
     toLoad = toLoad.filter(function(file) { return indexes.indexOf(file) === -1; });
+    // A tabix or CSI index goes with its .gz file, in this drop or open already
+    var tabixIndexes = toLoad.filter(function(file) { return /\.(tbi|csi)$/i.test(file.name); });
+    tabixIndexes.forEach(function(index) {
+      var gz = toLoad.filter(function(file) { return isTabixIndexOf(index.name, file.name); })[0];
+      if (gz) gz._tabix = index; else attachTabixIndex(index);
+    });
+    toLoad = toLoad.filter(function(file) { return tabixIndexes.indexOf(file) === -1; });
     toLoad.forEach(function(file) {
       // Stage 0: Extension check for non-data text files
       var extCheck = checkExtension(file.name);
@@ -1841,6 +1851,93 @@
       showFileError(f.name, "Could not read " + label, String(err && err.message || err));
     }
     hideLoadingOverlay();
+  }
+
+  // ── Tabix and CSI indexes ──────────────────────────────────────
+  // A bgzipped VCF, BED, GFF or other tab-separated file larger than its
+  // preview, opened with its .tbi or .csi: the coordinate box reads a
+  // region straight from its place in the file, as tabix does.
+  var TABIX_MAX_LINES = 200000;
+
+  function isTabixIndexOf(indexName, gzName) {
+    var i = indexName.toLowerCase(), g = gzName.toLowerCase();
+    return i === g + ".tbi" || i === g + ".csi";
+  }
+
+  async function readTabixIndex(f, indexFile) {
+    var rd = BamReader.blockReader(BamReader.fileSource(indexFile), 0), parts = [], n = 0, part;
+    while ((part = await rd.next())) { parts.push(part.data); n += part.data.length; }
+    if (rd.problem) throw new Error("The index is damaged: " + rd.problem + ".");
+    var bytes = new Uint8Array(n), at = 0;
+    parts.forEach(function(p) { bytes.set(p, at); at += p.length; });
+    if (!n) throw new Error("This is not a tabix or CSI index: it is not compressed as one (BGZF).");
+    var index = Tabix.parseIndex(bytes);
+    if (!index.format) throw new Error("This CSI index has no tabix header, so it is for a BAM or BCF file, not this text file.");
+    f.tabix = { index: index, source: BamReader.fileSource(f.fileRef), indexName: indexFile.name, header: null, region: null, first: null };
+  }
+
+  // An index opened on its own: for the open .gz tab of that name, or the
+  // only one that is partly loaded.
+  function attachTabixIndex(indexFile) {
+    var open = files.filter(function(f) { return f._gz && f.fileRef; });
+    var f = open.filter(function(g) { return isTabixIndexOf(indexFile.name, g.fileRef.name); })[0] ||
+      (files[activeTab] && files[activeTab]._gz && !files[activeTab].tabix ? files[activeTab] : open.length === 1 ? open[0] : null);
+    if (!f) {
+      var whole = files.filter(function(g) { return isTabixIndexOf(indexFile.name, g.name + ".gz") || isTabixIndexOf(indexFile.name, g.name + ".bgz"); })[0];
+      if (whole) { showToast(whole.name + " is loaded whole, so it needs no index."); return; }
+      showFileError(indexFile.name, "An index without its file", "Open the bgzipped file (.vcf.gz, .bed.gz, .gff.gz) first, or both together. The index tells BioPeek where each region is in it.");
+      return;
+    }
+    readTabixIndex(f, indexFile).then(function() {
+      showToast("Index added to " + f.name + ": type a region such as " + (f.tabix.index.names[0] || "chr1") + ":1-100000 to read it");
+      if (files[activeTab] === f) { updateToolbar(); renderView(); }
+    }, function(err) { showFileError(indexFile.name, "Could not use this index", String(err && err.message || err)); });
+  }
+
+  // The lines overlapping a region, through the index, as the table
+  async function showTabixRegion(f, place) {
+    var t = f.tabix, start = place.start === null ? 1 : place.start;
+    var end = place.start === null ? 0x7fffffff : place.end === null ? place.start : place.end;
+    var label = place.start === null ? place.name : place.name + ":" + start.toLocaleString() + (end !== start ? "-" + end.toLocaleString() : "");
+    showLoadingOverlay(f.name, f.size);
+    updateLoadingOverlay("Reading " + label + "...", 30);
+    try {
+      if (t.header === null) t.header = await Tabix.headerText(t.source, t.index);
+      var res = await Tabix.region(t.source, t.index, place.name, start, end, { limit: TABIX_MAX_LINES });
+      if (!t.first) t.first = { parsed: f.parsed, rawPreview: f.rawPreview, truncated: f.truncated };
+      var text = t.header + res.lines.join("\n") + (res.lines.length ? "\n" : "");
+      var parsed = parseFile(f.name, text);
+      validateParsed(parsed, f.name);
+      f.parsed = parsed;
+      f.rawPreview = text.substring(0, 500000);
+      f.truncated = true;
+      t.region = { label: label, n: res.lines.length, more: res.more, problem: res.problem };
+      redrawBam(f);
+    } catch (err) {
+      showFileError(f.name, "Could not read " + label, String(err && err.message || err));
+    }
+    hideLoadingOverlay();
+  }
+
+  function backToTabixStart(f) {
+    var first = f.tabix.first;
+    if (first) { f.parsed = first.parsed; f.rawPreview = first.rawPreview; f.truncated = first.truncated; }
+    f.tabix.region = null;
+    redrawBam(f);
+  }
+
+  function tabixBanner(f) {
+    var r = f.tabix.region;
+    if (!r) return null;
+    var bar = document.createElement("div");
+    bar.className = "vw-bam-bar" + (r.problem ? " vw-bam-warn" : "");
+    var span = document.createElement("span");
+    var lines = function(k) { return k.toLocaleString() + (k === 1 ? " line" : " lines"); };
+    span.textContent = r.problem ? "The file is damaged: " + r.problem + ". Showing the " + lines(r.n) + " of " + r.label + " before that."
+      : (r.more ? "The first " + lines(r.n) + " overlapping " : lines(r.n) + (r.n === 1 ? " overlaps " : " overlap ")) + r.label + ", read through the index.";
+    bar.appendChild(span);
+    bar.appendChild(barButton("Back to the start of the file", "Show the preview again", function() { backToTabixStart(f); }));
+    return bar;
   }
 
   function backToBamStart(f) {
@@ -2682,6 +2779,10 @@
     if (f.bam) {
       var bamBar = bamBanner(f);
       if (bamBar) contentEl.appendChild(bamBar);
+    }
+    if (f.tabix) {
+      var tabixBar = tabixBanner(f);
+      if (tabixBar) contentEl.appendChild(tabixBar);
     }
 
     if (pickedOf(f) && currentView === "table") contentEl.appendChild(pickedBanner(f));
@@ -10772,7 +10873,7 @@
     input.placeholder = "chr1:12345 or chr1:1k-5k";
     input.title = "Jump to coordinate (chr1:12345) or filter range (chr1:1000-5000). Empty it and press Enter to see every row";
     input.setAttribute("aria-label", "Go to a place or region");
-    var shownRegion = f.bam && f.bam.region ? f.bam.region.label : activeRegionFilter() ? regionFilter.text : "";
+    var shownRegion = f.bam && f.bam.region ? f.bam.region.label : f.tabix && f.tabix.region ? f.tabix.region.label : activeRegionFilter() ? regionFilter.text : "";
     input.value = shownRegion;
     input.style.cssText = "font-family:var(--vw-mono);font-size:12px;padding:3px 8px;border-radius:5px;border:1px solid var(--vw-border);background:var(--vw-tab-bg);color:var(--vw-text);outline:none;width:170px;";
     input.addEventListener("keydown", function(e) {
@@ -10780,15 +10881,18 @@
         var val = input.value.trim();
         if (!val) { // cleared: every row again
           if (f.bam && f.bam.region) backToBamStart(f);
+          else if (f.tabix && f.tabix.region) backToTabixStart(f);
           else if (activeRegionFilter()) { delete colFilters[regionFilter.col]; regionFilter = null; currentPage = 0; renderView(); }
           return;
         }
-        var names = f.bam ? f.bam.head.refs.map(function(r) { return r.name; }) : sequenceNames(f);
+        var names = f.bam ? f.bam.head.refs.map(function(r) { return r.name; }) : f.tabix ? f.tabix.index.names : sequenceNames(f);
         var place = core.parseRegion(val, names);
         if (!place) { showToast("Use chr1:12345 or chr1:1000-5000"); return; }
         if (names.length && names.indexOf(place.name) === -1) { showToast("This file has no sequence named " + place.name); return; }
         // A BAM with its index: read that part of the file
         if (f.bam && f.bam.index) { showBamRegion(f, place); return; }
+        // A bgzipped file with its tabix or CSI index: the same
+        if (f.tabix) { showTabixRegion(f, place); return; }
         var posMatch = place.start !== null && place.end === null;
         // Find chrom and position columns
         var chromCol = -1, posCol = -1;
