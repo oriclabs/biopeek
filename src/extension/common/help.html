@@ -617,6 +617,9 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
     <ul>
       <li><strong>Full-file statistics redraw the charts</strong> &mdash; After <em>Compute Full-File Stats</em>, the charts and the variant counts come from the whole file, not the preview: counts by chromosome, type and position are exact, and distributions use 10,000 records sampled from the whole file. Each chart's title says which it shows.</li>
       <li><strong>Compressed files</strong> &mdash; <em>Compute Full-File Stats</em> on a .gz or .bgz file read its compressed bytes; it now reads the text, as the preview does.</li>
+      <li><strong>Files too large to load whole</strong> &mdash; Over 450 MB, <em>Load All Records</em> used to run out of memory. It now reads the file a page at a time: buttons and <em>Go to record</em> move through every record, and <em>Find in the whole file</em> opens the records that contain the search as a table of their own. Sorting and filters cover the page shown.</li>
+      <li><strong>Statistics of the filtered rows</strong> &mdash; With a search, filter or points picked in a scatter plot, the statistics have two tabs: the rows the table shows (first, so the figures match the table) and all records. BioPeek keeps your choice for each file.</li>
+      <li><strong>Exports of the statistics</strong> &mdash; Save JSON, Save TSV, Copy and the Excel report give the counts shown, including the whole file's once computed.</li>
     </ul>
   </div>
 </details>
