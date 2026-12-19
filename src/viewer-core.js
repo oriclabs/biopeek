@@ -1457,6 +1457,39 @@
 
   // `let name = table({...})` for the first maxRows rows: every value as it
   // is in the file (no cut text, no 0 for a missing number).
+  // Starter lines for the BioPeek console, from the table's columns (as
+  // the console names them) and its format. Each runs on the core build.
+  function consoleSnippets(format, columns, colTypes, hasFiltered) {
+    var names = uniqueNames(columns), out = [];
+    var field = function(n) { return /^[A-Za-z_][A-Za-z0-9_]*$/.test(n) ? "r." + n : "r[" + blString(n) + "]"; };
+    var has = function(n) { return names.indexOf(n) !== -1; };
+    var add = function(label, code) { out.push({ label: label, code: code }); };
+    add("How many rows", "data |> nrow()");
+    if (hasFiltered) add("Rows the table shows", "filtered |> nrow()");
+    var byFormat = {
+      vcf: has("FILTER") && ["PASS variants", "data |> filter(|r| r.FILTER == \"PASS\") |> nrow()"],
+      gff: has("type") && ["Genes", "data |> filter(|r| r.type == \"gene\") |> nrow()"],
+      gtf: has("type") && ["Genes", "data |> filter(|r| r.type == \"gene\") |> nrow()"],
+      sam: has("MAPQ") && ["Reads with MAPQ 30 or more", "data |> filter(|r| r.MAPQ >= 30) |> nrow()"],
+      bam: has("MAPQ") && ["Reads with MAPQ 30 or more", "data |> filter(|r| r.MAPQ >= 30) |> nrow()"],
+      fastq: has("avg_qual") && ["Reads with mean quality 30 or more", "data |> filter(|r| r.avg_qual >= 30) |> nrow()"],
+      fasta: has("length") && ["Lengths", "col(data, \"length\") |> summary()"]
+    }[format];
+    if (byFormat) add(byFormat[0], byFormat[1]);
+    var num = -1, cat = -1;
+    for (var i = 0; i < names.length; i++) {
+      if (num < 0 && colTypes[i] === "num") num = i;
+      if (cat < 0 && colTypes[i] !== "num" && /^(CHROM|chrom|seqid|RNAME|type|FILTER|strand|kind|chain|record|Chromosome|chr)$/.test(names[i])) cat = i;
+    }
+    if (num >= 0) {
+      add("Summary of " + names[num], "col(data, " + blString(names[num]) + ") |> summary()");
+      add("Top 10 by " + names[num], "data |> sort_by(|r| -" + field(names[num]) + ") |> head(10)");
+    }
+    if (cat >= 0) add("Counts of " + names[cat], "data |> value_counts(" + blString(names[cat]) + ")");
+    add("Describe every column", "describe(data)");
+    return out;
+  }
+
   function bioLangTable(name, columns, colTypes, rows, maxRows) {
     var count = Math.min(rows.length, maxRows);
     var names = uniqueNames(columns);
@@ -1787,6 +1820,7 @@
     bioLangTable: bioLangTable,
     blString: blString,
     uniqueNames: uniqueNames,
+    consoleSnippets: consoleSnippets,
     firstRowIsData: firstRowIsData,
     distinctCounter: distinctCounter,
     vcfVariantStats: vcfVariantStats,

@@ -7487,19 +7487,49 @@
     var out = document.createElement("div");
     out.className = "vw-console-output";
     out.id = "vw-console-output";
+    out.setAttribute("role", "log");
+    out.setAttribute("aria-label", "Console output");
+    var shown = consoleRows(f);
     out.innerHTML = '<span style="color:var(--vw-green)">BioLang Console</span>\n' +
-      '<span style="color:var(--vw-text-dim)">File loaded as variable: data (Table with ' + f.parsed.rows.length + ' rows)</span>\n' +
-      '<span style="color:var(--vw-text-dim)">Columns: ' + escapeHtml(f.parsed.columns.join(", ")) + '</span>\n' +
-      '<span style="color:var(--vw-text-dim)">Try: data |> head(5), mean(col(data, ' + escapeHtml(core.blString(f.parsed.columns.find(function(c) { return f.parsed.colTypes[f.parsed.columns.indexOf(c)] === "num"; }) || f.parsed.columns[0])) + ')), etc.</span>\n\n';
+      '<span style="color:var(--vw-text-dim)">The file is the table data (' + f.parsed.rows.length.toLocaleString() + ' rows)' +
+      (shown ? '; the rows the table shows, with its filters, are filtered (' + shown.length.toLocaleString() + ')' : '') + '.</span>\n' +
+      '<span style="color:var(--vw-text-dim)">Columns: ' + escapeHtml(core.uniqueNames(f.parsed.columns).join(", ")) + '</span>\n';
     con.appendChild(out);
+
+    var snips = document.createElement("div");
+    snips.className = "vw-console-snippets";
+    snips.setAttribute("role", "group");
+    snips.setAttribute("aria-label", "Starter lines");
+    core.consoleSnippets(f.parsed.format, f.parsed.columns, f.parsed.colTypes, !!shown).forEach(function(s) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = s.label;
+      b.title = s.code + "\n(click to run; Shift+click to edit first)";
+      b.addEventListener("click", function(e) {
+        var input = document.getElementById("vw-console-input");
+        input.value = s.code;
+        if (e.shiftKey) { input.focus(); return; }
+        runConsoleExpr();
+      });
+      snips.appendChild(b);
+    });
+    con.appendChild(snips);
 
     var inputRow = document.createElement("div");
     inputRow.className = "vw-console-input";
     var input = document.createElement("input");
     input.id = "vw-console-input";
     input.placeholder = "BioLang expression...";
+    input.setAttribute("aria-label", "BioLang expression (Up and Down go through earlier lines)");
     input.addEventListener("keydown", function(e) {
       if (e.key === "Enter") runConsoleExpr();
+      else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        var h = consoleHistory;
+        if (!h.length) return;
+        e.preventDefault();
+        consoleAt = Math.max(0, Math.min(h.length, consoleAt + (e.key === "ArrowUp" ? -1 : 1)));
+        input.value = consoleAt < h.length ? h[consoleAt] : "";
+      }
     });
     var runBtn = document.createElement("button");
     runBtn.textContent = "Run";
@@ -7510,10 +7540,19 @@
     contentEl.appendChild(con);
 
     // Pre-load the data into WASM
-    injectDataIntoWasm(f);
+    injectDataIntoWasm(f, shown);
+  }
+  var consoleHistory = [], consoleAt = 0;
+
+  // The rows the table shows, in its order, when its filters or search
+  // leave some out (null when it shows them all)
+  function consoleRows(f) {
+    var items = core.sortView(describeView(f), getFilteredRows(f));
+    if (items.length === f.parsed.rows.length) return null;
+    return items.map(function(it) { return f.parsed.rows[it.idx]; });
   }
 
-  function injectDataIntoWasm(f) {
+  function injectDataIntoWasm(f, shown) {
     loadWasm(function(err) {
       // Another tab's console may be open by now: it loads its own file
       if (files[activeTab] !== f || currentView !== "console") return;
@@ -7524,16 +7563,17 @@
       // The parsed table as BioLang code (first 10,000 rows, for memory).
       var maxRows = Math.min(f.parsed.rows.length, 10000);
       var code = core.bioLangTable("data", f.parsed.columns, f.parsed.colTypes, f.parsed.rows, maxRows);
+      if (shown) code += "\n" + core.bioLangTable("filtered", f.parsed.columns, f.parsed.colTypes, shown, 10000);
       var names = core.uniqueNames(f.parsed.columns);
       var renamed = names.filter(function(n, i) { return n !== String(f.parsed.columns[i]); });
 
       try {
         var result = JSON.parse(wasm.evaluate(code));
         if (result.ok) {
-          appendConsole("Loaded " + maxRows + " rows into 'data' variable", "info");
+          appendConsole("Loaded " + maxRows.toLocaleString() + " rows into data" + (shown ? " and " + Math.min(shown.length, 10000).toLocaleString() + " into filtered" : ""), "info");
           if (renamed.length) appendConsole("Columns with a name used before are named " + renamed.join(", ") + ".", "dim");
-          if (maxRows < f.parsed.rows.length) {
-            appendConsole("(BioLang console limited to first " + maxRows.toLocaleString() + " of " + f.parsed.rows.length.toLocaleString() + " rows for memory safety. Use CSV export for full data.)", "dim");
+          if (maxRows < f.parsed.rows.length || (shown && shown.length > 10000)) {
+            appendConsole("(The console holds the first 10,000 rows of each, for memory; the table and Stats use all " + f.parsed.rows.length.toLocaleString() + ".)", "dim");
           }
         } else {
           appendConsole("Error loading data: " + (result.error || "unknown"), "error");
@@ -7549,6 +7589,9 @@
     var expr = input.value.trim();
     if (!expr) return;
     input.value = "";
+    if (consoleHistory[consoleHistory.length - 1] !== expr) consoleHistory.push(expr);
+    if (consoleHistory.length > 100) consoleHistory.shift();
+    consoleAt = consoleHistory.length;
 
     appendConsole("bl> " + expr, "cmd");
 
@@ -7563,7 +7606,9 @@
         appendConsole(result.output.trimEnd(), "out");
       }
       if (result.ok) {
-        if (result.value && result.value !== "nil" && result.value !== "Nil") {
+        var s = result.structured;
+        if (s && (s.kind === "table" || s.kind === "record")) appendConsoleResult(s, expr);
+        else if (result.value && result.value !== "nil" && result.value !== "Nil") {
           appendConsole(result.value, "value");
         }
       } else {
@@ -7572,6 +7617,106 @@
     } catch (e) {
       appendConsole("Runtime error: " + String(e), "error");
     }
+  }
+
+  // A table or record result, as a table; a table also gets Chart and
+  // Open as a tab
+  var CONSOLE_ROWS_SHOWN = 50;
+  function appendConsoleResult(s, expr) {
+    var out = document.getElementById("vw-console-output");
+    if (!out) return;
+    var box = document.createElement("div");
+    box.className = "vw-console-result";
+    var columns = s.kind === "record" ? ["field", "value"] : s.columns;
+    var rows = s.kind === "record" ? Object.keys(s.value).map(function(k) { return [k, s.value[k]]; }) : s.rows;
+    var cell = function(v) {
+      if (v === null || v === undefined) return "nil";
+      if (typeof v === "number") return Number.isInteger(v) ? v.toLocaleString() : String(Math.round(v * 1e6) / 1e6);
+      return typeof v === "object" ? JSON.stringify(v) : String(v);
+    };
+    var table = document.createElement("table");
+    table.className = "vw-console-table";
+    var thead = table.createTHead().insertRow();
+    columns.forEach(function(c) { var th = document.createElement("th"); th.textContent = c; thead.appendChild(th); });
+    var body = table.createTBody();
+    rows.slice(0, CONSOLE_ROWS_SHOWN).forEach(function(r) {
+      var tr = body.insertRow();
+      r.forEach(function(v) { var td = tr.insertCell(); td.textContent = cell(v); if (typeof v === "number") td.className = "num"; });
+    });
+    box.appendChild(table);
+    if (s.kind === "table") {
+      var total = s.totalRows || rows.length;
+      var foot = document.createElement("div");
+      foot.className = "vw-console-result-bar";
+      var note = document.createElement("span");
+      note.textContent = total.toLocaleString() + (total === 1 ? " row" : " rows") + " \u00d7 " + columns.length + (columns.length === 1 ? " column" : " columns") +
+        (rows.length > CONSOLE_ROWS_SHOWN ? "; the first " + CONSOLE_ROWS_SHOWN + " shown" : "") + (s.truncated ? "; the console received " + rows.length.toLocaleString() : "");
+      foot.appendChild(note);
+      var chart = consoleChartOf(columns, rows);
+      if (chart) {
+        var cb = document.createElement("button");
+        cb.type = "button";
+        cb.textContent = "Chart";
+        cb.title = chart.what;
+        cb.addEventListener("click", function() {
+          cb.remove();
+          var holder = document.createElement("div");
+          holder.className = "vw-console-chart";
+          var cap = document.createElement("div");
+          cap.className = "vw-console-chart-title";
+          cap.textContent = chart.what;
+          holder.appendChild(cap);
+          holder.appendChild(chart.draw());
+          box.appendChild(holder);
+          holder.scrollIntoView({ block: "nearest" });
+        });
+        foot.appendChild(cb);
+      }
+      var ob = document.createElement("button");
+      ob.type = "button";
+      ob.textContent = "Open as a tab";
+      ob.title = "The result as a CSV table in its own tab: sort, filter, chart it and save it";
+      ob.addEventListener("click", function() {
+        var q = function(v) { var t = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+        var csv = [columns.map(q).join(",")].concat(rows.map(function(r) { return r.map(q).join(","); })).join("\n") + "\n";
+        addFile("console_result_" + (++consoleResults) + ".csv", csv.length, csv, false);
+      });
+      foot.appendChild(ob);
+      box.appendChild(foot);
+    }
+    out.appendChild(box);
+    out.scrollTop = out.scrollHeight;
+  }
+  var consoleResults = 0;
+
+  // Which chart a result table suits: labels and one number make bars
+  // (value_counts, count_by, summaries by group); one numeric column a
+  // histogram; two or more a scatter of the first two
+  function consoleChartOf(columns, rows) {
+    if (!rows.length) return null;
+    var numeric = columns.map(function(c, i) { return rows.every(function(r) { return r[i] === null || typeof r[i] === "number"; }) && rows.some(function(r) { return typeof r[i] === "number"; }); });
+    var nums = [], labels = [];
+    numeric.forEach(function(isNum, i) { (isNum ? nums : labels).push(i); });
+    if (labels.length && nums.length && rows.length <= 60) {
+      var li = labels[0], vi = nums[nums.length - 1];
+      return { what: "Bars of " + columns[vi] + " by " + columns[li], draw: function() {
+        var items = rows.filter(function(r) { return typeof r[vi] === "number"; }).map(function(r) { return { label: String(r[li]), value: r[vi] }; });
+        return svgBarChart(items, { labelWidth: 120 });
+      } };
+    }
+    if (nums.length >= 2) {
+      var xi = nums[0], yi = nums[1];
+      return { what: "Scatter of " + columns[yi] + " against " + columns[xi], draw: function() {
+        var pts = [];
+        rows.forEach(function(r) { if (typeof r[xi] === "number" && typeof r[yi] === "number" && isFinite(r[xi]) && isFinite(r[yi])) pts.push({ x: r[xi], y: r[yi] }); });
+        return Plots.draw({ points: pts, xLabel: columns[xi], yLabel: columns[yi], summary: "Scatter of " + columns[yi] + " against " + columns[xi] + ": " + pts.length + " points" }, Math.min(640, chartWidth(640)), 320);
+      } };
+    }
+    if (nums.length === 1) {
+      var ni = nums[0];
+      return { what: "Histogram of " + columns[ni], draw: function() { return svgHistogram(rows.map(function(r) { return r[ni]; }), { label: columns[ni] }); } };
+    }
+    return null;
   }
 
   function appendConsole(text, type) {
