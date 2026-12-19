@@ -2376,6 +2376,7 @@
 
     // Record in history DB
     var entryId = name + "_" + Date.now();
+    file._historyId = entryId;
     var histStats = {};
     if (parsed.stats) {
       // Copy a few key stats for the history card
@@ -2589,6 +2590,8 @@
     if (activeTab >= 0) {
       tabSortState[activeTab] = { col: sortCol, asc: sortAsc, sortCols: sortCols.slice() };
       if (files[activeTab] && activeTab !== idx) files[activeTab].view = currentView;
+      // Its filters, search and grouping stay with it until it is shown again
+      if (files[activeTab]) files[activeTab]._viewState = captureViewState();
     }
     activeTab = idx;
     applyView((files[idx] && files[idx].view) || "table");
@@ -2607,9 +2610,192 @@
     var saved = tabSortState[idx];
     if (saved) { sortCol = saved.col; sortAsc = saved.asc; sortCols = saved.sortCols || []; }
     else { sortCol = -1; sortAsc = true; sortCols = []; }
+    if (files[idx] && files[idx]._viewState) restoreViewState(files[idx]._viewState);
     renderTabs();
     updateToolbar();
     renderView();
+  }
+
+  // ── Sessions: the open tabs, each with its view and filters ─────
+  // A tab's filters, search and grouping, kept on the file while another
+  // tab is shown (the sort is kept in tabSortState)
+  function captureViewState() {
+    return {
+      filters: Object.keys(colFilters).map(function(k) { return { col: Number(k), values: Array.from(colFilters[k]).map(String) }; }),
+      region: regionFilter ? Object.assign({}, regionFilter) : null, search: searchTerm || "", motif: motifTerm || "",
+      groupBy: groupByCol, page: currentPage
+    };
+  }
+  function restoreViewState(s) {
+    colFilters = {};
+    (s.filters || []).forEach(function(fl) { colFilters[fl.col] = new Set(fl.values.map(String)); });
+    regionFilter = s.region || null;
+    searchTerm = s.search || "";
+    searchInput.value = searchTerm;
+    motifTerm = s.motif || "";
+    var mi = document.getElementById("vw-motif-input");
+    if (mi) mi.value = motifTerm;
+    groupByCol = typeof s.groupBy === "number" ? s.groupBy : -1;
+    currentPage = s.page || 0;
+  }
+
+  // Every open tab: the recent-files entry that holds it (its text, or the
+  // way back to it on disk), its view, filters, sort, hidden columns and
+  // the 3D, Tracks and Scatter settings
+  function sessionSnapshot() {
+    var tabs = [];
+    files.forEach(function(f, i) {
+      if (!f || !f._historyId) return;
+      var active = i === activeTab;
+      var sort = active ? { col: sortCol, asc: sortAsc, sortCols: sortCols.slice() } : tabSortState[i] || null;
+      var plain = function(o) { try { return o ? JSON.parse(JSON.stringify(o)) : null; } catch (e) { return null; } };
+      tabs.push({
+        id: f._historyId, name: f.name, size: f.size, view: active ? currentView : f.view || "table",
+        state: active ? captureViewState() : f._viewState || null, sort: sort,
+        hidden: hiddenCols[i] ? Array.from(hiddenCols[i]) : [],
+        settings: { view3D: plain(f._view3D), scatter: plain(f._viewScatter), align: plain(f._align), tree: plain(f._tree) },
+        active: active
+      });
+    });
+    return { v: 1, saved: Date.now(), tabs: tabs };
+  }
+  var sessionTimer = null;
+  function noteSession() {
+    clearTimeout(sessionTimer);
+    sessionTimer = setTimeout(function() {
+      var s = sessionSnapshot();
+      if (s.tabs.length) store.set("vw-session", JSON.stringify(s));
+      else store.remove("vw-session");
+    }, 800);
+  }
+  function savedSessions() {
+    try { return JSON.parse(store.get("vw-sessions") || "{}") || {}; } catch (e) { return {}; }
+  }
+  function saveSessionAs() {
+    var s = sessionSnapshot();
+    if (!s.tabs.length) { showToast("No open file to keep in a session"); return; }
+    askUser({ title: "Save this session", label: "Name", placeholder: "e.g. trio variants", hint: "Keeps the " + s.tabs.length + (s.tabs.length === 1 ? " open file" : " open files") + ", each with its view, filters, sort and hidden columns. The files themselves stay where they are: text files up to 5 MB are kept in this browser, larger ones open from disk again where the browser allows.", ok: "Save" }, function(name) {
+      name = String(name || "").trim();
+      if (!name) return;
+      var all = savedSessions();
+      all[name] = s;
+      store.set("vw-sessions", JSON.stringify(all));
+      showToast("Session saved: " + name);
+      renderSessions();
+    });
+  }
+  function deleteSession(name) {
+    var all = savedSessions();
+    delete all[name];
+    store.set("vw-sessions", JSON.stringify(all));
+    renderSessions();
+  }
+
+  // The recent-files entry of a tab: by its id, or (when that entry was
+  // replaced by a later opening of the same file) by name and size
+  function sessionEntry(tab) {
+    return HistoryDB.getById(tab.id).then(function(entry) {
+      if (entry) return entry;
+      return HistoryDB.getAll().then(function(all) {
+        return all.filter(function(e) { return e.name === tab.name && e.size === tab.size; }).sort(function(a, b) { return b.date - a.date; })[0] || null;
+      });
+    }).catch(function() { return null; });
+  }
+  // Opens each tab of a session in turn (a file from disk may ask to be
+  // read again), then puts back each one's view, filters and sort
+  function openSession(s) {
+    var opened = [], missing = [], tabs = (s && s.tabs) || [];
+    var waitForTab = function(before) {
+      return new Promise(function(resolve) {
+        var t0 = Date.now();
+        (function look() {
+          if (files.length > before) return resolve(files[files.length - 1]);
+          if (Date.now() - t0 > 120000) return resolve(null);
+          setTimeout(look, 100);
+        })();
+      });
+    };
+    var next = function(k) {
+      if (k >= tabs.length) return Promise.resolve();
+      var tab = tabs[k], before = files.length;
+      return sessionEntry(tab).then(function(entry) {
+        if (!entry || (!entry.content && !entry.handle)) { missing.push(tab.name); return null; }
+        if (entry.content) { addFile(entry.name, entry.size, entry.content, false); return waitForTab(before); }
+        return diskHandles.reopen(entry.handle).then(function(file) {
+          diskHandles.note(file.name, entry.handle);
+          loadFiles([file]);
+          return waitForTab(before);
+        }, function() { missing.push(tab.name); return null; });
+      }).then(function(f) {
+        if (f) opened.push({ f: f, tab: tab });
+        return next(k + 1);
+      });
+    };
+    return next(0).then(function() {
+      var activeIdx = -1;
+      opened.forEach(function(o) {
+        var i = files.indexOf(o.f), t = o.tab;
+        if (i < 0) return;
+        o.f.view = t.view || "table";
+        if (t.state) o.f._viewState = t.state;
+        if (t.sort) tabSortState[i] = t.sort;
+        if (t.hidden && t.hidden.length) hiddenCols[i] = new Set(t.hidden);
+        var st = t.settings || {};
+        if (st.view3D) o.f._view3D = st.view3D;
+        if (st.scatter) o.f._viewScatter = st.scatter;
+        if (st.align) o.f._align = st.align;
+        if (st.tree) o.f._tree = st.tree;
+        if (t.active) activeIdx = i;
+      });
+      if (opened.length) {
+        // switchTab keeps the shown tab's state on it first; this one is new
+        var last = files.indexOf(opened[opened.length - 1].f);
+        if (last >= 0 && last === activeTab) files[last]._viewState = opened[opened.length - 1].tab.state || null;
+        activeTab = -1;
+        switchTab(activeIdx >= 0 ? activeIdx : files.indexOf(opened[0].f));
+      }
+      if (missing.length) showToast("Not kept in this browser, so choose " + (missing.length === 1 ? "it" : "them") + " again: " + missing.join(", "));
+      else if (opened.length) showToast("Session opened: " + opened.length + (opened.length === 1 ? " file" : " files"));
+    });
+  }
+
+  // Saved sessions on the start screen
+  function renderSessions() {
+    var panel = document.getElementById("vw-sessions-panel");
+    if (!panel) {
+      var recent = document.getElementById("vw-recent-panel");
+      if (!recent) return;
+      panel = document.createElement("div");
+      panel.id = "vw-sessions-panel";
+      panel.className = "vw-recent-panel";
+      recent.parentNode.insertBefore(panel, recent);
+    }
+    var all = savedSessions(), names = Object.keys(all).sort(function(a, b) { return all[b].saved - all[a].saved; });
+    panel.style.display = names.length ? "" : "none";
+    panel.innerHTML = '<div class="vw-recent-header"><span>Sessions</span></div>';
+    var list = document.createElement("ul");
+    list.className = "vw-session-list";
+    names.forEach(function(name) {
+      var s = all[name], li = document.createElement("li");
+      var open = document.createElement("button");
+      open.type = "button";
+      open.className = "vw-session-open";
+      open.textContent = name;
+      open.title = s.tabs.map(function(t) { return t.name; }).join("\n");
+      open.addEventListener("click", function() { openSession(s); });
+      var about = document.createElement("span");
+      about.className = "vw-session-about";
+      about.textContent = s.tabs.length + (s.tabs.length === 1 ? " file" : " files") + ", " + new Date(s.saved).toLocaleDateString();
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "vw-session-delete";
+      del.textContent = "Delete";
+      del.setAttribute("aria-label", "Delete the session " + name);
+      del.addEventListener("click", function() { deleteSession(name); });
+      li.appendChild(open); li.appendChild(about); li.appendChild(del);
+      list.appendChild(li);
+    });
+    panel.appendChild(list);
   }
 
   // State kept per tab by its place: after a tab closes, the tabs after it
@@ -2637,7 +2823,9 @@
       dropZone.style.display = "";
       activeTab = -1;
       store.remove("vw-last-session");
+      noteSession();
       renderRecentFiles();
+      renderSessions();
     } else if (closingActive) {
       // The tab before it opens, with its own filters and sort
       activeTab = -1;
@@ -3134,6 +3322,7 @@
   }
   function renderView() {
     syncModeButtons();
+    noteSession();
     if (diffMode) {
       diffMode = false;
       var db = document.getElementById("vw-diff-btn");
@@ -11796,6 +11985,9 @@
         add("Previous tab", "", function() { cycleTab(-1); });
       }
     }
+    if (f) add("Save this session\u2026", "The open files, each with its view, filters and sort, to open again later", saveSessionAs);
+    var kept = savedSessions();
+    Object.keys(kept).forEach(function(name) { add("Open session: " + name, kept[name].tabs.map(function(t) { return t.name; }).join(", "), function() { openSession(kept[name]); }); });
     add("Open files\u2026", "From this computer", function() { var input = document.getElementById("vw-file-input"); if (input) input.click(); });
     var theme = document.getElementById("vw-theme-toggle");
     if (theme) add("Switch theme", "Light or dark", function() { theme.click(); });
@@ -12262,6 +12454,17 @@
 
   // ── Session Restore (Feature 5) ──────────────────────────────
   function checkSessionRestore() {
+    var last = null;
+    try { last = JSON.parse(store.get("vw-session") || "null"); } catch (e) { last = null; }
+    if (last && last.tabs && last.tabs.length > 1 && files.length === 0) {
+      showNotice({
+        id: "vw-restore-notice",
+        text: "Open your last session again? " + last.tabs.length + " files: " + last.tabs.map(function(t) { return t.name; }).slice(0, 4).join(", ") + (last.tabs.length > 4 ? ", \u2026" : "") + ", each as you left it",
+        actions: [{ label: "Restore", primary: true, run: function() { openSession(last); } }],
+        onClose: function() { store.remove("vw-session"); }
+      });
+      return;
+    }
     var lastId = store.get("vw-last-session");
     if (!lastId) return;
     // Don't show restore if files are already open (e.g. from URL or launchQueue)
@@ -13933,6 +14136,7 @@
 
   // Initialize history + session restore on load
   renderRecentFiles();
+  renderSessions();
   // Delay session restore check to let URL/launchQueue load first
   setTimeout(checkSessionRestore, 500);
 
