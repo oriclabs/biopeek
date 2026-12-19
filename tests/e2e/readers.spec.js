@@ -202,3 +202,340 @@ test('a CRAM opened without its .crai says regions need it', async ({ page }) =>
   await page.locator('#vw-view-stats').click();
   await expect(page.getByText(/No \.crai index was opened with this CRAM/)).toBeVisible();
 });
+
+test('a closed genes tab stays closed when the session opens again', async ({ page }) => {
+  await dropFromDisk(page, 'tiny.h5ad', fs.readFileSync(path.join(FIX, 'tiny.h5ad')));
+  await expect(page.locator('.vw-tab')).toHaveCount(2, { timeout: 30000 });
+  await page.locator('.vw-tab').filter({ hasText: 'genes' }).locator('.vw-tab-close').click();
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+  await saveAndClose(page, 'cells only');
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'cells only', exact: true }).click();
+  await expect(page.getByText(/Session opened: 1 file/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+  await expect(page.locator('.vw-tab')).not.toContainText('genes');
+});
+
+test('a file of the session that cannot be read does not take another file opened meanwhile', async ({ page }) => {
+  await dropFromDisk(page, 'tiny.h5ad', fs.readFileSync(path.join(FIX, 'tiny.h5ad')));
+  await expect(page.locator('.vw-tab')).toHaveCount(2, { timeout: 30000 });
+  await saveAndClose(page, 'to break');
+  // The file on disk is damaged after the session was saved
+  await page.evaluate(async () => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('tiny.h5ad');
+    const w = await h.createWritable({ keepExistingData: true });
+    await w.write({ type: 'write', position: 8, data: new Uint8Array(4096) });
+    await w.close();
+  });
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'to break', exact: true }).click();
+  await page.locator('#vw-file-input').setInputFiles({ name: 'other.csv', mimeType: 'text/plain', buffer: Buffer.from('a,b\n1,2\n') });
+  await expect(page.getByText(/Could not be opened: tiny\.h5ad/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab').filter({ hasText: 'other.csv' })).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.vw-tab').filter({ hasText: 'other.csv' })).toHaveCount(1);
+});
+
+test('a file of the same name opened while a session opens is left alone', async ({ page }) => {
+  const big = ['id,value'];
+  for (let i = 0; i < 600000; i++) big.push(i + ',row' + i);
+  await dropFromDisk(page, 'long.csv', Buffer.from(big.join('\n') + '\n')); // about 11 MB
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await saveAndClose(page, 'long one');
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'long one', exact: true }).click();
+  // the person opens another long.csv while the session's is still loading
+  await page.locator('#vw-file-input').setInputFiles({ name: 'long.csv', mimeType: 'text/plain', buffer: Buffer.from('id,value\n1,one\n') });
+  await expect(page.getByText(/Session opened: 1 file/)).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText(/contents differ/)).toHaveCount(0);
+  await expect(page.locator('.vw-tab')).toHaveCount(2);
+});
+
+test('another file failing while a session opens does not let a changed file through', async ({ page }) => {
+  const big = ['id,value'];
+  for (let i = 0; i < 600000; i++) big.push(i + ',row' + i);
+  await dropFromDisk(page, 'long.csv', Buffer.from(big.join('\n') + '\n'));
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await saveAndClose(page, 'long, then changed');
+  await page.evaluate(async () => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('long.csv');
+    const w = await h.createWritable({ keepExistingData: true });
+    await w.write({ type: 'write', position: 5000000, data: new TextEncoder().encode('9') });
+    await w.close();
+  });
+  // a slow disk: reading the large file takes a moment (its pieces too)
+  await page.evaluate(() => {
+    const slice = Blob.prototype.slice;
+    Blob.prototype.slice = function(...a) { const s = slice.apply(this, a); s.__big = this.size > 1e6 || this.__big; return s; };
+    const read = FileReader.prototype.readAsArrayBuffer;
+    FileReader.prototype.readAsArrayBuffer = function(blob) {
+      if (blob.__big || blob.size > 1e6) setTimeout(() => read.call(this, blob), 1500); else read.call(this, blob);
+    };
+  });
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'long, then changed', exact: true }).click();
+  await page.waitForTimeout(500);
+  // a file BioPeek does not open, given while the session's is loading
+  await expect(page.locator('.vw-tab').filter({ hasText: 'long.csv' })).toHaveCount(0);
+  await page.locator('#vw-file-input').setInputFiles({ name: 'settings.json', mimeType: 'application/json', buffer: Buffer.from('{"a": 1}') });
+  await expect(page.getByText(/contents differ.*long\.csv/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab').filter({ hasText: 'long.csv' })).toHaveCount(0);
+});
+
+test('closing a tab while a session opens does not let a changed file through', async ({ page }) => {
+  const big = ['id,value'];
+  for (let i = 0; i < 600000; i++) big.push(i + ',row' + i);
+  await dropFromDisk(page, 'long.csv', Buffer.from(big.join('\n') + '\n'));
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await saveAndClose(page, 'long to change');
+  await page.evaluate(async () => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('long.csv');
+    const w = await h.createWritable({ keepExistingData: true });
+    await w.write({ type: 'write', position: 5000000, data: new TextEncoder().encode('9') });
+    await w.close();
+  });
+  // a tab is open when the session starts to open
+  await page.locator('#vw-file-input').setInputFiles({ name: 'other.csv', mimeType: 'text/plain', buffer: Buffer.from('a,b\n1,2\n') });
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+  // a slow disk: reading the session's file takes a moment
+  await page.evaluate(() => {
+    const getFile = FileSystemFileHandle.prototype.getFile;
+    FileSystemFileHandle.prototype.getFile = function() { return new Promise((r) => setTimeout(r, 1500)).then(() => getFile.call(this)); };
+  });
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search the table, or type a command' }).fill('open session: long to change');
+  await page.getByRole('option', { name: /Open session: long to change/ }).click();
+  await page.waitForTimeout(500);
+  // and is closed while that file loads
+  await expect(page.locator('.vw-tab').filter({ hasText: 'long.csv' })).toHaveCount(0);
+  await page.locator('.vw-tab').filter({ hasText: 'other.csv' }).locator('.vw-tab-close').click();
+  await expect(page.getByText(/contents differ.*long\.csv/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab').filter({ hasText: 'long.csv' })).toHaveCount(0);
+});
+
+test('a large Zstandard file in a session opens again from disk', async ({ page }) => {
+  const big = ['id,value'];
+  for (let i = 0; i < 600000; i++) big.push(i + ',row' + i);
+  await dropFromDisk(page, 'long.csv.zst', require('node:zlib').zstdCompressSync(Buffer.from(big.join('\n') + '\n')));
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await saveAndClose(page, 'zst');
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'zst', exact: true }).click();
+  await expect(page.getByText(/Session opened: 1 file/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+  // changed on disk since: named as the .zst it is there
+  while (await page.locator('.vw-tab').count()) await page.locator('.vw-tab-close').first().click();
+  big[300000] = '300000,changed';
+  await page.evaluate(async (data) => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('long.csv.zst');
+    const w = await h.createWritable();
+    await w.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+    await w.close();
+  }, require('node:zlib').zstdCompressSync(Buffer.from(big.join('\n') + '\n')).toString('base64'));
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'zst', exact: true }).click();
+  await expect(page.getByText(/its contents differ\): long\.csv\.zst/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab')).toHaveCount(0);
+});
+
+test('a large Zstandard file that cannot be found asks for the .zst', async ({ page }) => {
+  const big = ['id,value'];
+  for (let i = 0; i < 600000; i++) big.push(i + ',row' + i);
+  // from a file input: no way back to it on disk
+  await page.locator('#vw-file-input').setInputFiles({ name: 'long.csv.zst', mimeType: 'application/zstd', buffer: require('node:zlib').zstdCompressSync(Buffer.from(big.join('\n') + '\n')) });
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await saveAndClose(page, 'zst gone');
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'zst gone', exact: true }).click();
+  await expect(page.getByText(/choose it again: long\.csv\.zst/)).toBeVisible({ timeout: 30000 });
+});
+
+test('a file that opens after the session stopped waiting is checked and shown as saved', async ({ page }) => {
+  const big = ['id,value'];
+  for (let i = 0; i < 600000; i++) big.push(i + ',row' + i);
+  await dropFromDisk(page, 'long.csv', Buffer.from(big.join('\n') + '\n'));
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await page.locator('#vw-search').fill('row4242');
+  await expect(page.locator('#vw-footer-filter')).toContainText(/filtered/);
+  await saveAndClose(page, 'slow one');
+  // a slow disk, and a session that stops waiting sooner than it would
+  await page.evaluate(() => {
+    window.__biopeekSessionWait = 300;
+    const slice = Blob.prototype.slice;
+    Blob.prototype.slice = function(...a) { const s = slice.apply(this, a); s.__big = this.size > 1e6 || this.__big; return s; };
+    const read = FileReader.prototype.readAsArrayBuffer;
+    FileReader.prototype.readAsArrayBuffer = function(blob) {
+      if (blob.__big || blob.size > 1e6) setTimeout(() => read.call(this, blob), 1500); else read.call(this, blob);
+    };
+  });
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'slow one', exact: true }).click();
+  await expect(page.getByText(/Still opening.*long\.csv/)).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText(/long\.csv has opened, as the session saved it/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('#vw-search')).toHaveValue('row4242');
+  // the search applied: only the rows holding row4242 (row4242, row42420...)
+  await expect(page.locator('#vw-footer-filter')).toContainText(/filtered/);
+  const values = await page.locator('.vw-table tbody tr td:nth-child(3)').allTextContents();
+  expect(values.length).toBeGreaterThan(0);
+  expect(values.every((v) => v.includes('row4242'))).toBe(true);
+});
+
+test('a file that opens late does not take the front from the session\'s own front tab', async ({ page }) => {
+  const big = ['id,value'];
+  for (let i = 0; i < 600000; i++) big.push(i + ',row' + i);
+  await dropFromDisk(page, 'long.csv', Buffer.from(big.join('\n') + '\n'));
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await page.locator('#vw-file-input').setInputFiles({ name: 'small.csv', mimeType: 'text/plain', buffer: Buffer.from('a,b\n1,2\n') });
+  await expect(page.locator('.vw-tab')).toHaveCount(2);
+  await expect(page.locator('.vw-tab.active')).toContainText('small.csv');
+  await saveAndClose(page, 'front');
+  await page.evaluate(() => {
+    window.__biopeekSessionWait = 300;
+    const slice = Blob.prototype.slice;
+    Blob.prototype.slice = function(...a) { const s = slice.apply(this, a); s.__big = this.size > 1e6 || this.__big; return s; };
+    const read = FileReader.prototype.readAsArrayBuffer;
+    FileReader.prototype.readAsArrayBuffer = function(blob) {
+      if (blob.__big || blob.size > 1e6) setTimeout(() => read.call(this, blob), 1500); else read.call(this, blob);
+    };
+  });
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'front', exact: true }).click();
+  await expect(page.getByText(/long\.csv has opened, as the session saved it/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab')).toHaveCount(2);
+  await expect(page.locator('.vw-tab.active')).toContainText('small.csv');
+});
+
+test('a .zst in a session is asked for by its own name after the recent files are cleared', async ({ page }) => {
+  const big = ['id,value'];
+  for (let i = 0; i < 600000; i++) big.push(i + ',row' + i);
+  await page.locator('#vw-file-input').setInputFiles({ name: 'long.csv.zst', mimeType: 'application/zstd', buffer: require('node:zlib').zstdCompressSync(Buffer.from(big.join('\n') + '\n')) });
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await saveAndClose(page, 'zst cleared');
+  await page.locator('#vw-clear-history').click();
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'zst cleared', exact: true }).click();
+  await expect(page.getByText(/choose it again: long\.csv\.zst/)).toBeVisible({ timeout: 30000 });
+});
+
+// Reading a large named file takes ms longer (a slow disk), its pieces too
+const slowFiles = (page, delays) => page.evaluate((delays) => {
+  const slice = Blob.prototype.slice;
+  Blob.prototype.slice = function(...a) { const s = slice.apply(this, a); s.__name = this.name || this.__name; s.__big = this.size > 1e5 || this.__big; return s; };
+  const read = FileReader.prototype.readAsArrayBuffer;
+  FileReader.prototype.readAsArrayBuffer = function(blob) {
+    const ms = (blob.__big || blob.size > 1e5) && delays[blob.name || blob.__name];
+    if (ms) setTimeout(() => read.call(this, blob), ms); else read.call(this, blob);
+  };
+}, delays);
+const bigCsv = (marker) => {
+  const rows = ['id,value'];
+  for (let i = 0; i < 600000; i++) rows.push(i + ',' + (i === 5 && marker ? marker : 'row' + i));
+  return Buffer.from(rows.join('\n') + '\n');
+};
+
+test('a changed file is never drawn while it is checked', async ({ page }) => {
+  await dropFromDisk(page, 'long.csv', bigCsv(null));
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await saveAndClose(page, 'unseen');
+  await page.evaluate(async (data) => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('long.csv');
+    const w = await h.createWritable();
+    await w.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+    await w.close();
+    window.__seen = false;
+    new MutationObserver(() => { if (document.body.textContent.includes('CHANGEDMARK')) window.__seen = true; })
+      .observe(document.body, { childList: true, subtree: true, characterData: true });
+  }, bigCsv('CHANGEDMARK').toString('base64'));
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'unseen', exact: true }).click();
+  await expect(page.getByText(/its contents differ\): long\.csv/)).toBeVisible({ timeout: 30000 });
+  expect(await page.evaluate(() => window.__seen)).toBe(false);
+});
+
+test('two files that open late, in either order, leave the session\'s own front tab in front', async ({ page }) => {
+  await dropFromDisk(page, 'b.csv', bigCsv(null));
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await dropFromDisk(page, 'a.csv', bigCsv(null));
+  await expect(page.locator('.vw-tab')).toHaveCount(2, { timeout: 30000 });
+  await expect(page.locator('.vw-tab.active')).toContainText('a.csv');
+  await saveAndClose(page, 'two late');
+  await page.evaluate(() => { window.__biopeekSessionWait = 200; });
+  // a.csv, the front tab, opens last
+  await slowFiles(page, { 'a.csv': 3000, 'b.csv': 1200 });
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'two late', exact: true }).click();
+  await expect(page.getByText(/a\.csv has opened, as the session saved it/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab')).toHaveCount(2);
+  await expect(page.locator('.vw-tab.active')).toContainText('a.csv');
+});
+
+test('another file of the same name failing does not let a changed session file through', async ({ page }) => {
+  await dropFromDisk(page, 'long.csv.zst', require('node:zlib').zstdCompressSync(bigCsv(null)));
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await saveAndClose(page, 'same name');
+  await page.evaluate(async (data) => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('long.csv.zst');
+    const w = await h.createWritable();
+    await w.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+    await w.close();
+  }, require('node:zlib').zstdCompressSync(bigCsv('CHANGEDMARK')).toString('base64'));
+  await slowFiles(page, { 'long.csv.zst': 1500 });
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'same name', exact: true }).click();
+  await page.waitForTimeout(300);
+  // a damaged file of the same name, opened meanwhile, fails at once
+  await page.locator('#vw-file-input').setInputFiles({ name: 'long.csv.zst', mimeType: 'application/zstd', buffer: Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0, 0, 0, 0, 0]) });
+  await expect(page.getByText(/opened late, but is not the file the session was saved with/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab').filter({ hasText: 'long.csv' })).toHaveCount(0);
+});
+
+test('nothing can be exported from a tab while it is checked', async ({ page }) => {
+  await dropFromDisk(page, 'long.csv', bigCsv(null));
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await saveAndClose(page, 'no export');
+  await page.evaluate(async (data) => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('long.csv');
+    const w = await h.createWritable();
+    await w.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+    await w.close();
+    // reading it through for its SHA-256 takes a while
+    const ab = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = function() { const big = this.size > 1e6; return (big ? new Promise((r) => setTimeout(r, 4000)) : Promise.resolve()).then(() => ab.call(this)); };
+  }, bigCsv('CHANGEDMARK').toString('base64'));
+  let downloads = 0;
+  page.on('download', () => { downloads++; });
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'no export', exact: true }).click();
+  await expect(page.getByText(/Checking long\.csv is the file the session was saved with/)).toBeVisible({ timeout: 30000 });
+  await page.getByRole('button', { name: /^Export/ }).click();
+  await expect(page.getByText(/Wait until long\.csv is checked/)).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('combobox', { name: 'Search the table, or type a command' })).toHaveCount(0);
+  await page.keyboard.press('Control+c');
+  await expect(page.getByText(/its contents differ\): long\.csv/)).toBeVisible({ timeout: 30000 });
+  expect(downloads).toBe(0);
+  expect(await page.evaluate(() => document.body.textContent.includes('CHANGEDMARK'))).toBe(false);
+});
+
+test('the Excel report of all tabs names a tab still being checked, with no sheet', async ({ page }) => {
+  await dropFromDisk(page, 'long.csv', bigCsv(null));
+  await expect(page.locator('.vw-tab')).toHaveCount(1, { timeout: 30000 });
+  await saveAndClose(page, 'pending');
+  await page.locator('#vw-file-input').setInputFiles({ name: 'small.csv', mimeType: 'text/plain', buffer: Buffer.from('a,b\n1,2\n') });
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+  await page.evaluate(() => {
+    const ab = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = function() { const big = this.size > 1e6; return (big ? new Promise((r) => setTimeout(r, 6000)) : Promise.resolve()).then(() => ab.call(this)); };
+  });
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search the table, or type a command' }).fill('open session: pending');
+  await page.getByRole('option', { name: /Open session: pending/ }).click();
+  await expect(page.getByText(/Checking long\.csv is the file the session was saved with/)).toBeVisible({ timeout: 30000 });
+  await page.locator('.vw-tab').filter({ hasText: 'small.csv' }).click();
+  await page.locator('#vw-export-btn').click();
+  const download = page.waitForEvent('download');
+  await page.locator('#vw-export-menu div', { hasText: /^Excel report/ }).click();
+  const buf = fs.readFileSync(await (await download).path());
+  // the parts, as the Excel report test reads them
+  const parts = {};
+  const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  let p = buf.readUInt32LE(eocd + 16);
+  for (let i = 0; i < buf.readUInt16LE(eocd + 10); i++) {
+    const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20);
+    const nlen = buf.readUInt16LE(p + 28), xlen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32), off = buf.readUInt32LE(p + 42);
+    const start = off + 30 + buf.readUInt16LE(off + 26) + buf.readUInt16LE(off + 28);
+    const raw = buf.subarray(start, start + csize);
+    parts[buf.toString('utf8', p + 46, p + 46 + nlen)] = (method === 8 ? require('node:zlib').inflateRawSync(raw) : raw).toString('utf8');
+    p += 46 + nlen + xlen + clen;
+  }
+  expect(parts['xl/worksheets/sheet1.xml']).toContain('Verification pending');
+  expect(parts['xl/worksheets/sheet1.xml']).toContain('>long.csv<');
+  expect(parts['xl/workbook.xml']).toContain('name="small"');
+  expect(parts['xl/workbook.xml']).not.toContain('name="long"');
+});

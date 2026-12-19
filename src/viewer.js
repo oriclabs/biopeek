@@ -53,8 +53,9 @@
       get: function(key) {
         try { return window[area].getItem(key); } catch (e) { return null; }
       },
+      // true when kept; false when the browser refused (no room, or storage off)
       set: function(key, value) {
-        try { window[area].setItem(key, value); } catch (e) { /* this visit only */ }
+        try { window[area].setItem(key, value); return true; } catch (e) { return false; }
       },
       remove: function(key) {
         try { window[area].removeItem(key); } catch (e) { /* nothing to remove */ }
@@ -248,9 +249,9 @@
         if (file) note(file.name, item.getAsFileSystemHandle().then(function(h) { return h && h.kind === "file" ? h : null; }));
       });
     }
-    // A decompressed file keeps its .gz handle
+    // A decompressed file keeps its .gz, .bgz or .zst handle
     function of(name) {
-      return byName.get(name) || byName.get(name + ".gz") || byName.get(name + ".bgz") || Promise.resolve(null);
+      return byName.get(name) || byName.get(name + ".gz") || byName.get(name + ".bgz") || byName.get(name + ".zst") || Promise.resolve(null);
     }
     // The file again, or why not: "denied" when the person said no,
     // "gone" when it is not there any more
@@ -1431,9 +1432,9 @@
     var name = stripGzExtension(file.name);
     var fail = function(err) {
       hideLoadingOverlay();
-      if (file._pieces) { file._piecesFail(err); settled("could not read " + file.name); return; }
+      if (file._pieces) { file._piecesFail(err); settled("could not read " + file.name, file.name); return; }
       showFileError(file.name, "Decompression failed", "Could not decompress this gzip file in the browser.\n\nError: " + (err && err.message || err) + "\n\nTry decompressing locally:\n  gunzip " + file.name);
-      settled("could not decompress " + file.name);
+      settled("could not decompress " + file.name, file.name);
     };
     var src;
     try { src = await openGzText(file); } catch (e) { fail(e); return; }
@@ -1452,7 +1453,8 @@
       updateLoadingOverlay("Parsing data...", 75);
       setTimeout(function() {
         var before = files.length;
-        addFile(name, text.length, text, false, file._pieces ? file : null);
+        addingFrom = file._from || file;
+        try { addFile(name, text.length, text, false, file._pieces ? file : null); } finally { addingFrom = null; }
         if (file._pieces && files.length > before) piecesEntry(files[files.length - 1], file, true);
         hideLoadingOverlay();
       }, 10);
@@ -1481,6 +1483,7 @@
     preview = null;
     if (file._pieces) piecesEntry(entry, file, false);
     files.push(entry);
+    sessionHook(entry);
     noteInHistory(entry, null);
     if (file._tabix) readTabixIndex(entry, file._tabix).then(function() { if (files[activeTab] === entry) updateToolbar(); },
       function(err) { showFileError(file._tabix.name, "Could not use this index", String(err && err.message || err)); });
@@ -1598,11 +1601,14 @@
 
   // ── File loading ───────────────────────────────────────────────
   // Told once when the next file has opened (null) or has not (why).
-  var onSettled = null;
-  function settled(problem) {
+  // Listeners (a session opening its files) hear of every file, with the
+  // name of the one that could not be opened, and choose what is theirs.
+  var onSettled = null, settleListeners = [];
+  function settled(problem, name) {
     var tell = onSettled;
     onSettled = null;
     if (tell) tell(problem);
+    settleListeners.slice().forEach(function(l) { l(problem, name || null); });
   }
 
   function loadFiles(fileList) {
@@ -1747,6 +1753,7 @@
                     _previewLines: parsed.rows.length,
                     _totalLines: countData.totalRecords
                   });
+                  sessionHook(files[files.length - 1]);
                   noteInHistory(files[files.length - 1], null);
                   dropZone.style.display = "none";
                   workspace.classList.add("active");
@@ -2277,7 +2284,7 @@
   // `action` ({ label, run }) adds a button for a choice the person makes, such
   // as loading through a proxy; the message then stays until they choose.
   function showFileError(name, reason, hint, action) {
-    settled(reason);
+    settled(reason, name);
     // Show inline error in the drop zone or as a notification
     var existing = document.getElementById("vw-file-error");
     if (existing) existing.remove();
@@ -2388,7 +2395,7 @@
     var rawPreview = text.substring(0, 500000); // keep first 500K chars for raw view
     if (parsed.structure) parsed.structure.text = text; // for the 3D view
 
-    openTab({ name: name, size: size, text: keepText, rawPreview: rawPreview, parsed: parsed, truncated: truncated, fileRef: fileRef || null,
+    openTab({ name: name, size: size, text: keepText, rawPreview: rawPreview, parsed: parsed, truncated: truncated, fileRef: fileRef || null, _from: addingFrom || undefined,
       _fullText: fullText, _previewLines: linePreview ? Math.min(MAX_PREVIEW_LINES, linePreview.totalLines) : null, _totalLines: linePreview ? linePreview.totalLines : null },
       text);
   }
@@ -2398,6 +2405,7 @@
   function openTab(file, text) {
     var name = file.name, size = file.size, parsed = file.parsed;
     files.push(file);
+    sessionHook(file);
     dropZone.style.display = "none";
     workspace.classList.add("active");
     renderTabs();
@@ -2421,10 +2429,74 @@
 
   // A tab in the recent files: its text when small, else the way back to
   // the file on disk where the browser gives one; sessions find it there.
+  // The File a tab was made from, as given to loadFiles: a .zst's or a
+  // small .gz's tab has the File inside, or none, and keeps the one given
+  function sourceOf(tab) {
+    var f = tab._from || tab.fileRef || null;
+    return f && f._from ? f._from : f;
+  }
+
+  // A tab made from a file a session is opening: given to that session as
+  // it is made, before it is drawn (openSession's waitForTab). A tab made
+  // with it (an AnnData file's genes) waits with it.
+  function sessionHook(tab) {
+    if (tab._partOf) { if (tab._partOf._checking) { tab._checking = true; holdData(tab); } return; }
+    var src = sourceOf(tab);
+    if (src && src._restore) { var take = src._restore; src._restore = null; take(tab); }
+  }
+  // While a tab's file is checked, its rows, text and figures are set aside,
+  // so nothing (a view, an export, Find in other tabs, Diff, the Excel
+  // export of all tabs) can read them; they come back once it matches.
+  // What is worked out meanwhile (the count of a large file) is kept.
+  function holdData(f) {
+    if (f._held || !f.parsed) return;
+    f._held = { rows: f.parsed.rows, stats: f.parsed.stats, structure: f.parsed.structure, text: f.text, rawPreview: f.rawPreview, fullText: f._fullText };
+    f.parsed.rows = [];
+    f.parsed.stats = {};
+    f.parsed.structure = null;
+    f.text = null;
+    f.rawPreview = "";
+    f._fullText = null;
+  }
+  function releaseData(f) {
+    var h = f._held;
+    if (!h) return;
+    f._held = null;
+    f.parsed.rows = h.rows;
+    f.parsed.stats = Object.assign(h.stats || {}, f.parsed.stats || {});
+    f.parsed.structure = h.structure;
+    f.text = h.text;
+    f.rawPreview = h.rawPreview;
+    f._fullText = h.fullText;
+  }
+  // While the tab shown is checked, nothing in the page acts on it: clicks
+  // (but for the tabs), shortcut keys, copying and the context menu
+  (function() {
+    var told = 0;
+    var stop = function(e) {
+      var f = files[activeTab];
+      if (!f || !f._checking) return;
+      var t = e.target && e.target.closest ? e.target : null;
+      if (e.type === "click" || e.type === "contextmenu" || e.type === "dragstart") {
+        if (!t || !t.closest("#vw-workspace") || t.closest("#vw-tabs")) return;
+      } else if (e.type === "keydown") {
+        if (!(e.ctrlKey || e.metaKey || e.altKey) || e.key === "Control" || e.key === "Meta" || e.key === "Alt") return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (Date.now() - told > 2000) { told = Date.now(); showToast("Wait until " + f.name + " is checked: it opens as the session saved it, or is closed if it has changed."); }
+    };
+    ["click", "contextmenu", "dragstart", "keydown", "copy", "cut"].forEach(function(type) { document.addEventListener(type, stop, true); });
+  })();
+  // While its file is checked, a tab a session opened shows no data
+  var addingFrom = null; // the File a tab addFile makes comes from, when its fileRef is not it
+
   function noteInHistory(file, text) {
     // A tab made with another from one file (an AnnData file's genes) comes
     // back with it
     if (file._partOf) return;
+    // a tab a session is checking: noted once it is the session's file
+    if (file._checking) { file._noteLater = { text: text }; return; }
     var name = file.name, size = file.size, parsed = file.parsed;
     var entryId = name + "_" + Date.now();
     file._historyId = entryId;
@@ -2446,7 +2518,9 @@
     var pieces = file.fileRef && file.fileRef._piecesShared;
     var indexName = file.bam && file.bam.indexName;
     var companions = pieces ? [pieces.crai, pieces.fasta, pieces.fai].filter(Boolean).map(function(c) { return c.name; }) : indexName ? [indexName] : [];
-    Promise.all([diskHandles.of(name)].concat(companions.map(function(c) { return diskHandles.of(c); }))).then(function(h) {
+    // the handle of the file it was opened from (long.csv.zst for long.csv)
+    var source = sourceOf(file);
+    Promise.all([diskHandles.of(source && source.name || name)].concat(companions.map(function(c) { return diskHandles.of(c); }))).then(function(h) {
       return HistoryDB.addEntry({
         id: entryId,
         name: name,
@@ -2459,7 +2533,9 @@
         handle: h[0] || null,
         indexHandle: indexName ? h[1] || null : null,
         companionHandles: h.slice(1).filter(Boolean),
-        companions: companions
+        companions: companions,
+        // the file to choose on disk (long.csv.zst for the tab long.csv)
+        diskName: source && source.name && source.name !== name ? source.name : undefined
       });
     }).catch(function() {});
     store.set("vw-last-session", entryId);
@@ -2697,7 +2773,8 @@
   function tabPrint(f, progress) {
     if (f._print) return Promise.resolve(f._print);
     if (f._printing && !progress) return f._printing;
-    var text = f.text && !f.truncated ? f.text : null;
+    var held = f._held ? f._held.text : f.text;
+    var text = held && !f.truncated ? held : null;
     f._printing = Promise.all([
       f.fileRef && typeof f.fileRef.slice === "function" ? hashFile(f, progress) : null,
       text ? core.sha256().update(new TextEncoder().encode(text)).hex() : null
@@ -2740,6 +2817,8 @@
       var plain = function(o) { try { return o ? JSON.parse(JSON.stringify(o)) : null; } catch (e) { return null; } };
       tabs.push({
         id: part ? null : f._historyId, partOf: part ? f._partOf._historyId : undefined,
+        // the file on disk when it is not the tab's name (long.csv.zst)
+        disk: !part && sourceOf(f) && sourceOf(f).name !== f.name ? sourceOf(f).name : undefined,
         name: f.name, size: f.size, print: part ? null : f._print || null, view: active ? currentView : f.view || "table",
         state: active ? captureViewState() : f._viewState || null, sort: sort,
         hidden: hiddenCols[i] ? Array.from(hiddenCols[i]) : [],
@@ -2758,8 +2837,13 @@
       else store.remove("vw-session");
     }, 800);
   }
+  // By name, in an object with no prototype: a session may be named
+  // __proto__ or constructor and still be kept as itself
   function savedSessions() {
-    try { return JSON.parse(store.get("vw-sessions") || "{}") || {}; } catch (e) { return {}; }
+    var all = Object.create(null), kept;
+    try { kept = JSON.parse(store.get("vw-sessions") || "{}"); } catch (e) { kept = null; }
+    if (kept && typeof kept === "object") Object.keys(kept).forEach(function(k) { all[k] = kept[k]; });
+    return all;
   }
   function saveSessionAs() {
     // Each file's print first, so the session knows its files again
@@ -2786,7 +2870,11 @@
       if (!name) return;
       var all = savedSessions();
       all[name] = s;
-      store.set("vw-sessions", JSON.stringify(all));
+      // said to be saved only once it reads back
+      if (!store.set("vw-sessions", JSON.stringify(all)) || !savedSessions()[name]) {
+        showFileError("Session " + name, "The session was not saved", "This browser did not keep it: its storage for this page is full or turned off. Delete a session you no longer need, or clear the recent files, and save again.");
+        return;
+      }
       showToast("Session saved: " + name);
       renderSessions();
     });
@@ -2812,21 +2900,94 @@
   // Opens each tab of a session in turn (a file from disk may ask to be
   // read again), then puts back each one's view, filters and sort
   function openSession(s) {
-    var opened = [], missing = [], changed = [], unchecked = [], notKept = [], tabs = (s && s.tabs) || [];
-    var waitForTab = function(before) {
-      return new Promise(function(resolve) {
-        var t0 = Date.now();
-        (function look() {
-          // the file's first tab (an AnnData file opens a second, its genes)
-          if (files.length > before) return resolve(files[before]);
-          if (Date.now() - t0 > 120000) return resolve(null);
-          setTimeout(look, 100);
-        })();
+    var opened = [], missing = [], changed = [], unchecked = [], notKept = [], failedNames = [], slow = [], tabs = (s && s.tabs) || [];
+    var SLOW = {};
+    // A tab's view as the session saved it: its search, filters, sort,
+    // hidden columns, view and that view's settings
+    var applyTabState = function(f, t) {
+      var i = files.indexOf(f);
+      if (i < 0) return;
+      f.view = t.view || "table";
+      if (t.state) f._viewState = t.state;
+      if (t.sort) tabSortState[i] = t.sort;
+      if (t.hidden && t.hidden.length) hiddenCols[i] = new Set(t.hidden);
+      var st = t.settings || {};
+      if (st.view3D) f._view3D = st.view3D;
+      if (st.scatter) f._viewScatter = st.scatter;
+      if (st.align) f._align = st.align;
+      if (st.tree) f._tree = st.tree;
+    };
+    var partsOf = function(f) { return files.filter(function(g) { return g && g._partOf === f; }); };
+    // The tabs made with a file (an AnnData file's genes): given their view,
+    // or closed when they were closed before the session was saved
+    var settleParts = function(f, tab, each) {
+      partsOf(f).forEach(function(g) {
+        var saved = tabs.filter(function(t) { return t.partOf === tab.id && t.name === g.name; })[0];
+        if (!saved) { var at = files.indexOf(g); if (at >= 0) closeTab(at); }
+        else if (each) each(g, saved);
       });
+    };
+    var closeWithParts = function(f) {
+      partsOf(f).concat(f).forEach(function(g) { var at = files.indexOf(g); if (at >= 0) closeTab(at); });
+    };
+    // Whether a tab is the file the session was saved with: its SHA-256.
+    // Until then the tab shows no data (_checking); then it is shown, or
+    // closed with the tabs made with it.
+    var check = function(f, tab) {
+      var big = f.fileRef && f.fileRef.size > 50 * 1024 * 1024;
+      if (big) { showLoadingOverlay(f.name, f.size); updateLoadingOverlay("Checking this is the file the session was saved with...", 5); }
+      return tabPrint(f, big ? function(p) { updateLoadingOverlay("Checking this is the file the session was saved with... " + Math.round(p * 100) + "%", 5 + Math.round(p * 90)); } : null).then(function(now) {
+        if (big) hideLoadingOverlay();
+        var same = samePrint(tab.print, now);
+        if (!same) { closeWithParts(f); return false; }
+        partsOf(f).concat(f).forEach(function(g) { releaseData(g); g._checking = false; });
+        if (f._noteLater) { var later = f._noteLater; f._noteLater = null; noteInHistory(f, later.text); }
+        var shown = files[activeTab];
+        if (shown === f || (shown && shown._partOf === f)) renderView();
+        return true;
+      });
+    };
+    // The tab a file from disk makes. The restore puts a hook on the File
+    // it opens; the tab is given to it as it is made (sessionHook), before
+    // it is drawn, so no other tab (a file of the same name opened
+    // meanwhile, a tab closed meanwhile) can stand for it. An error that
+    // names the file, or two minutes, end the wait; the hook stays, so a
+    // tab that comes later still meets it and is checked then (late).
+    var waitForTab = function(file, start, late) {
+      return new Promise(function(resolve) {
+        var waiting = true, failed = false;
+        var names = [file.name, file.name.replace(/\.zst$/i, "")]; // a .zst's error may name the file inside
+        var listen = function(problem, name) {
+          if (problem === null || names.indexOf(name) === -1) return;
+          failed = true;
+          end(null);
+        };
+        var stop = function() { var k = settleListeners.indexOf(listen); if (k !== -1) settleListeners.splice(k, 1); };
+        var timer = setTimeout(function() { end(SLOW); }, window.__biopeekSessionWait || 120000); // tests set a shorter wait
+        var end = function(v) {
+          if (!waiting) return;
+          waiting = false;
+          stop();
+          clearTimeout(timer);
+          resolve(v);
+        };
+        file._restore = function(f) {
+          f._checking = true;
+          holdData(f);
+          if (waiting) end(f); else late(f, failed);
+        };
+        settleListeners.push(listen);
+        start();
+      });
+    };
+    // The session's own front tab, when it is open
+    var front = function() {
+      var o = opened.filter(function(x) { return x.tab.active && files.indexOf(x.f) !== -1; })[0];
+      return o ? o.f : null;
     };
     var next = function(k) {
       if (k >= tabs.length) return Promise.resolve();
-      var tab = tabs[k], before = files.length;
+      var tab = tabs[k];
       if (tab.partOf) {
         // opened with its file, above: given its view; when that file was
         // not opened, it is named there
@@ -2836,33 +2997,58 @@
         return next(k + 1);
       }
       if (tab.notKept || !tab.id) { notKept.push(tab.name); return next(k + 1); }
+      // the file as it is on disk (long.csv.zst for the tab long.csv), for messages
+      var onDisk = tab.disk || tab.name;
+      // A file that opens after the wait: checked, then shown as saved,
+      // without taking the front from the session's own front tab
+      var late = function(f) {
+        check(f, tab).then(function(same) {
+          if (!same) {
+            showToast(onDisk + " opened late, but is not the file the session was saved with (its contents differ), so it was closed.");
+            return;
+          }
+          applyTabState(f, tab);
+          opened.push({ f: f, tab: tab });
+          settleParts(f, tab, function(g, saved) { applyTabState(g, saved); opened.push({ f: g, tab: saved }); });
+          // It took the front as it opened: the session's own front tab
+          // goes there, when it is open; a tab the person chose stays
+          var shown = files[activeTab];
+          if (!shown || shown === f || shown._partOf === f) {
+            activeTab = -1;
+            switchTab(files.indexOf(front() || f));
+          }
+          showToast(onDisk + " has opened, as the session saved it.");
+        });
+      };
       return sessionEntry(tab).then(function(entry) {
+        if (entry) onDisk = diskNameOf(entry);
         if (!entry || (!entry.content && !entry.handle)) {
-          missing.push(tab.name + (entry && entry.companions && entry.companions.length ? " (with " + entry.companions.join(", ") + ")" : ""));
+          missing.push((entry ? diskNameOf(entry) : onDisk) + (entry && entry.companions && entry.companions.length ? " (with " + entry.companions.join(", ") + ")" : ""));
           return null;
         }
-        if (entry.content) { addFile(entry.name, entry.size, entry.content, false); return waitForTab(before); }
+        if (entry.content) {
+          // Text kept in this browser: the tab addFile makes there and then
+          var before = files.length;
+          addFile(entry.name, entry.size, entry.content, false);
+          var made = files.slice(before).filter(function(g) { return g && !g._partOf; })[0] || null;
+          if (!made) failedNames.push(onDisk);
+          return made;
+        }
         return reopenFiles(entry).then(function(list) {
-          loadFiles(list);
-          return waitForTab(before);
-        }, function() { missing.push(tab.name); return null; });
+          return waitForTab(list[0], function() { loadFiles(list); }, late);
+        }, function() { missing.push(diskNameOf(entry)); return null; }).then(function(f) {
+          if (f === SLOW) { slow.push(onDisk); return null; }
+          if (f === null && missing.indexOf(diskNameOf(entry)) === -1) failedNames.push(onDisk);
+          return f;
+        });
       }).then(function(f) {
         if (!f) return null;
-        var big = f.fileRef && f.fileRef.size > 50 * 1024 * 1024;
-        if (big) { showLoadingOverlay(f.name, f.size); updateLoadingOverlay("Checking this is the file the session was saved with...", 5); }
-        return tabPrint(f, big ? function(p) { updateLoadingOverlay("Checking this is the file the session was saved with... " + Math.round(p * 100) + "%", 5 + Math.round(p * 90)); } : null).then(function(now) {
-          if (big) hideLoadingOverlay();
-          // Another file of the same name, or this one changed since: not
-          // the session's
-          if (!samePrint(tab.print, now)) {
-            files.filter(function(g) { return g && g._partOf === f; }).concat(f).forEach(function(g) {
-              var at = files.indexOf(g);
-              if (at >= 0) closeTab(at);
-            });
-            (tab.print ? changed : unchecked).push(tab.name);
-            return null;
-          }
+        return check(f, tab).then(function(same) {
+          if (!same) { (tab.print ? changed : unchecked).push(onDisk); return; }
           opened.push({ f: f, tab: tab });
+          // A tab made with it that was closed before the session was saved
+          // stays closed
+          settleParts(f, tab, null);
         });
       }).then(function() {
         return next(k + 1);
@@ -2871,35 +3057,31 @@
     return next(0).then(function() {
       var activeIdx = -1;
       opened.forEach(function(o) {
-        var i = files.indexOf(o.f), t = o.tab;
+        var i = files.indexOf(o.f);
         if (i < 0) return;
-        o.f.view = t.view || "table";
-        if (t.state) o.f._viewState = t.state;
-        if (t.sort) tabSortState[i] = t.sort;
-        if (t.hidden && t.hidden.length) hiddenCols[i] = new Set(t.hidden);
-        var st = t.settings || {};
-        if (st.view3D) o.f._view3D = st.view3D;
-        if (st.scatter) o.f._viewScatter = st.scatter;
-        if (st.align) o.f._align = st.align;
-        if (st.tree) o.f._tree = st.tree;
-        if (t.active) activeIdx = i;
+        applyTabState(o.f, o.tab);
+        if (o.tab.active) activeIdx = i;
       });
       if (opened.length) {
         // switchTab keeps the shown tab's state on it first; this one is new
         var last = files.indexOf(opened[opened.length - 1].f);
         if (last >= 0 && last === activeTab) files[last]._viewState = opened[opened.length - 1].tab.state || null;
         activeTab = -1;
-        switchTab(activeIdx >= 0 ? activeIdx : files.indexOf(opened[0].f));
-      }
+        var first = opened.map(function(o) { return files.indexOf(o.f); }).filter(function(i) { return i !== -1; })[0];
+        switchTab(activeIdx >= 0 ? activeIdx : first !== undefined ? first : files.length - 1);
+      } else if (files.length && !files[activeTab]) { activeTab = -1; switchTab(files.length - 1); }
       var said = [];
       if (changed.length) said.push("Not opened, as the file of that name is not the one the session was saved with (its contents differ): " + changed.join(", ") + ".");
       if (unchecked.length) said.push("Not opened, as the session was noted before BioPeek had read " + (unchecked.length === 1 ? "this file" : "these files") + " through, so cannot tell " + (unchecked.length === 1 ? "it is" : "they are") + " the same: " + unchecked.join(", ") + ". Open " + (unchecked.length === 1 ? "it" : "them") + " from the recent files.");
+      if (failedNames.length) said.push("Could not be opened: " + failedNames.join(", ") + ".");
+      if (slow.length) said.push("Still opening, and checked and shown as saved when " + (slow.length === 1 ? "it opens" : "they open") + ": " + slow.join(", ") + ".");
       if (missing.length) said.push("Not kept in this browser, so choose " + (missing.length === 1 ? "it" : "them") + " again: " + missing.join(", ") + ".");
       if (notKept.length) said.push("Made in the page, so not kept: " + notKept.join(", ") + ".");
       if (said.length) showToast((opened.length ? "Session opened: " + opened.length + (opened.length === 1 ? " file. " : " files. ") : "") + said.join(" "));
       else if (opened.length) showToast("Session opened: " + opened.length + (opened.length === 1 ? " file" : " files"));
     });
   }
+
 
   // Saved sessions on the start screen
   function renderSessions() {
@@ -3154,6 +3336,7 @@
       var out = Zstd.decompress(new Uint8Array(buf), undefined, ZST_OUT_MOST);
       var inner = new File([out], file.name.replace(/\.zst$/i, "") || "decompressed", { lastModified: file.lastModified });
       inner._fromZst = file.name;
+      inner._from = file._from || file;
       hideLoadingOverlay();
       loadFiles([inner]);
     }).catch(function(e) {
@@ -3439,7 +3622,8 @@
       hideLoadingOverlay();
       var tables = out.objects.filter(function(o) { return o.csv; }), others = out.objects.filter(function(o) { return !o.csv; });
       tables.forEach(function(o) {
-        addFile(file.name + (o.name ? " " + o.name : "") + ".csv", o.csv.length, o.csv, false, null);
+        addingFrom = file._from || file;
+        try { addFile(file.name + (o.name ? " " + o.name : "") + ".csv", o.csv.length, o.csv, false, null); } finally { addingFrom = null; }
         var f = files_last();
         f.parsed.label = "R " + (rdata ? ".RData" : ".rds");
         f.shared = { label: f.parsed.label, from: file.name, complete: true };
@@ -3447,7 +3631,10 @@
       if (tables.length) { renderTabs(); updateToolbar(); renderView(); }
       if (others.length) {
         var text = others.map(function(o) { return (o.name ? o.name + " (" + o.kind + ")" : o.kind) + ":\n" + o.text; }).join("\n\n") + "\n";
-        if (!tables.length) addFile(file.name + ".txt", text.length, text, false, null);
+        if (!tables.length) {
+          addingFrom = file._from || file;
+          try { addFile(file.name + ".txt", text.length, text, false, null); } finally { addingFrom = null; }
+        }
         else showToast(others.length + " other object" + (others.length === 1 ? "" : "s") + " in " + file.name + ": " + others.map(function(o) { return o.name; }).join(", ") + " (not tables)");
       }
     }).catch(function(e) {
@@ -3728,6 +3915,18 @@
       if (db) { db.classList.remove("vw-view-active"); db.setAttribute("aria-pressed", "false"); }
     }
     if (liveView) { liveView.destroy(); liveView = null; }
+    // A tab a session opened, while its file is checked: no data yet
+    var checking = files[activeTab];
+    if (checking && checking._checking) {
+      contentEl.innerHTML = "";
+      var wait = document.createElement("div");
+      wait.className = "vw-checking";
+      wait.setAttribute("role", "status");
+      wait.style.cssText = "padding:48px 24px;text-align:center;color:var(--vw-text-dim);";
+      wait.textContent = "Checking " + checking.name + " is the file the session was saved with...";
+      contentEl.appendChild(wait);
+      return;
+    }
     contentEl.innerHTML = "";
     selectedRows.clear();
     var f = files[activeTab];
@@ -12839,12 +13038,15 @@
     });
   }
 
+  // The name of a recent file as it is on disk, for "choose it again"
+  function diskNameOf(entry) { return entry && entry.diskName || entry && entry.name; }
+
   // A recent file that was not kept: from disk when BioPeek knows where it is
   // and may read it, otherwise the person chooses it again. The picker opens
   // from the click itself, as browsers want.
   function openLargeAgain(entry) {
     var choose = function(why) {
-      showToast(why + " Choose " + entry.name + " again to open it.");
+      showToast(why + " Choose " + diskNameOf(entry) + " again to open it.");
       document.getElementById("vw-file-input").click();
     };
     if (!entry.handle) {
@@ -12852,8 +13054,8 @@
       return;
     }
     reopenFiles(entry).then(function(list) { loadFiles(list); }, function(err) {
-      if (err && err.message === "denied") showToast("BioPeek was not allowed to read " + entry.name + ". Choose it again, or allow reading it when asked.");
-      else choose(entry.name + " is not where it was: it may have been moved, renamed or deleted.");
+      if (err && err.message === "denied") showToast("BioPeek was not allowed to read " + diskNameOf(entry) + ". Choose it again, or allow reading it when asked.");
+      else choose(diskNameOf(entry) + " is not where it was: it may have been moved, renamed or deleted.");
     });
   }
 
@@ -12907,7 +13109,7 @@
       } else {
         showNotice({
           id: "vw-restore-notice",
-          text: "Open " + entry.name + " (" + formatBytes(entry.size) + ") again? It is not kept in this browser, so choose the file.",
+          text: "Open " + entry.name + " (" + formatBytes(entry.size) + ") again? It is not kept in this browser, so choose " + diskNameOf(entry) + ".",
           actions: [{ label: "Choose file", primary: true, run: function() { document.getElementById("vw-file-input").click(); } }],
           onClose: forget
         });
@@ -14219,6 +14421,11 @@
     files.forEach(function(f, ti) {
       var name = f.displayName || f.name;
       var fmt = f.parsed.label || f.parsed.format.toUpperCase();
+      // A tab a session is still checking: named, with no sheet and no rows
+      if (f._checking) {
+        aboutRows.push(["", name, fmt, N(f.size || 0), { v: "" }, { v: "" }, "Verification pending: BioPeek is checking this is the file the session was saved with, so nothing of it is exported"]);
+        return;
+      }
       var cols = f.parsed.columns, types = f.parsed.colTypes || [];
       // The open tab as shown (filters and search); others in full
       var rows = ti === activeTab ? core.sortView(describeView(f), getFilteredRows(f)).map(function(it) { return it.row; }) : f.parsed.rows;

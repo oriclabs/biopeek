@@ -127,3 +127,33 @@ test('a large file shown in part is kept in a session, or named when it cannot b
   await expect(page.getByText(/choose it again: big\.vcf/)).toBeVisible();
   await expect(page.locator('.vw-tab')).toHaveCount(1);
 });
+
+test('a session the browser does not keep is not said to be saved', async ({ page }) => {
+  await give(page, 'reads.csv', 'id,value\n1,first\n');
+  await expect(rows(page)).toHaveCount(1);
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(k, v) { if (k === 'vw-sessions') throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); };
+  });
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search the table, or type a command' }).fill('save session');
+  await page.getByRole('option', { name: /Save this session/ }).click();
+  const ask = page.getByRole('dialog', { name: 'Save this session' });
+  await ask.getByLabel('Name').fill('no room');
+  await ask.getByLabel('Name').press('Enter');
+  await expect(page.getByText('The session was not saved')).toBeVisible();
+  await expect(page.getByText('Session saved: no room')).toHaveCount(0);
+});
+
+test('a session may have any name, __proto__ and constructor too', async ({ page }) => {
+  await give(page, 'reads.csv', 'id,value\n1,first\n');
+  await expect(rows(page)).toHaveCount(1);
+  await saveSession(page, '__proto__');
+  await saveSession(page, 'constructor');
+  await closeAll(page);
+  const panel = page.locator('#vw-sessions-panel');
+  await expect(panel.getByRole('button', { name: '__proto__', exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'constructor', exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: '__proto__', exact: true }).click();
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+});
