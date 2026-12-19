@@ -37,8 +37,20 @@ html.dark .vw-tk-bar { color-scheme: dark; }
 .vw-tk-colour { width: 26px; height: 22px; padding: 0 1px; border: 1px solid var(--vw-border); border-radius: 4px; background: transparent; cursor: pointer; }
 .vw-tk-named { font: inherit; font-size: 12px; max-width: 220px; background: var(--vw-tab-bg); color: var(--vw-text); border: 1px solid var(--vw-border); border-radius: 5px; padding: 2px 4px; }
 .vw-tk-refrow .vw-tk-label { font-size: 12px; font-weight: 600; color: var(--vw-text-dim); display: flex; align-items: center; }
-.vw-tk-bar .vw-tbtn[aria-pressed="true"] { background: var(--vw-accent); color: #fff; border-color: var(--vw-accent); }
+.vw-tk-toggle[aria-pressed="true"] { border-color: var(--vw-accent); color: var(--vw-accent); box-shadow: inset 0 0 0 1px var(--vw-accent); }
 [hidden] { display: none !important; }
+
+/* Alignments */
+.vw-msa { display: flex; flex-direction: column; height: 100%; min-height: 360px; }
+.vw-msa-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--vw-border); }
+.vw-msa-scheme, .vw-msa-go { font: inherit; font-size: 12px; background: var(--vw-tab-bg); color: var(--vw-text); border: 1px solid var(--vw-border); border-radius: 5px; padding: 3px 6px; }
+.vw-msa-go { width: 190px; }
+.vw-msa-status { padding: 4px 14px; font-size: 12px; color: var(--vw-text-dim); border-bottom: 1px solid var(--vw-border); min-height: 18px; font-family: var(--vw-mono); overflow-wrap: anywhere; }
+.vw-msa-note { padding: 6px 14px; color: var(--vw-amber); font-size: 13px; border-bottom: 1px solid var(--vw-border); }
+.vw-msa-scroll { position: relative; flex: 1 1 auto; overflow: auto; min-height: 300px; }
+.vw-msa-scroll:focus-visible { outline: 2px solid var(--vw-accent); outline-offset: -2px; }
+.vw-msa-sizer { position: relative; }
+.vw-msa-canvas { position: absolute; left: 0; top: 0; display: block; }
 .vw-tk-canvas { display: block; cursor: grab; touch-action: pan-y; }
 .vw-tk-drag .vw-tk-canvas { cursor: grabbing !important; }
 .vw-tk-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 28px; padding: 4px 14px; border-bottom: 1px solid var(--vw-border); background: var(--vw-tab-bg); color: var(--vw-text-dim); font-size: 13px; }

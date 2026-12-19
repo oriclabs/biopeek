@@ -481,6 +481,7 @@
         redraw();
       });
       sameScale.setAttribute("aria-pressed", S.shared ? "true" : "false");
+      sameScale.classList.add("vw-tk-toggle");
     }
     button("Name region", "Give the region shown a name, to come back to and to see in pictures", function() {
       if (!o.ask) return;
