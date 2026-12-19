@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **BCF, CRAM, AnnData, 10x .h5 and R files**, read with BioLang's own readers (its WebAssembly, in a worker, reading a file a piece at a time) instead of new JavaScript readers. A BCF opens as the VCF `bcftools view` prints for it (identical on 686,465 ClinVar records and 20,000 1000 Genomes records with 2,504 samples); a CRAM, with its reference and .crai, as the SAM `samtools view` prints (identical, MD and NM included, on 24,329 reads), with any region read through the .crai; an .h5ad or Cell Ranger .h5 as a row per cell with the 10x matrix view's counts, obs's columns and the UMAP for Scatter, and a tab of genes (agreeing with scanpy's calculate_qc_metrics); an .rds or .RData as its tables (5,581,677 cells of 13 real files agree with R).
 - **What a figure means.** Each figure and chart in Stats has a **?** that says what it counts, how BioPeek works it out, which rows it covers (the loaded part or the whole file) and which tools or published figures it was checked against (`src/metrics.js`).
 - **From a chart to its rows.** A bar of a histogram, bar chart or pie opens its rows in the table, by mouse or keyboard, with Back to the stats.
 - **VCF quick filters**: PASS, QUAL ≥ 30, SNPs, indels, high impact, pathogenic (ClinVar), and a sample's genotype, one click each.

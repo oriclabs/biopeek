@@ -1,0 +1,88 @@
+// The files BioPeek reads with BioLang's own readers, in readers-worker.js:
+// BCF (as VCF), CRAM (as SAM), AnnData .h5ad and 10x Genomics .h5 (cells and
+// genes), and R's .rds and .RData (tables). The worker, and the WebAssembly
+// it loads, start the first time such a file is opened.
+(function(root) {
+  "use strict";
+
+  var worker = null, nextId = 1, waiting = {};
+
+  function workerUrl() {
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL) return chrome.runtime.getURL("readers-worker.js");
+    return "readers-worker.js";
+  }
+
+  function failAll(message) {
+    Object.keys(waiting).forEach(function(id) { waiting[id].reject(new Error(message)); });
+    waiting = {};
+    worker = null;
+  }
+
+  function start() {
+    if (worker) return worker;
+    worker = new Worker(workerUrl(), { type: "module" });
+    worker.onmessage = function(e) {
+      var w = waiting[e.data.id];
+      if (!w) return;
+      delete waiting[e.data.id];
+      if (e.data.ok) w.resolve(e.data.out); else w.reject(new Error(e.data.error));
+    };
+    worker.onerror = function(e) {
+      if (e && e.preventDefault) e.preventDefault();
+      failAll("BioLang's readers could not start in this browser" + (e && e.message ? " (" + e.message + ")" : "") + ".");
+    };
+    return worker;
+  }
+
+  // Ask the worker: op is bcf, cram, r or cells; files are the File objects
+  // it may read, by the names the arguments use.
+  function ask(op, files, args) {
+    return new Promise(function(resolve, reject) {
+      var id = nextId++;
+      waiting[id] = { resolve: resolve, reject: reject };
+      try {
+        start().postMessage({ id: id, op: op, files: files, args: args });
+      } catch (e) {
+        delete waiting[id];
+        reject(e);
+      }
+    });
+  }
+
+  var HDF5 = [0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a];
+
+  function startsWith(b, bytes) {
+    for (var i = 0; i < bytes.length; i++) if (b[i] !== bytes[i]) return false;
+    return true;
+  }
+
+  // Which of these readers a file is for, from its first bytes and name;
+  // null for none. A BCF, .rds or .RData is usually gzip inside, so for
+  // those the name decides once the bytes say gzip.
+  function kindOf(name, b) {
+    var gz = b[0] === 0x1f && b[1] === 0x8b;
+    if (startsWith(b, [0x42, 0x43, 0x46, 0x02]) || (gz && /\.bcf$/i.test(name))) return "bcf";
+    if (startsWith(b, [0x43, 0x52, 0x41, 0x4d])) return "cram";
+    if (startsWith(b, HDF5)) return /\.h5ad$/i.test(name) ? "h5ad" : "h5";
+    if (startsWith(b, [0x52, 0x44, 0x58]) || (gz && /\.(rdata|rda)$/i.test(name))) return "rdata";
+    if (/\.rds$/i.test(name) && (gz || startsWith(b, [0x58, 0x0a]) || startsWith(b, [0x42, 0x0a]) || startsWith(b, [0x41, 0x0a]))) return "rds";
+    return null;
+  }
+
+  // A CRAM's companions among the files opened with it: its .crai, and a
+  // FASTA with its .fai (the reference it was written against).
+  function cramCompanions(cram, all) {
+    var lower = function(f) { return f.name.toLowerCase(); };
+    var crai = all.filter(function(f) { var n = lower(f); return n === lower(cram) + ".crai" || n === lower(cram).replace(/\.cram$/, "") + ".crai"; })[0] || null;
+    var fais = all.filter(function(f) { return /\.fai$/i.test(f.name); });
+    var fasta = null, fai = null;
+    all.forEach(function(f) {
+      if (fasta || !/\.(fa|fasta|fna|fas)$/i.test(f.name)) return;
+      var index = fais.filter(function(x) { return lower(x) === lower(f) + ".fai"; })[0];
+      if (index) { fasta = f; fai = index; }
+    });
+    return { crai: crai, fasta: fasta, fai: fai };
+  }
+
+  root.BioPeekReaders = { kindOf: kindOf, ask: ask, cramCompanions: cramCompanions };
+})(typeof window !== "undefined" ? window : this);

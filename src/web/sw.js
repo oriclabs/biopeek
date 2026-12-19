@@ -28,6 +28,7 @@ const SHELL = [
   "molecules.js?v=__BIOPEEK_BUILD__",
   "mtx.js?v=__BIOPEEK_BUILD__",
   "tablecharts.js?v=__BIOPEEK_BUILD__",
+  "readers.js?v=__BIOPEEK_BUILD__",
   "tabix.js?v=__BIOPEEK_BUILD__",
   "compare.js?v=__BIOPEEK_BUILD__",
   "intersect.js?v=__BIOPEEK_BUILD__",
@@ -44,10 +45,11 @@ const SHELL = [
   "assets/icon-maskable-512.png"
 ];
 
-// The interpreter (about 5 MB) is fetched only when an expression needs it.
-// The viewer asks for it with a "cache-tools" message, so it is kept for
+// The interpreter (about 8 MB; it also reads BCF, CRAM, h5ad and R files, in
+// readers-worker.js) is fetched only when an expression or such a file needs
+// it. The viewer asks for it with a "cache-tools" message, so it is kept for
 // offline use without making every first visit download it.
-const TOOLS = ["wasm/bl_wasm.js", "wasm/bl_wasm_bg.wasm"];
+const TOOLS = ["wasm/bl_wasm.js", "wasm/bl_wasm_bg.wasm", "readers-worker.js"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(

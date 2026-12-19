@@ -33,6 +33,7 @@
   var Hits = window.BioPeekHits; // hits.js: PAF and BLAST tabular
   var Xlsx = window.BioPeekXlsx; // xlsx.js: Excel workbooks
   var Parquet = window.BioPeekParquet; // parquet.js (with zstd.js)
+  var Readers = window.BioPeekReaders; // readers.js: BCF, CRAM, h5ad, 10x .h5 and R files, in BioLang
   var Zstd = window.BioPeekZstd; // zstd.js: Zstandard
   var Mtx = window.BioPeekMtx; // mtx.js: 10x count matrices
   // .zst files are decompressed whole in the page: up to 200 MB of them,
@@ -316,7 +317,8 @@
     xlsx: 1, xlsm: 1, parquet: 1, pq: 1, zst: 1, paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
     nwk: 1, newick: 1, tree: 1, tre: 1, treefile: 1, nex: 1, nexus: 1, nxs: 1, contree: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
-    pdb: 1, mol: 1, sdf: 1, sd: 1, mol2: 1, mtx: 1, phr: 1, nhr: 1, qual: 1
+    pdb: 1, mol: 1, sdf: 1, sd: 1, mol2: 1, mtx: 1, phr: 1, nhr: 1, qual: 1,
+    bcf: 1, cram: 1, h5ad: 1, h5: 1, rds: 1, rdata: 1, rda: 1
   };
 
 
@@ -1617,6 +1619,14 @@
       openMtx(mf, bc, ft);
     });
     toLoad = toLoad.filter(function(file) { return withMatrix.indexOf(file) === -1; });
+    // A CRAM opens with its .crai and the reference FASTA (with its .fai) given with it
+    var withCram = [];
+    toLoad.filter(function(file) { return /\.cram$/i.test(file.name); }).forEach(function(cram) {
+      var c = Readers.cramCompanions(cram, toLoad);
+      cram._with = c;
+      [c.crai, c.fasta, c.fai].forEach(function(x) { if (x) withCram.push(x); });
+    });
+    toLoad = toLoad.filter(function(file) { return withCram.indexOf(file) === -1; });
     toLoad.forEach(function(file) {
       // Stage 0: Extension check for non-data text files
       var extCheck = checkExtension(file.name);
@@ -1652,6 +1662,11 @@
         }
         if (isXlsxName(file.name) && Xlsx.isZip(new Uint8Array(headerReader.result.slice(0, 4)))) {
           openXlsx(file);
+          return;
+        }
+        var sharedKind = Readers && Readers.kindOf(file.name, new Uint8Array(headerReader.result.slice(0, 16)));
+        if (sharedKind) {
+          openShared(sharedKind, file, file._with);
           return;
         }
         if (/\.bam$/i.test(file.name)) {
@@ -3067,6 +3082,244 @@
         (Object.keys(pq.kv).length ? "\n\nKey-value metadata: " + Object.keys(pq.kv).join(", ") : "");
     });
   }
+  // ── Files BioLang reads (readers.js) ───────────────────────────
+  // BCF as VCF and CRAM as SAM text, which BioPeek's VCF and SAM views
+  // show as they show those files; AnnData and 10x .h5 as a cells table and
+  // a genes table; R's .rds and .RData as their tables. A BCF or CRAM is
+  // read a piece at a time: the first records whose text fits in
+  // SHARED_TEXT characters (a BCF) or the first CRAM_FIRST_READS reads.
+  var SHARED_TEXT = 150 * 1000 * 1000;
+  var CRAM_FIRST_READS = 100000;
+
+  function sharedFailed(file, what, err, hint) {
+    hideLoadingOverlay();
+    var message = String(err && err.message || err);
+    showFileError(file.name, "Could not read this " + what, message + (hint ? "\n\n" + hint : ""));
+  }
+
+  // A tab for VCF or SAM text that BioLang made from a BCF or CRAM.
+  function openSharedText(file, res, label, extra) {
+    var parsed = parseFile(file.name, res.text);
+    validateParsed(parsed, file.name);
+    parsed.label = label;
+    parsed.warnings = (parsed.warnings || []).slice();
+    if (res.problem) parsed.warnings.unshift("BioLang stopped reading at damage in the file, after record " + res.records.toLocaleString() + ": " + res.problem);
+    var f = { name: file.name, size: file.size, text: res.complete && res.text.length <= 10 * 1024 * 1024 ? res.text : null,
+      rawPreview: res.text.substring(0, 500000), parsed: parsed, truncated: !res.complete, fileRef: file,
+      shared: Object.assign({ label: label, records: res.records, complete: res.complete, problem: res.problem }, extra || {}) };
+    hideLoadingOverlay();
+    openTab(f, f.text);
+    return f;
+  }
+
+  function openBcf(file) {
+    updateLoadingOverlay("Reading the BCF with BioLang...", 30);
+    var files = {}; files[file.name] = file;
+    Readers.ask("bcf", files, { name: file.name, most: 1000000, budget: SHARED_TEXT }).then(function(res) {
+      if (!res.ok) throw new Error(res.error);
+      openSharedText(file, res, "BCF");
+    }).catch(function(e) {
+      sharedFailed(file, "BCF file", e, "To read it another way: bcftools view " + file.name + " > " + file.name.replace(/\.bcf$/i, "") + ".vcf");
+    });
+  }
+
+  // The files a CRAM is read with, by name: itself, its .crai and its reference.
+  function cramFiles(file, with_) {
+    var files = {}; files[file.name] = file;
+    if (with_.crai) files[file.name + ".crai"] = with_.crai;
+    if (with_.fasta) { files[with_.fasta.name] = with_.fasta; files[with_.fasta.name + ".fai"] = with_.fai; }
+    return files;
+  }
+
+  function openCram(file, with_) {
+    with_ = with_ || {};
+    updateLoadingOverlay("Reading the CRAM with BioLang..." + (with_.fasta ? " (reference " + with_.fasta.name + ")" : ""), 30);
+    Readers.ask("cram", cramFiles(file, with_), { name: file.name, reference: with_.fasta ? with_.fasta.name : "", most: CRAM_FIRST_READS }).then(function(res) {
+      if (!res.ok) throw new Error(res.error);
+      openSharedText(file, res, "CRAM", { crai: with_.crai || null, fasta: with_.fasta || null, fai: with_.fai || null, region: null });
+    }).catch(function(e) {
+      var needs = /reference/i.test(String(e && e.message || e));
+      sharedFailed(file, "CRAM file", e, needs
+        ? "Open the CRAM together with the FASTA it was written against and that FASTA's .fai index (samtools faidx genome.fa makes one): select all three, or drop them at once."
+        : "To read it another way: samtools view -h -T genome.fa " + file.name + " > " + file.name.replace(/\.cram$/i, "") + ".sam");
+    });
+  }
+
+  // The reads of one region of a CRAM, through its .crai.
+  function showCramRegion(f, region) {
+    var s = f.shared;
+    showLoadingOverlay(f.name, f.size);
+    updateLoadingOverlay("Reading " + region + " with BioLang...", 30);
+    Readers.ask("cram", cramFiles(f.fileRef, s), { name: f.name, reference: s.fasta ? s.fasta.name : "", region: region, most: CRAM_FIRST_READS }).then(function(res) {
+      if (!res.ok) throw new Error(res.error);
+      var parsed = parseFile(f.name, res.text);
+      validateParsed(parsed, f.name);
+      parsed.label = "CRAM";
+      f.parsed = parsed;
+      f.rawPreview = res.text.substring(0, 500000);
+      f.text = null;
+      f.truncated = true;
+      s.region = region; s.records = res.records; s.complete = res.complete; s.problem = res.problem;
+      hideLoadingOverlay();
+      redrawBam(f);
+    }).catch(function(e) {
+      hideLoadingOverlay();
+      showToast("Could not read " + region + ": " + String(e && e.message || e));
+    });
+  }
+
+  function sharedPartialCard(f) {
+    var s = f.shared, card = document.createElement("div");
+    card.className = "vw-stat-card vw-shared-card";
+    card.style.cssText = "border-color:var(--vw-amber);grid-column:1 / -1;";
+    var noun = s.label === "CRAM" ? "reads" : "records";
+    var what = s.region ? "The " + s.records.toLocaleString() + " " + noun + " of " + s.region + (s.complete ? "" : " that were read first")
+      : "The first " + s.records.toLocaleString() + " " + noun + " of the " + s.label + " file";
+    card.innerHTML = '<div class="vw-stat-label" style="color:var(--vw-amber)">' + (s.region ? "One region" : "Partly loaded") + '</div>' +
+      '<div style="font-size:13px;color:var(--vw-text-dim);margin:6px 0">' + escapeHtml(what + ", read with BioLang" +
+      (s.label === "BCF" ? " (as the VCF lines bcftools view prints): the figures and charts above cover these. bcftools view -r chr:start-end gives another part as VCF." :
+        ": the figures and charts above cover these.")) + '</div>';
+    if (s.label === "CRAM") {
+      var row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;";
+      if (s.crai) {
+        var input = document.createElement("input");
+        input.type = "text";
+        input.className = "vw-shared-region";
+        input.placeholder = "chr1:1000000-1100000";
+        input.setAttribute("aria-label", "Region of the CRAM to read");
+        input.value = s.region || "";
+        var go = document.createElement("button");
+        go.type = "button";
+        go.className = "vw-tbtn";
+        go.textContent = "Read this region";
+        var read = function() { var r = input.value.trim().replace(/,/g, ""); if (r) showCramRegion(f, r); };
+        go.addEventListener("click", read);
+        input.addEventListener("keydown", function(e) { if (e.key === "Enter") read(); });
+        row.appendChild(input);
+        row.appendChild(go);
+      } else {
+        var hint = document.createElement("span");
+        hint.style.cssText = "font-size:12px;color:var(--vw-text-muted);";
+        hint.textContent = "Open the CRAM with its .crai index to read any region of it.";
+        row.appendChild(hint);
+      }
+      card.appendChild(row);
+    }
+    return card;
+  }
+
+  // The first two dimensions of an embedding's CSV ("row,1,2,..."), by row.
+  function embeddingColumns(csv) {
+    var lines = csv.replace(/\n$/, "").split("\n").slice(1);
+    var a = [], b = [];
+    lines.forEach(function(l) { var p = l.split(","); a.push(Number(p[1])); b.push(Number(p[2])); });
+    return [a, b];
+  }
+
+  // AnnData and 10x .h5, as the .mtx view shows a count matrix: a row per
+  // cell with its counts (total, genes detected, mitochondrial and
+  // ribosomal shares), and for AnnData obs's columns and the first two
+  // dimensions of each embedding beside; and a second tab, a row per gene.
+  // A matrix with values below zero is scaled, not counts: then the cells
+  // tab has obs and the embeddings, and no counts.
+  function openCells(file, tenx) {
+    updateLoadingOverlay("Reading " + (tenx ? "the 10x matrix" : "the AnnData file") + " with BioLang...", 30);
+    var given = {}; given[file.name] = file;
+    Readers.ask("cells", given, { name: file.name, tenx: tenx }).then(function(out) {
+      var counts = !out.cellTotal.some(function(v) { return v < 0; });
+      var obs = parseFile("obs.csv", out.obs), vars = parseFile("var.csv", out.var);
+      var barcodes = obs.rows.map(function(r) { return String(r[0]); });
+      var columns, colTypes, rows, stats, warnings = [], top = [];
+      if (counts) {
+        var m = { rows: out.genes, cols: out.cells, entries: out.nnz, cellSum: out.cellTotal, cellGenes: out.cellGenes, geneSum: out.geneTotal, geneCells: out.geneCells,
+          problems: [], groupSums: out.cellMt || out.cellRibo ? { mt: out.cellMt || new Array(out.cells).fill(0), ribo: out.cellRibo || new Array(out.cells).fill(0) } : null };
+        var s = Mtx.summarise(m, barcodes.length === out.cells ? barcodes : null, out.geneList.length === out.genes ? out.geneList : null);
+        columns = s.columns.slice(); colTypes = s.colTypes.slice(); rows = s.rows; stats = s.stats; top = s.top;
+        warnings = s.warnings.filter(function(w) { return !/^Open (barcodes|features)/.test(w); });
+      } else {
+        columns = [obs.columns[0]]; colTypes = ["str"]; rows = barcodes.map(function(b) { return [b]; });
+        stats = { "Cells": out.cells.toLocaleString("en-US"), "Genes": out.genes.toLocaleString("en-US") };
+        warnings.push("The matrix (X) holds values below zero: it is scaled, not counts, so the counts per cell and per gene are not given.");
+      }
+      stats["Matrix (X)"] = out.matrix === "SparseMatrix" ? "Sparse" : "Dense";
+      if (obs.rows.length === out.cells) {
+        obs.columns.forEach(function(c, k) {
+          if (k === 0 || columns.indexOf(c) !== -1) return;
+          columns.push(c); colTypes.push(obs.colTypes[k]);
+          rows.forEach(function(r, i) { r.push(obs.rows[i][k]); });
+        });
+      } else if (!tenx) warnings.push("obs has " + obs.rows.length.toLocaleString() + " rows for " + out.cells.toLocaleString() + " cells, so its columns are not added.");
+      var drawn = [];
+      out.embeddings.forEach(function(e) {
+        var d = embeddingColumns(e.csv);
+        if (d[0].length !== out.cells) return;
+        var name = e.name.replace(/^X_/, "");
+        columns.push(name + "_1", name + "_2"); colTypes.push("num", "num");
+        rows.forEach(function(r, i) { r.push(d[0][i], d[1][i]); });
+        drawn.push(name);
+      });
+      var label = tenx ? "10x matrix" : "AnnData";
+      var cellsTab = { name: file.name, size: file.size, text: null, fileRef: file, mtx: { top: top, cells: true, genes: true },
+        rawPreview: "Read with BioLang (" + (tenx ? "read_10x_h5" : "read_h5ad") + "): " + out.cells.toLocaleString("en-US") + " cells \u00d7 " + out.genes.toLocaleString("en-US") + " genes, " + stats["Matrix (X)"].toLowerCase() + "\n\nobs:\n" + out.obs.slice(0, 20000) + "\n\nvar:\n" + out.var.slice(0, 20000),
+        parsed: { format: "csv", label: label, columns: columns, colTypes: colTypes, rows: rows, stats: stats, warnings: warnings, parseTime: "0.000" },
+        shared: { label: label, complete: true } };
+      // Genes: var, and scanpy's per-gene counts
+      var gCols = vars.columns.slice(), gTypes = vars.colTypes.slice(), gRows = vars.rows;
+      if (counts && gRows.length === out.genes) {
+        gCols.push("n_cells_by_counts", "mean_counts", "pct_dropout_by_counts", "total_counts"); gTypes.push("num", "num", "num", "num");
+        gRows.forEach(function(r, k) {
+          var tot = out.geneTotal[k], n = out.geneCells[k];
+          r.push(n, Math.round(tot / out.cells * 1e6) / 1e6, Math.round((1 - n / out.cells) * 100 * 1e4) / 1e4, tot);
+        });
+      }
+      var genesTab = { name: file.name + " genes", size: out.var.length, text: null, fileRef: null,
+        rawPreview: out.var.slice(0, 500000),
+        parsed: { format: "csv", label: label + " genes", columns: gCols, colTypes: gTypes, rows: gRows, stats: { "Genes": out.genes.toLocaleString("en-US") }, warnings: [], parseTime: "0.000" },
+        shared: { label: label, complete: true } };
+      hideLoadingOverlay();
+      openTab(cellsTab, null);
+      openTab(genesTab, null);
+      switchTab(files.indexOf(cellsTab));
+      showToast(file.name + ": " + out.cells.toLocaleString() + " cells and " + out.genes.toLocaleString() + " genes, in two tabs" + (drawn.length ? "; Scatter draws " + drawn.join(", ") : ""));
+    }).catch(function(e) {
+      sharedFailed(file, tenx ? "10x Genomics .h5 file" : "AnnData file", e, tenx ? "BioPeek reads Cell Ranger's filtered_feature_bc_matrix.h5 and raw_feature_bc_matrix.h5." : "");
+    });
+  }
+
+  function files_last() { return files[files.length - 1]; }
+
+  function openRFile(file, rdata) {
+    updateLoadingOverlay("Reading the R file with BioLang...", 30);
+    var given = {}; given[file.name] = file;
+    Readers.ask("r", given, { name: file.name, rdata: rdata }).then(function(out) {
+      hideLoadingOverlay();
+      var tables = out.objects.filter(function(o) { return o.csv; }), others = out.objects.filter(function(o) { return !o.csv; });
+      tables.forEach(function(o) {
+        addFile(file.name + (o.name ? " " + o.name : "") + ".csv", o.csv.length, o.csv, false, null);
+        var f = files_last();
+        f.parsed.label = "R " + (rdata ? ".RData" : ".rds");
+        f.shared = { label: f.parsed.label, from: file.name, complete: true };
+      });
+      if (tables.length) { renderTabs(); updateToolbar(); renderView(); }
+      if (others.length) {
+        var text = others.map(function(o) { return (o.name ? o.name + " (" + o.kind + ")" : o.kind) + ":\n" + o.text; }).join("\n\n") + "\n";
+        if (!tables.length) addFile(file.name + ".txt", text.length, text, false, null);
+        else showToast(others.length + " other object" + (others.length === 1 ? "" : "s") + " in " + file.name + ": " + others.map(function(o) { return o.name; }).join(", ") + " (not tables)");
+      }
+    }).catch(function(e) {
+      sharedFailed(file, "R file", e, "BioPeek reads data frames, matrices, vectors and lists that R saved. For a Bioconductor object, save its parts: saveRDS(as.data.frame(assay(se)), \"counts.rds\").");
+    });
+  }
+
+  function openShared(kind, file, with_) {
+    if (!file.size || file.size <= 1024 * 1024) showLoadingOverlay(file.name, file.size);
+    if (kind === "bcf") openBcf(file);
+    else if (kind === "cram") openCram(file, with_);
+    else if (kind === "h5ad" || kind === "h5") openCells(file, kind === "h5");
+    else openRFile(file, kind === "rdata");
+  }
+
   function parquetPartialCard(f) {
     var pq = f.pq.reader, card = document.createElement("div"), msg = document.createElement("div"), label = document.createElement("div");
     card.className = "vw-stat-card";
@@ -6394,6 +6647,8 @@
       container.appendChild(parquetPartialCard(f));
     } else if (f.bam && f.truncated) {
       container.appendChild(bamPartialCard(f));
+    } else if (f.shared && f.truncated) {
+      container.appendChild(sharedPartialCard(f));
     } else if (f.truncated || f._loadedInFull) {
       var warn = document.createElement("div");
       warn.className = "vw-stat-card";
