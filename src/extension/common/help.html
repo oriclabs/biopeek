@@ -69,6 +69,7 @@
   <a href="#scatter">Scatter plots</a>
   <a href="#plots">Volcano and Manhattan plots</a>
   <a href="#traces">Sanger traces</a>
+  <a href="#compare">Compare files</a>
   <a href="#annotations">Variant annotations</a>
   <a href="#views">Views</a>
   <a href="#table">Table View</a>
@@ -198,6 +199,21 @@
 </details>
 
 <!-- ════════════════════════════════════════════════════ -->
+<h2 id="compare">Compare Files</h2>
+
+<details open>
+  <summary>Open files side by side</summary>
+  <div class="detail-body">
+    <p>With two files or more open, the <strong>Compare</strong> view (<span class="kbd">9</span>) puts them side by side; Stats also offers it when files of the same format are open. Tick the files to compare (up to eight, each in its own colour). Their figures share one table, and each file's column says whether its figures are of the whole file or of the part loaded. When some are whole and some are not, a line above the table says which.</p>
+    <ul>
+      <li><strong>FASTQ files</strong> get FastQC's charts on common axes: mean quality by position, the GC content of each read, read lengths, duplication levels and adapter content, and a table with the share left after deduplication, the overrepresented sequences and each adapter's highest share. They are worked out as FastQC's manual describes them (the first 100,000 distinct sequences tracked to the end, reads cut to 50 bases for duplication, adapters counted from where they start), and on whole files they agree with FastQC 0.13 to its printed decimals. For a partly loaded file they cover the loaded reads; <strong>Read the whole files</strong> reads each once, without keeping it.</li>
+      <li><strong>Other files</strong> get the distribution of a number on common bins, as each file's share: an interval's size for BED, a feature's length for GFF, a read's length for SAM and BAM, and any number column the files all have, chosen in the list above the chart.</li>
+    </ul>
+    <p>FastQC also names a likely source for each overrepresented sequence from its list of contaminants; BioPeek gives the sequences only.</p>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
 <h2 id="traces">Sanger Traces</h2>
 
 <details open>
@@ -235,7 +251,7 @@
       <li><strong>Stats</strong> (<span class="kbd">2</span>) &mdash; Format-specific statistics: N50, GC% (FASTA); Q30%, mean quality, quality histogram (FASTQ); Ti/Tv, SNP/indel breakdown, variant density chart, FILTER pie chart (VCF); where records fall along each chromosome (BED, GFF, VCF, SAM, BAM); read counts as <code>samtools flagstat</code> gives them (BAM); a feature map (GenBank, EMBL). A table gives the count, unique values, min, max, mean, median and standard deviation of each column. Every chart can be saved as a PNG. Export as JSON, TSV, or clipboard.</li>
       <li><strong>Raw</strong> (<span class="kbd">3</span>) &mdash; Line-numbered text view with search highlighting</li>
       <li><strong>BioLang</strong> (<span class="kbd">4</span>) &mdash; WASM-powered console with file pre-loaded as a <code>data</code> Table variable</li>
-      <li><strong>Tracks</strong> (<span class="kbd">5</span>), <strong>3D</strong> (<span class="kbd">6</span>), <strong>Scatter</strong> (<span class="kbd">7</span>) and <strong>Trace</strong> (<span class="kbd">8</span>) appear when the open file has positions, a structure, two columns of numbers or a Sanger trace. Each has its own part of this page, above.</li>
+      <li><strong>Tracks</strong> (<span class="kbd">5</span>), <strong>3D</strong> (<span class="kbd">6</span>), <strong>Scatter</strong> (<span class="kbd">7</span>) and <strong>Trace</strong> (<span class="kbd">8</span>) appear when the open file has positions, a structure, two columns of numbers or a Sanger trace; <strong>Compare</strong> (<span class="kbd">9</span>) when two files or more are open. Each has its own part of this page, above.</li>
       <li><strong>What a figure means:</strong> the <strong>?</strong> beside each figure and chart in Stats says what it counts, how BioPeek works it out, which rows it covers and which tools or published figures it was checked against.</li>
       <li><strong>From a chart to its rows:</strong> click a bar of a chart (or focus it and press Enter) to see its rows in the table. <strong>Back to the stats</strong> returns.</li>
     </ul>
@@ -527,6 +543,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
         <tr><td><span class="btn">3D</span></td><td>A PDB or mmCIF structure (<span class="kbd">6</span>)</td></tr>
         <tr><td><span class="btn">Scatter</span></td><td>Two columns of numbers as points (<span class="kbd">7</span>)</td></tr>
         <tr><td><span class="btn">Trace</span></td><td>A Sanger read's chromatogram (<span class="kbd">8</span>)</td></tr>
+        <tr><td><span class="btn">Compare</span></td><td>Open files side by side (<span class="kbd">9</span>)</td></tr>
         <tr><td><span class="btn">Summary</span></td><td>Show the summary beside the table (<span class="kbd">S</span>)</td></tr>
         <tr class="cat-row"><td colspan="2">Find</td></tr>
         <tr><td><span class="btn">Search / filter</span></td><td>Keep the rows that contain a text; <code>.*</code> makes it a regular expression</td></tr>
@@ -567,7 +584,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
         <tr><td><span class="kbd">Ctrl+G</span></td><td>Go to specific row number</td></tr>
         <tr><td><span class="kbd">Tab</span></td><td>Switch to next file tab</td></tr>
         <tr class="cat-row"><td colspan="2">View Modes</td></tr>
-        <tr><td><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span> <span class="kbd">5</span> <span class="kbd">6</span> <span class="kbd">7</span> <span class="kbd">8</span></td><td>Table, Stats, Raw, BioLang, Tracks, 3D, Scatter, Trace</td></tr>
+        <tr><td><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span> <span class="kbd">5</span> <span class="kbd">6</span> <span class="kbd">7</span> <span class="kbd">8</span> <span class="kbd">9</span></td><td>Table, Stats, Raw, BioLang, Tracks, 3D, Scatter, Trace, Compare</td></tr>
         <tr><td><span class="kbd">S</span></td><td>Summary beside the table</td></tr>
         <tr><td><span class="kbd">Ctrl+T</span></td><td>Transpose (rows/columns swap)</td></tr>
         <tr><td><span class="kbd">F11</span></td><td>Fullscreen</td></tr>

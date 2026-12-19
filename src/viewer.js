@@ -24,6 +24,7 @@
   var Structure = window.BioPeekStructure; // structure.js
   var Abif = window.BioPeekAbif; // abif.js: Sanger trace files
   var Tabix = window.BioPeekTabix; // tabix.js: .tbi and .csi region reads
+  var Compare = window.BioPeekCompare; // compare.js: files side by side
   var Trace = window.BioPeekTrace; // trace.js: their chromatogram
   var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
   var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
@@ -2507,6 +2508,7 @@
     document.getElementById("vw-view-structure").style.display = f.parsed.structure ? "" : "none";
     document.getElementById("vw-view-scatter").style.display = hasScatter(f) ? "" : "none";
     document.getElementById("vw-view-trace").style.display = f.parsed.abif ? "" : "none";
+    document.getElementById("vw-view-compare").style.display = files.length >= 2 ? "" : "none";
 
     // Show diff button when 2+ same-format files are open
     var diffBtn = document.getElementById("vw-diff-btn");
@@ -2685,7 +2687,7 @@
   function applyView(v) {
     currentView = v;
     document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.toggle("active", b.getAttribute("data-view") === v); });
-    searchInput.style.display = ["console", "tracks", "structure", "scatter", "trace"].indexOf(v) !== -1 ? "none" : "";
+    searchInput.style.display = ["console", "tracks", "structure", "scatter", "trace", "compare"].indexOf(v) !== -1 ? "none" : "";
   }
   function syncModeButtons() {
     var tb = document.getElementById("vw-transpose-btn");
@@ -2957,6 +2959,10 @@
         case "structure": renderStructureView(f); break;
         case "scatter": renderScatterView(f); break;
         case "trace": renderTraceView(f); break;
+        case "compare":
+          if (files.length >= 2) renderCompareView(f);
+          else { applyView("table"); renderTableView(f); }
+          break;
       }
     }
     updateFooter(f);
@@ -6954,57 +6960,307 @@
     });
   }
 
-  // ── Feature 8: Stats comparison across tabs ──────────────────
+  // Several open files of this format: a way to the Compare view
   function renderStatsComparison(container, currentFormat) {
-    var sameFormatFiles = [];
-    files.forEach(function(f, i) {
-      if (f.parsed.format === currentFormat) sameFormatFiles.push({ idx: i, file: f });
-    });
-    if (sameFormatFiles.length < 2) return;
-
+    var same = files.filter(function(o) { return o.parsed.format === currentFormat; }).length;
+    if (same < 2) return;
     var card = document.createElement("div");
     card.className = "vw-stat-card";
-    card.style.gridColumn = "span " + Math.min(sameFormatFiles.length + 1, 4);
-    card.innerHTML = '<div class="vw-stat-label">Comparison — ' + currentFormat.toUpperCase() + ' files</div>';
+    card.style.gridColumn = "1 / -1";
+    card.innerHTML = '<div class="vw-stat-label">' + same + ' open ' + escapeHtml(currentFormat.toUpperCase()) + ' files</div>';
+    card.appendChild(barButton("Compare them side by side", "Their figures in one table and their charts on common axes (9)", function() {
+      compareChosen = null;
+      applyView("compare");
+      renderView();
+    }));
+    container.appendChild(card);
+  }
 
+  // ── Compare view ───────────────────────────────────────────────
+  // Open files side by side (compare.js): their figures in one table and,
+  // for FASTQ, FastQC's curves overlaid on common axes; for other files, a
+  // number column's distribution on common bins. Each file says whether its
+  // figures are the whole file's or the loaded part's, and a mix is said.
+  var compareChosen = null; // the files ticked; null: those of the active tab's format
+  function compareFiles() {
+    var f = files[activeTab];
+    if (compareChosen) {
+      var kept = compareChosen.filter(function(c) { return files.indexOf(c) !== -1; });
+      if (kept.length >= 1) return kept;
+    }
+    return files.filter(function(o) { return o.parsed.format === f.parsed.format; }).slice(0, Compare.COLOURS.length);
+  }
+  function figuresWhole(f) { return !f.truncated || !!(f._fullStats && f._fullStats.charts && f._fullStats.charts.cards); }
+  function loadedNote(f) { return "loaded part: " + f.parsed.rows.length.toLocaleString() + (f.parsed.format === "fastq" ? " reads" : " records"); }
+
+  function fastqProfileOf(f) {
+    if (f._cmp && (f._cmp.whole || f._cmp.rows === f.parsed.rows)) return f._cmp;
+    var rows = f.parsed.rows, pr = Compare.profiler();
+    for (var i = 0; i < rows.length; i++) pr.add(rows[i][3] || "", rows[i][4] || "");
+    return (f._cmp = { rows: rows, whole: !f.truncated, profile: pr.result() });
+  }
+
+  // Reads the whole file once, not kept, for FastQC's figures of all its reads
+  async function profileWholeFastq(f, progress) {
+    var src = await fileTextPieces(f, 8 * 1024 * 1024), pr = Compare.profiler(), leftover = "", k = 0, seq = "";
+    for (;;) {
+      var piece = await src.next(), text = leftover + piece.text;
+      if (!piece.done) {
+        var cut = text.lastIndexOf("\n");
+        leftover = cut === -1 ? text : text.substring(cut + 1);
+        text = cut === -1 ? "" : text.substring(0, cut + 1);
+      } else leftover = "";
+      var lines = text.split("\n");
+      for (var i = 0; i < lines.length; i++) {
+        var ln = lines[i];
+        if (ln.charCodeAt(ln.length - 1) === 13) ln = ln.substring(0, ln.length - 1);
+        if (!ln && k % 4 === 0) continue; // blank lines between records
+        if (k % 4 === 1) seq = ln;
+        else if (k % 4 === 3) pr.add(seq, ln);
+        k++;
+      }
+      progress(piece.frac);
+      if (piece.done) break;
+      await new Promise(function(r) { setTimeout(r, 0); });
+    }
+    f._cmp = { rows: f.parsed.rows, whole: true, profile: pr.result() };
+  }
+
+  function renderCompareView(f) {
+    var chosen = compareFiles();
+    var wrap = document.createElement("div");
+    wrap.className = "vw-compare";
+    contentEl.appendChild(wrap);
+    var h = document.createElement("h2");
+    h.className = "vw-compare-title";
+    h.textContent = "Compare open files";
+    wrap.appendChild(h);
+
+    // Which files
+    var pick = document.createElement("fieldset");
+    pick.className = "vw-compare-pick";
+    pick.innerHTML = "<legend>Files</legend>";
+    files.forEach(function(o) {
+      var k = chosen.indexOf(o), label = document.createElement("label"), box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = k !== -1;
+      box.disabled = k === -1 && chosen.length >= Compare.COLOURS.length;
+      box.addEventListener("change", function() {
+        var next = compareFiles().slice();
+        if (box.checked) next.push(o); else next.splice(next.indexOf(o), 1);
+        compareChosen = next.length ? files.filter(function(x) { return next.indexOf(x) !== -1; }) : [];
+        renderView();
+      });
+      label.appendChild(box);
+      var sw = document.createElement("span");
+      sw.className = "vw-compare-swatch";
+      if (k !== -1) sw.style.background = Compare.COLOURS[k];
+      label.appendChild(sw);
+      label.appendChild(document.createTextNode(" " + (o.displayName || o.name)));
+      pick.appendChild(label);
+    });
+    wrap.appendChild(pick);
+    if (chosen.length < 2) {
+      var none = document.createElement("p");
+      none.className = "vw-compare-note";
+      none.textContent = "Tick two files or more to compare them.";
+      wrap.appendChild(none);
+      return;
+    }
+
+    // Whole file or loaded part, never mixed without saying so
+    var partial = chosen.filter(function(o) { return !figuresWhole(o); });
+    if (partial.length && partial.length < chosen.length) {
+      var mixed = document.createElement("p");
+      mixed.className = "vw-compare-note vw-compare-warn";
+      mixed.textContent = "Some figures are of a whole file and some of a loaded part: " + partial.map(function(o) { return o.displayName || o.name; }).join(", ") +
+        " " + (partial.length === 1 ? "is" : "are") + " partly loaded. Compute Full-File Stats in their Stats view gives their whole-file figures.";
+      wrap.appendChild(mixed);
+    }
+
+    // Figures, one column per file
     var table = document.createElement("table");
     table.className = "vw-compare-table";
-    var thead = document.createElement("thead");
-    var htr = document.createElement("tr");
-    htr.innerHTML = '<th>Metric</th>';
-    sameFormatFiles.forEach(function(sf) {
+    var head = document.createElement("tr");
+    head.appendChild(document.createElement("th")).textContent = "Figure";
+    chosen.forEach(function(o, k) {
       var th = document.createElement("th");
-      th.textContent = sf.file.name.length > 18 ? sf.file.name.substring(0, 17) + "\u2026" : sf.file.name;
-      th.title = sf.file.name;
-      if (sf.idx === activeTab) th.style.color = "var(--vw-accent)";
-      htr.appendChild(th);
+      th.style.borderTop = "3px solid " + Compare.COLOURS[k];
+      th.textContent = o.displayName || o.name;
+      var scope = document.createElement("div");
+      scope.className = "vw-compare-scope";
+      scope.textContent = figuresWhole(o) ? "whole file" : loadedNote(o);
+      th.appendChild(scope);
+      head.appendChild(th);
     });
-    thead.appendChild(htr);
+    var thead = document.createElement("thead");
+    thead.appendChild(head);
     table.appendChild(thead);
-
-    // Collect all stat keys
-    var allKeys = {};
-    sameFormatFiles.forEach(function(sf) {
-      Object.keys(sf.file.parsed.stats || {}).forEach(function(k) { allKeys[k] = 1; });
-    });
-
+    var stats = chosen.map(shownStats), keys = [];
+    stats.forEach(function(s) { Object.keys(s).forEach(function(key) { if (keys.indexOf(key) === -1) keys.push(key); }); });
     var tbody = document.createElement("tbody");
-    Object.keys(allKeys).forEach(function(key) {
+    keys.forEach(function(key) {
       var tr = document.createElement("tr");
-      var keyTd = document.createElement("td");
-      keyTd.textContent = key;
-      keyTd.style.color = "var(--vw-text-dim)";
-      tr.appendChild(keyTd);
-      sameFormatFiles.forEach(function(sf) {
-        var td = document.createElement("td");
-        td.textContent = String((sf.file.parsed.stats || {})[key] || "—");
-        tr.appendChild(td);
-      });
+      tr.appendChild(document.createElement("td")).textContent = key;
+      stats.forEach(function(s) { tr.appendChild(document.createElement("td")).textContent = s[key] === undefined ? "\u2014" : String(s[key]); });
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
-    card.appendChild(table);
-    container.appendChild(card);
+    var tableBox = document.createElement("div");
+    tableBox.className = "vw-compare-figures";
+    tableBox.appendChild(table);
+    wrap.appendChild(tableBox);
+
+    var grid = document.createElement("div");
+    grid.className = "vw-stat-grid vw-compare-charts";
+    wrap.appendChild(grid);
+    var names = chosen.map(function(o) { return o.displayName || o.name; });
+    if (chosen.every(function(o) { return o.parsed.format === "fastq"; })) compareFastq(wrap, grid, chosen, names);
+    else compareDistribution(wrap, grid, chosen, names);
+  }
+
+  function compareFastq(wrap, grid, chosen, names) {
+    var profiles = chosen.map(fastqProfileOf);
+    var part = chosen.filter(function(o, k) { return !profiles[k].whole; });
+    var note = document.createElement("p");
+    note.className = "vw-compare-note";
+    note.textContent = "The charts below are FastQC's, worked out as its manual describes them, and agree with FastQC 0.13 on whole files (scripts/check-compare.mjs). " +
+      (part.length ? "For " + part.map(function(o) { return o.displayName || o.name; }).join(", ") + " they cover the loaded reads only." : "They cover every read of each file.");
+    wrap.insertBefore(note, grid);
+    if (part.length && part.every(function(o) { return o.fileRef; })) {
+      var size = part.reduce(function(s, o) { return s + o.size; }, 0);
+      var btn = barButton("Read the whole files (" + formatBytes(size) + ")", "Reads each file once, without keeping it in memory", async function() {
+        btn.disabled = true;
+        try {
+          for (var i = 0; i < part.length; i++) {
+            await profileWholeFastq(part[i], function(frac) { btn.textContent = "Reading " + (part[i].displayName || part[i].name) + "... " + Math.round(frac * 100) + "%"; });
+          }
+          if (currentView === "compare") renderView();
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "Read the whole files";
+          showFileError(part[i].name, "Could not read the whole file", String(err && err.message || err));
+        }
+      });
+      wrap.insertBefore(btn, grid);
+    }
+    var scope = function(k) { return profiles[k].whole ? "" : " (loaded reads)"; };
+    var series = function(pick) { return profiles.map(function(r, k) { return { name: names[k] + scope(k), points: pick(r.profile) }; }); };
+    var chart = function(title, s, opts) {
+      opts.title = title;
+      addChartCard(grid, title, Compare.lineChart(s, opts), 3);
+      grid.lastChild.appendChild(compareLegend(s));
+    };
+    chart("Mean quality by position", series(function(p) { return p.meanQuality; }), { x: "Position in read (bp)", y: "Mean Phred score" });
+    chart("GC content of each read", series(function(p) { return p.gc; }), { x: "GC (%)", y: "Reads (%)" });
+    chart("Read length", Compare.sharedCounts(profiles.map(function(r, k) { return { name: names[k] + scope(k), counts: r.profile.lengths }; }), 40).series,
+      { x: "Length (bp)", y: "Reads (%)" });
+    chart("Duplication levels", series(function(p) {
+      return p.duplication.levels.map(function(l, i) { return [i, l.ofTotal]; });
+    }), { x: "Copies of a sequence", y: "Reads (%)", xLabels: Compare.LEVELS, yMax: 100 });
+    // Adapters: each file's highest
+    var top = profiles.map(function(r) { return r.profile.adapters.slice().sort(function(a, b) { return b.max - a.max; })[0]; });
+    chart("Adapter content (each file's highest)", profiles.map(function(r, k) {
+      return { name: names[k] + scope(k) + ": " + (top[k] ? top[k].name : "none"), points: top[k] ? top[k].curve : [] };
+    }), { x: "Position in read (bp)", y: "Reads with the adapter by here (%)" });
+
+    // FastQC's table figures
+    var t = document.createElement("table");
+    t.className = "vw-compare-table";
+    var rows = [["Reads profiled", function(p) { return p.reads.toLocaleString(); }],
+      ["Deduplicated (% of reads left)", function(p) { return p.duplication.deduplicatedPercent.toFixed(2) + "%"; }],
+      ["Overrepresented sequences (> 0.1%)", function(p) { return String(p.overrepresented.length); }],
+      ["Most common of them", function(p) { var o = p.overrepresented[0]; return o ? o.sequence + " (" + o.percent.toFixed(2) + "%)" : "\u2014"; }]];
+    Compare.ADAPTERS.forEach(function(ad, a) { rows.push([ad.name + " (highest %)", function(p) { return p.adapters[a].max.toFixed(2) + "%"; }]); });
+    var hr = document.createElement("tr");
+    hr.appendChild(document.createElement("th")).textContent = "FastQC figure";
+    names.forEach(function(n, k) { var th = hr.appendChild(document.createElement("th")); th.textContent = n + scope(k); th.style.borderTop = "3px solid " + Compare.COLOURS[k]; });
+    t.appendChild(document.createElement("thead")).appendChild(hr);
+    var tb = t.appendChild(document.createElement("tbody"));
+    rows.forEach(function(r) {
+      var tr = tb.appendChild(document.createElement("tr"));
+      tr.appendChild(document.createElement("td")).textContent = r[0];
+      profiles.forEach(function(x) { var td = tr.appendChild(document.createElement("td")); td.textContent = r[1](x.profile); td.className = "vw-compare-cell"; });
+    });
+    var card = document.createElement("div");
+    card.className = "vw-stat-card";
+    card.style.gridColumn = "1 / -1";
+    card.innerHTML = '<div class="vw-stat-label">FastQC figures</div>';
+    var box = document.createElement("div");
+    box.className = "vw-compare-figures";
+    box.appendChild(t);
+    card.appendChild(box);
+    grid.appendChild(card);
+  }
+
+  function compareLegend(series) {
+    var ul = document.createElement("ul");
+    ul.className = "vw-compare-legend";
+    series.forEach(function(s, k) {
+      var li = ul.appendChild(document.createElement("li"));
+      var sw = li.appendChild(document.createElement("span"));
+      sw.className = "vw-compare-swatch";
+      sw.style.background = Compare.COLOURS[k % Compare.COLOURS.length];
+      li.appendChild(document.createTextNode(" " + s.name));
+    });
+    return ul;
+  }
+
+  // A value to compare for files other than FASTQ: number columns all the
+  // files have, by name, and sizes worked out from coordinates.
+  var compareColumn = null;
+  function compareChoices(chosen) {
+    var derived = [
+      { key: "~size", label: "Interval size (end - start)", fits: function(o) { return o.parsed.format === "bed"; }, value: function(r) { return r[2] - r[1]; } },
+      { key: "~glen", label: "Feature length (end - start + 1)", fits: function(o) { return o.parsed.format === "gff"; }, value: function(r) { return r[4] - r[3] + 1; } },
+      { key: "~rlen", label: "Read length", fits: function(o) { return o.parsed.format === "sam"; }, value: function(r) { return r[9] && r[9] !== "*" ? String(r[9]).length : NaN; } }
+    ].filter(function(d) { return chosen.every(d.fits); });
+    var common = null;
+    chosen.forEach(function(o) {
+      var nums = o.parsed.columns.filter(function(c, i) { return o.parsed.colTypes[i] === "num" || o.parsed.colTypes[i] === "qual"; });
+      common = common === null ? nums : common.filter(function(c) { return nums.indexOf(c) !== -1; });
+    });
+    return derived.concat((common || []).map(function(c) {
+      return { key: c, label: c, value: null };
+    }));
+  }
+
+  function compareDistribution(wrap, grid, chosen, names) {
+    var choices = compareChoices(chosen);
+    if (!choices.length) {
+      var none = document.createElement("p");
+      none.className = "vw-compare-note";
+      none.textContent = "These files have no number column in common to draw.";
+      wrap.insertBefore(none, grid);
+      return;
+    }
+    var prefer = { vcf: "QUAL", sam: "MAPQ", fasta: "length" }[chosen[0].parsed.format];
+    var current = choices.filter(function(c) { return c.key === compareColumn; })[0] ||
+      choices.filter(function(c) { return c.key === prefer; })[0] || choices[0];
+    var row = document.createElement("p");
+    row.className = "vw-compare-note";
+    var label = row.appendChild(document.createElement("label"));
+    label.textContent = "Distribution of ";
+    var sel = label.appendChild(document.createElement("select"));
+    choices.forEach(function(c) {
+      var op = sel.appendChild(document.createElement("option"));
+      op.value = c.key; op.textContent = c.label; op.selected = c === current;
+    });
+    sel.addEventListener("change", function() { compareColumn = sel.value; renderView(); });
+    wrap.insertBefore(row, grid);
+    var sets = chosen.map(function(o, k) {
+      var ci = current.value ? -1 : o.parsed.columns.indexOf(current.key), values = [];
+      o.parsed.rows.forEach(function(r) {
+        var v = current.value ? current.value(r) : r[ci];
+        v = typeof v === "number" ? v : parseFloat(v);
+        if (isFinite(v)) values.push(v);
+      });
+      return { name: names[k] + (o.truncated ? " (" + loadedNote(o) + ")" : ""), values: values };
+    });
+    var hist = Compare.sharedHistogram(sets, 40);
+    var title = current.label + " (share of each file's values, on common bins)";
+    addChartCard(grid, title, Compare.lineChart(hist.series, { title: title, x: current.label, y: "Values (%)" }), "full");
+    grid.lastChild.appendChild(compareLegend(hist.series));
   }
 
   // ── Feature 9: View transition animation ─────────────────────
@@ -9809,7 +10065,7 @@
   });
 
   // View mode buttons (with transition animation - Feature 9)
-  ["table", "stats", "raw", "console", "tracks", "structure", "scatter", "trace"].forEach(function(v) {
+  ["table", "stats", "raw", "console", "tracks", "structure", "scatter", "trace", "compare"].forEach(function(v) {
     document.getElementById("vw-view-" + v).addEventListener("click", function() {
       if (currentView === v && !diffMode) return;
       applyView(v);
@@ -9974,7 +10230,7 @@
   // Number keys to switch views
   document.addEventListener("keydown", function(e) {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure", "7": "scatter", "8": "trace" };
+    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure", "7": "scatter", "8": "trace", "9": "compare" };
     if (viewMap[e.key] && activeTab >= 0 && document.getElementById("vw-view-" + viewMap[e.key]).style.display !== "none") {
       var v = viewMap[e.key];
       if (currentView === v && !diffMode) return;
