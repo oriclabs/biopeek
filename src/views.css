@@ -232,3 +232,9 @@ th.vw-sample-col { font-style: italic; }
 .vw-detail-section { border-top: 1px solid var(--vw-border); padding-top: 8px; margin-top: 4px; }
 .vw-detail-section .vw-detail-value { color: var(--vw-text-dim); font-family: var(--vw-sans); font-size: 12px; }
 .vw-vcf-sample { font: inherit; padding: 3px 6px; border: 1px solid var(--vw-border); border-radius: 4px; background: var(--vw-bg); color: var(--vw-text); max-width: 100%; }
+
+/* Which rows the statistics cover, when the table is filtered or rows are selected */
+.vw-stats-scope { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--vw-border); }
+.vw-stats-scope-tab { font: 600 13px var(--vw-sans); padding: 6px 12px; border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; background: transparent; color: var(--vw-text-dim); cursor: pointer; margin-bottom: -1px; }
+.vw-stats-scope-tab[aria-selected="true"] { background: var(--vw-panel); color: var(--vw-text); border-color: var(--vw-border); }
+.vw-stats-scope-tab:focus-visible { outline: 2px solid var(--vw-accent); outline-offset: 2px; }
