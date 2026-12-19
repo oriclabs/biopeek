@@ -496,7 +496,7 @@
         <button class="vw-drop-btn" id="vw-ncbi-fetch-btn" style="font-size:13px;padding:8px 16px">Fetch NCBI</button>
       </div>
       <div style="font-size:12px;color:var(--vw-text-muted);margin-top:2px">GenBank, RefSeq, UniProt accessions — fetches FASTA directly from NCBI/UniProt</div>
-      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.pdb,.ent,.cif,.mmcif,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.gz,.bam,.bai" style="display:none">
+      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.pdb,.ent,.cif,.mmcif,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.gz,.bam,.bai,.tbi,.csi,.bw,.bigWig,.bb,.bigBed,.ab1,.abi,.fsa" style="display:none">
       <!-- Recent files (populated from IndexedDB) -->
       <div class="vw-recent-panel" id="vw-recent-panel" style="display:none">
         <div class="vw-recent-header">
@@ -614,7 +614,7 @@
     // On the first visit here, bring saved settings and recent files over from
     // biolang.dev/viewer before the viewer reads them; then start the viewer.
     (function () {
-      var scripts = ["viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "metrics.js", "plots.js", "abif.js", "trace.js", "tabix.js", "compare.js", "intersect.js", "receive-file.js", "viewer.js"];
+      var scripts = ["viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "metrics.js", "plots.js", "abif.js", "trace.js", "tabix.js", "compare.js", "intersect.js", "bbi.js", "receive-file.js", "viewer.js"];
       var input = document.getElementById("vw-file-input"), held = null;
       // A file chosen or dropped before the viewer is here waits for it
       function chosen() { if (input.files.length) held = Array.from(input.files); }

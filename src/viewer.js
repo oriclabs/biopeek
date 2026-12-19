@@ -26,6 +26,7 @@
   var Tabix = window.BioPeekTabix; // tabix.js: .tbi and .csi region reads
   var Compare = window.BioPeekCompare; // compare.js: files side by side
   var Intersect = window.BioPeekIntersect; // intersect.js: what two files share
+  var Bbi = window.BioPeekBbi; // bbi.js: bigWig and bigBed
   var Trace = window.BioPeekTrace; // trace.js: their chromatogram
   var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
   var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
@@ -297,7 +298,7 @@
 
   // Known bioinformatics data extensions (allowed even if not in FORMAT_MAP directly)
   var BIO_EXTS = {
-    fa: 1, fna: 1, faa: 1, fasta: 1, fq: 1, fastq: 1, ab1: 1, abi: 1, fsa: 1,
+    fa: 1, fna: 1, faa: 1, fasta: 1, fq: 1, fastq: 1, ab1: 1, abi: 1, fsa: 1, bw: 1, bigwig: 1, bb: 1, bigbed: 1,
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
     gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1,
@@ -1610,6 +1611,10 @@
           openAbif(file);
           return;
         }
+        if (isBbi(new Uint8Array(headerReader.result.slice(0, 4)))) {
+          openBbi(file);
+          return;
+        }
         if (/\.bam$/i.test(file.name)) {
           loadBam(file, indexes.filter(function(index) { return index._bam === file; })[0]);
           return;
@@ -1853,6 +1858,136 @@
       showFileError(f.name, "Could not read " + label, String(err && err.message || err));
     }
     hideLoadingOverlay();
+  }
+
+  // ── bigWig and bigBed (bbi.js) ─────────────────────────────────
+  // Binary and indexed. The table holds the start of the file, up to
+  // 100,000 records, as bedGraph (bigWig) or BED (bigBed); the coordinate
+  // box reads any region. A bigWig region wider than 2 Mb reads the zoom
+  // level that fits it, one row per summary bin with the bin's mean. The
+  // figures in Stats are the file's own, from its header: the whole file.
+  var BBI_FIRST = 100000, BBI_MOST = 200000, BBI_ZOOM_SPAN = 2000000, BBI_BINS = 4000;
+  function isBbi(bytes) {
+    if (!Bbi || bytes.length < 4) return false;
+    var dv = new DataView(bytes.buffer, bytes.byteOffset, 4), le = dv.getUint32(0, true), be = dv.getUint32(0, false);
+    return le === Bbi.BIGWIG || le === Bbi.BIGBED || be === Bbi.BIGWIG || be === Bbi.BIGBED;
+  }
+
+  async function openBbi(file) {
+    try {
+      updateLoadingOverlay("Reading the index...", 30);
+      var r = await Bbi.open(BamReader.fileSource(file));
+      var first = await Bbi.records(r, null, 0, 0, { limit: BBI_FIRST });
+      var f = { name: file.name, size: file.size, text: null, rawPreview: "", parsed: null, fileRef: file, bbi: { reader: r, region: null, first: null } };
+      setBbiRows(f, first.records, first.more, null);
+      f.bbi.first = { parsed: f.parsed, rawPreview: f.rawPreview, truncated: f.truncated };
+      hideLoadingOverlay();
+      openTab(f, null);
+    } catch (e) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Could not read this bigWig or bigBed file", String(e && e.message || e));
+      settled(e);
+    }
+  }
+
+  // The kind of BED a bigBed holds, from its autoSql table name
+  function bbiTextName(f) {
+    var r = f.bbi.reader, stem = f.name.replace(/\.[^.]+$/, "");
+    if (r.kind === "bigwig") return stem + ".bedgraph";
+    var table = /table\s+(\w+)/i.exec(r.autoSql || "");
+    var t = table ? table[1].toLowerCase() : "";
+    return stem + (t === "narrowpeak" ? ".narrowPeak" : t === "broadpeak" ? ".broadPeak" : ".bed");
+  }
+
+  // records: full ones ({ value } or { rest }) or zoom bins ({ sum, validCount }).
+  // region: null for the start of the file, else { label, zoom, more }
+  function setBbiRows(f, records, more, region) {
+    var r = f.bbi.reader, lines = new Array(records.length);
+    for (var i = 0; i < records.length; i++) {
+      // values to 6 significant digits, as bigWigToBedGraph prints them
+      var x = records[i], tail = x.validCount !== undefined ? "\t" + +(x.sum / x.validCount).toPrecision(6)
+        : x.value !== undefined ? "\t" + +x.value.toPrecision(6) : x.rest ? "\t" + x.rest : "";
+      lines[i] = x.chrom + "\t" + x.start + "\t" + x.end + tail;
+    }
+    var text = lines.join("\n") + (lines.length ? "\n" : "");
+    var parsed = parseFile(bbiTextName(f), text);
+    validateParsed(parsed, f.name);
+    var inf = Bbi.info(r), stats = {};
+    stats[r.kind === "bigwig" ? "bigWig" : "bigBed"] = "version " + inf.version;
+    if (r.kind === "bigbed") stats["Items (whole file)"] = inf.items;
+    if (inf.basesCovered !== undefined) stats["Bases covered (whole file)"] = inf.basesCovered;
+    if (r.kind === "bigwig" && inf.basesCovered) {
+      stats["Mean (whole file)"] = +inf.mean.toPrecision(6);
+      stats["Min (whole file)"] = +inf.min.toPrecision(6);
+      stats["Max (whole file)"] = +inf.max.toPrecision(6);
+      stats["Std (whole file)"] = +inf.std.toPrecision(6);
+    }
+    stats["Chromosomes"] = inf.chromosomes;
+    stats["Zoom levels"] = inf.zoomLevels ? r.zooms.map(function(z) { return z.reduction.toLocaleString(); }).join(", ") + " bases" : "none";
+    stats["Records loaded"] = records.length.toLocaleString() + (region ? " in " + region.label : " from the start") + (more ? " (more follow)" : "");
+    parsed.stats = stats;
+    f.parsed = parsed;
+    f.rawPreview = text.substring(0, 500000);
+    f.truncated = true;
+    f.bbi.region = region;
+    f.bbi.more = more;
+  }
+
+  async function showBbiRegion(f, place) {
+    var r = f.bbi.reader, c = r.byName.get(place.name);
+    if (!c) { showToast("This file has no sequence named " + place.name); return; }
+    var start = place.start === null ? 0 : place.start - 1;
+    var end = place.start === null ? c.size : place.end === null ? place.start : place.end;
+    var label = place.start === null ? place.name : place.name + ":" + (start + 1).toLocaleString() + (end !== start + 1 ? "-" + end.toLocaleString() : "");
+    showLoadingOverlay(f.name, f.size);
+    updateLoadingOverlay("Reading " + label + "...", 30);
+    try {
+      var zoom = r.kind === "bigwig" && end - start > BBI_ZOOM_SPAN ? Bbi.zoomFor(r, end - start, BBI_BINS) : null;
+      var res = zoom ? { records: await Bbi.zoomRecords(r, zoom, place.name, start, end), more: false }
+        : await Bbi.records(r, place.name, start, end, { limit: BBI_MOST });
+      setBbiRows(f, res.records, res.more, { label: label, zoom: zoom });
+      redrawBam(f);
+    } catch (err) {
+      showFileError(f.name, "Could not read " + label, String(err && err.message || err));
+    }
+    hideLoadingOverlay();
+  }
+
+  function backToBbiStart(f) {
+    var first = f.bbi.first;
+    f.parsed = first.parsed; f.rawPreview = first.rawPreview; f.truncated = first.truncated;
+    f.bbi.region = null;
+    redrawBam(f);
+  }
+
+  function bbiBanner(f) {
+    var b = f.bbi, n = f.parsed.rows.length, bar = document.createElement("div"), span = document.createElement("span");
+    bar.className = "vw-bam-bar";
+    var recs = function(k) { return k.toLocaleString() + (k === 1 ? " record" : " records"); };
+    if (!b.region) span.textContent = "The first " + recs(n) + " of the file" + (b.more ? "" : " (all of it)") + ". Type a region in the box beside the search to read it from the file, such as " +
+      (b.reader.chroms[0] ? b.reader.chroms[0].name + ":1-100000" : "chr1:1-100000") + ".";
+    else if (b.region.zoom) span.textContent = n.toLocaleString() + " bins of " + b.region.zoom.reduction.toLocaleString() + " bases across " + b.region.label +
+      ", from the file's zoom level " + b.region.zoom.level + "; each value is its bin's mean. A region of 2 Mb or less reads every record.";
+    else span.textContent = (b.more ? "The first " + recs(n) + " overlapping " : recs(n) + (n === 1 ? " overlaps " : " overlap ")) + b.region.label + ", read through the index.";
+    bar.appendChild(span);
+    // Here too, as the Tracks view hides the box beside the search
+    var box = document.createElement("input");
+    box.type = "text";
+    box.className = "vw-bbi-region";
+    box.placeholder = "Region, such as chr1:1-100000";
+    box.setAttribute("aria-label", "Read a region from the file");
+    box.value = b.region ? b.region.label : "";
+    box.addEventListener("keydown", function(e) {
+      if (e.key !== "Enter") return;
+      var val = box.value.trim();
+      if (!val) { if (b.region) backToBbiStart(f); return; }
+      var place = core.parseRegion(val, b.reader.chroms.map(function(c) { return c.name; }));
+      if (!place) { showToast("Use chr1:12345 or chr1:1000-5000"); return; }
+      showBbiRegion(f, place);
+    });
+    bar.appendChild(box);
+    if (b.region) bar.appendChild(barButton("Back to the start of the file", "Show the first records again", function() { backToBbiStart(f); }));
+    return bar;
   }
 
   // ── Tabix and CSI indexes ──────────────────────────────────────
@@ -2787,6 +2922,7 @@
       var tabixBar = tabixBanner(f);
       if (tabixBar) contentEl.appendChild(tabixBar);
     }
+    if (f.bbi && (currentView === "table" || currentView === "tracks")) contentEl.appendChild(bbiBanner(f));
 
     if (pickedOf(f) && currentView === "table") contentEl.appendChild(pickedBanner(f));
     if (f.parsed.format === "vcf" && currentView === "table") contentEl.appendChild(vcfQuickBar(f));
@@ -11271,7 +11407,7 @@
     input.placeholder = "chr1:12345 or chr1:1k-5k";
     input.title = "Jump to coordinate (chr1:12345) or filter range (chr1:1000-5000). Empty it and press Enter to see every row";
     input.setAttribute("aria-label", "Go to a place or region");
-    var shownRegion = f.bam && f.bam.region ? f.bam.region.label : f.tabix && f.tabix.region ? f.tabix.region.label : activeRegionFilter() ? regionFilter.text : "";
+    var shownRegion = f.bam && f.bam.region ? f.bam.region.label : f.tabix && f.tabix.region ? f.tabix.region.label : f.bbi && f.bbi.region ? f.bbi.region.label : activeRegionFilter() ? regionFilter.text : "";
     input.value = shownRegion;
     input.style.cssText = "font-family:var(--vw-mono);font-size:12px;padding:3px 8px;border-radius:5px;border:1px solid var(--vw-border);background:var(--vw-tab-bg);color:var(--vw-text);outline:none;width:170px;";
     input.addEventListener("keydown", function(e) {
@@ -11280,10 +11416,11 @@
         if (!val) { // cleared: every row again
           if (f.bam && f.bam.region) backToBamStart(f);
           else if (f.tabix && f.tabix.region) backToTabixStart(f);
+          else if (f.bbi && f.bbi.region) backToBbiStart(f);
           else if (activeRegionFilter()) { delete colFilters[regionFilter.col]; regionFilter = null; currentPage = 0; renderView(); }
           return;
         }
-        var names = f.bam ? f.bam.head.refs.map(function(r) { return r.name; }) : f.tabix ? f.tabix.index.names : sequenceNames(f);
+        var names = f.bam ? f.bam.head.refs.map(function(r) { return r.name; }) : f.tabix ? f.tabix.index.names : f.bbi ? f.bbi.reader.chroms.map(function(c) { return c.name; }) : sequenceNames(f);
         var place = core.parseRegion(val, names);
         if (!place) { showToast("Use chr1:12345 or chr1:1000-5000"); return; }
         if (names.length && names.indexOf(place.name) === -1) { showToast("This file has no sequence named " + place.name); return; }
@@ -11291,6 +11428,8 @@
         if (f.bam && f.bam.index) { showBamRegion(f, place); return; }
         // A bgzipped file with its tabix or CSI index: the same
         if (f.tabix) { showTabixRegion(f, place); return; }
+        // A bigWig or bigBed: its own index
+        if (f.bbi) { showBbiRegion(f, place); return; }
         var posMatch = place.start !== null && place.end === null;
         // Find chrom and position columns
         var chromCol = -1, posCol = -1;

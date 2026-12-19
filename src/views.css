@@ -310,3 +310,4 @@ th.vw-sample-col { font-style: italic; }
 .vw-compare-charts { margin-top: 10px; }
 .vw-compare-chart { color: var(--vw-text-dim); }
 .vw-compare-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 0; margin: 6px 0 0; font-size: 12px; color: var(--vw-text); }
+.vw-bbi-region { font-family: var(--vw-mono); font-size: 12px; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--vw-border); background: var(--vw-tab-bg); color: var(--vw-text); width: 200px; }
