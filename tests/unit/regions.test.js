@@ -36,3 +36,20 @@ test("a row's place, 1-based with both ends included", () => {
   assert.equal(core.rowSpan("sam", ["r", 4, "*", 0, 0, "*"]), null);
   assert.equal(core.rowSpan("csv", ["chr1", 5]), null);
 });
+
+test("1.005k is 1005, and a range ending before 1 is none", () => {
+  assert.deepStrictEqual(core.parseRegion("chr1:1.005k"), { name: "chr1", start: 1005, end: null });
+  assert.strictEqual(core.parseRegion("chr1:0-0"), null);
+});
+
+test("record counts: SAM headers and a headerless GFF's first row", () => {
+  const sam = core.recordCounter("sam");
+  sam.add("@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:100\nr1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\n");
+  assert.strictEqual(sam.end(), 1);
+  const gff = core.recordCounter("gff");
+  gff.add("chr1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\nchr1\t.\tgene\t200\t300\t.\t+\t.\tID=g2\n");
+  assert.strictEqual(gff.end(), 2);
+  const bed = core.recordCounter("bed");
+  bed.add("browser position chr1:1-100\nbrowser1\t1\t10\n");
+  assert.strictEqual(bed.end(), 1);
+});

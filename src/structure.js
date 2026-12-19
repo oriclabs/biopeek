@@ -53,13 +53,23 @@
   function parsePdb(text) {
     var res = new Residues(), info = { format: "pdb", id: "", title: "", method: "", resolution: null, predicted: "", skipped: 0 };
     var ranges = [], model = 1, seenModel = false, title = [], lines = text.split("\n"), num = function(l, a, b) { return parseFloat(l.substring(a, b)); };
+    var badLines = 0;
     for (var i = 0; i < lines.length; i++) {
       var l = lines[i], rec = l.substring(0, 6);
       if (rec === "ATOM  " || rec === "HETATM") {
+        // Fixed columns: coordinates in 31-38, 39-46 and 47-54 (and
+        // occupancy and B-factor, when given, in 55-60 and 61-66) are each a
+        // whole number. A value across two fields means the columns moved.
+        if (!pdbFieldsInPlace(l)) badLines++;
         var ok = l.length >= 54 && res.atom(model, l.charAt(21).trim(), parseInt(l.substring(22, 26), 10), l.charAt(26).trim(), l.substring(17, 20).trim(), rec === "HETATM",
           l.substring(12, 16).trim(), l.charAt(16).trim(), num(l, 30, 38), num(l, 38, 46), num(l, 46, 54), num(l, 54, 60), num(l, 60, 66));
         if (!ok) info.skipped++;
-      } else if (rec === "MODEL ") { model = parseInt(l.substring(6), 10) || (seenModel ? model + 1 : 1); seenModel = true; }
+      } else if (rec === "MODEL ") {
+        // MODEL 0 is a model like any other; a number left out counts on
+        var given = parseInt(l.substring(6), 10);
+        model = isNaN(given) ? (seenModel ? model + 1 : 1) : given;
+        seenModel = true;
+      }
       else if (rec === "HEADER") info.id = l.substring(62, 66).trim();
       else if (rec === "TITLE ") title.push(l.substring(10, 80).trim());
       else if (rec === "EXPDTA") info.method = (info.method + " " + l.substring(10, 79).trim()).trim();
@@ -72,7 +82,19 @@
     }
     info.title = title.join(" ").replace(/\s+/g, " ");
     if (/ALPHAFOLD/i.test(info.title)) info.predicted = "pLDDT";
+    if (badLines) {
+      (info.problems = info.problems || []).push(badLines.toLocaleString("en-US") + " ATOM/HETATM lines have values outside their columns (coordinates are read from columns 31-54): the file is not laid out as PDB says, so the positions read are wrong. Fix the file to see its atoms as they are.");
+      info.misaligned = true;
+    }
     return finish(res, info, ranges);
+  }
+
+  var PDB_NUMBER = /^ *[+-]?(\d+\.?\d*|\.\d+) *$/;
+  function pdbFieldsInPlace(l) {
+    if (l.length < 54) return false;
+    for (var k = 0; k < 3; k++) if (!PDB_NUMBER.test(l.substring(30 + 8 * k, 38 + 8 * k))) return false;
+    var occ = l.substring(54, 60), b = l.substring(60, 66);
+    return (!occ.trim() || PDB_NUMBER.test(occ)) && (!b.trim() || PDB_NUMBER.test(b));
   }
 
   // ── mmCIF ───────────────────────────────────────────────────────
@@ -115,7 +137,9 @@
     var res = new Residues(), info = { format: "cif", id: "", title: "", method: "", resolution: null, predicted: "", skipped: 0 };
     var one = {}, ranges = [], w = cifWords(text), word = w.next(), blocks = 0;
     var tag = function(x) { return x !== null && !w.quoted && x.charAt(0) === "_"; };
-    var reserved = function(x) { return !w.quoted && /^(loop_|data_|save_|stop_|global_)/i.test(x); };
+    // CIF's reserved words: loop_, stop_ and global_ alone; data_ and save_
+    // start a name (loop_1 or data_set are values)
+    var reserved = function(x) { return !w.quoted && /^(loop_|stop_|global_)$|^(data_|save_)/i.test(x); };
     var WANTED = /^_(struct_conf|struct_sheet_range|exptl|ma_qa_metric|struct|refine|em_3d_reconstruction|entry)\./i;
     while (word !== null) {
       if (!w.quoted && /^data_/i.test(word)) {
@@ -143,6 +167,13 @@
             " values for its " + cols.length + " columns, which do not fill whole rows: some rows are missing a value (an empty one is written . or ?), so the columns after it are shifted." +
             (atoms ? " Fix the file to see its atoms as they are." : ""));
           if (atoms) info.misaligned = true;
+        } else if (atoms && info.badAtomRows) {
+          // Rows short by whole rows in all fill them exactly, but their
+          // values are out of place: an atom row whose group is not ATOM or
+          // HETATM, or whose coordinates are not numbers, says so.
+          (info.problems = info.problems || []).push("The atom list has " + info.badAtomRows.toLocaleString("en-US") +
+            " rows whose values are out of place (a group other than ATOM or HETATM, or coordinates that are not numbers): some rows are missing a value (an empty one is written . or ?). Fix the file to see its atoms as they are.");
+          info.misaligned = true;
         }
       } else if (tag(word)) {
         var name = word.toLowerCase(), v = w.next();
@@ -179,8 +210,14 @@
     var atom = c("label_atom_id", "auth_atom_id"), group = c("group_pdb"), alt = c("label_alt_id"), model = c("pdbx_pdb_model_num");
     var x = c("cartn_x"), y = c("cartn_y"), z = c("cartn_z"), occ = c("occupancy"), b = c("b_iso_or_equiv");
     var get = function(row, k) { return k === -1 ? "" : row[k]; };
+    var number = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
     return function(row) {
-      var ok = res.atom(parseInt(get(row, model), 10) || 1, get(row, chain), parseInt(get(row, num), 10), get(row, ins), get(row, name), get(row, group) === "HETATM",
+      var g = get(row, group);
+      if ((group !== -1 && g !== "ATOM" && g !== "HETATM") || [x, y, z].some(function(k) { return k !== -1 && !number.test(row[k]); })) {
+        info.badAtomRows = (info.badAtomRows || 0) + 1;
+      }
+      var m = parseInt(get(row, model), 10);
+      var ok = res.atom(isNaN(m) ? 1 : m, get(row, chain), parseInt(get(row, num), 10), get(row, ins), get(row, name), get(row, group) === "HETATM",
         get(row, atom), get(row, alt), parseFloat(get(row, x)), parseFloat(get(row, y)), parseFloat(get(row, z)), parseFloat(get(row, occ)), parseFloat(get(row, b)));
       if (!ok) info.skipped++;
     };

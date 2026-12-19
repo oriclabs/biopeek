@@ -1,5 +1,29 @@
 # BioPeek — Changelog
 
+## Unreleased
+
+### Fixed
+- **Stats are checked against Biopython, pandas and the format specifications.** `scripts/check-stats.mjs` opens files in the viewer and compares every figure of the Stats view with `scripts/reference-stats.py`; the test fixtures' figures are kept in `tests/reference/fixtures.json` (with the tool versions and each file's checksum) and checked on every test run. On the test fixtures, the sample files and 39 real files (ClinVar's 1.9 GB VCF among them) every figure now agrees.
+- **Compute Full-File Stats updates the summary figures too** (sequences, total length, N50, GC, reads, regions, features, rows and so on), and Save and Copy give them. Only the charts changed; the figures above them stayed those of the preview.
+- **A preview no longer passes a cut record off as whole.** It ends at the last whole record; a FASTA file whose first sequence is longer than the preview (a chromosome) says its length and GC are of the loaded part.
+- **The loaded count of a large file is a card of its own** ("Records loaded: 12,625 of 4,621,994"). It replaced another figure, such as a VCF's No-variant records.
+- **FASTQ quality:** "Q30 bases" is the share of bases at Q30 or more, as FastQC, seqkit and Illumina count it, and the QC verdict uses it; "Q30+ reads" counts reads by their exact mean, not one rounded to a decimal first. A blank line no longer shifts every read after it, and reads whose quality line is of another length than their sequence are counted in the warning.
+- **The standard deviation is exact for values far from zero** (the NIST accuracy data sets gave 0), and the column table says it is the population SD.
+- **Histogram axes** end at the lowest and highest value, with enough decimals to tell bins apart; a column of one value shows one bar labelled with it.
+- **Charts along chromosomes** put VCF, GFF and SAM positions in the same bins as the Tracks view, and a VCF's charts count variants only, as its summary does. Per-base quality covers every loaded read and reads longer than 150 bases, and its scale goes past Q41.
+- **GenBank and EMBL:** a record's length is its sequence's when the LOCUS or ID line says otherwise (with a warning), and protein translations are protein sequences.
+- **Structures:** a PDB file whose values sit outside their columns, and an mmCIF atom list whose rows are short by whole rows, are reported instead of drawn wrong; MODEL 0 stays model 0; CIF values such as loop_1 are values.
+- **Tables:** comment lines before a header are passed over, a UTF-8 byte order mark is not part of the first column's name, a BED score is a number, NA or . in a number column stays as written (it showed NaN, and a blank 0), and RNA's U counts in GC.
+- **Saved files follow the table's sort**, CSV column names with commas are quoted, and Excel's column stats follow moved columns.
+- **The Reverse Complement FASTA export** writes the sequences (it wrote the descriptions), and BLAST is offered for protein sequences too.
+- **No freezes:** a search for an empty match (`()` or `.*`), a motif found millions of times, and a scatter axis of one value no longer hang the page.
+- **Values from a file are always shown as text**, never read as page markup, in the table, colours, console and charts.
+- **Closing a tab** keeps the other tabs' sort, hidden columns and stars; Ctrl+G opens Go to row once and goes to the row's page; Ctrl+Shift+G reaches the coordinate box; two quick view switches draw once.
+- **A file loaded from a link** is no longer marked as partly loaded, and a read of the whole file that fails leaves the preview with a message.
+- **Small numbers are shown in full in the table.** A p-value of 0.000012345 showed as 0, as numbers were cut to three decimals. The 1,234 button now turns separators off and on (it did nothing), and conditional formatting compares a cell's value, not its text (1,234 was read as 1).
+- **The BioLang console** loads every table, values as they are; columns of the same name are named as R names them (b, b.1); code made from the view keeps columns named r; and a console opened while another tab's was loading gets its own file.
+- **Questions and messages use BioPeek's own dialogs**, not the browser's boxes.
+
 ## v1.5.0
 
 ### Fixed

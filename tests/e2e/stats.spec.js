@@ -87,7 +87,8 @@ test.describe('Statistics view tests', () => {
     await switchView(page, 'stats');
     const card = page.locator('.vw-column-stats');
     await expect(card).toContainText('Column stats — 5 total rows');
-    await expect(card).toContainText('All values are exact');
+    await expect(card).toContainText('Worked out from every row of the file');
+    await expect(card).toContainText('population SD');
     // expression: 8.5, 12.3, 3.2, 6.7, 25.1 → min 3.2, max 25.1, median 8.5
     const row = card.locator('tr', { hasText: 'expression' });
     await expect(row.locator('td')).toHaveText(['expression', 'num', '5', '5', '3.200', '25.1', '11.2', '8.500', '7.562']);
@@ -164,7 +165,7 @@ test.describe('Full-file stats after loading every record', () => {
     await expect(page.getByText('id Distribution (10,000 rows sampled evenly)')).toBeVisible();
     // ids run 0..29,999; the top of the axis must be near the end, not ~9,999.
     const labels = await page.locator('svg text').allTextContents();
-    const top = Math.max(...labels.map(Number).filter((n) => Number.isFinite(n)));
+    const top = Math.max(...labels.map((t) => Number(t.replace(/,/g, ''))).filter((n) => Number.isFinite(n)));
     expect(top).toBeGreaterThan(25000);
   });
 

@@ -1,0 +1,335 @@
+{
+  "_reference": {
+    "python": "3.13.14",
+    "biopython": "1.87",
+    "pandas": "3.0.5"
+  },
+  "excel-genes.csv": {
+    "kind": "csv",
+    "figures": {
+      "Rows": 4,
+      "Columns": 5,
+      "start (mean)": 85058250,
+      "expression (mean)": 6.125
+    },
+    "also": {},
+    "sha256": "de2221549e673efecddb4de0ecfcf47ac1e72baf72d9167bfb10070256221593"
+  },
+  "markup-in-values.sam": {
+    "kind": "sam",
+    "figures": {
+      "Alignments": 2,
+      "Mapped": 2,
+      "Unmapped": 0,
+      "Paired": 0,
+      "Map rate": 100,
+      "Header lines": 2
+    },
+    "also": {
+      "samtools flagstat: secondary": 0,
+      "samtools flagstat: supplementary": 0,
+      "samtools flagstat: primary": 2
+    },
+    "sha256": "e56910c97ba4c6f2b19ee35536463a172473063118c705face5e66a48cba9294"
+  },
+  "markup-in-values.vcf": {
+    "kind": "vcf",
+    "figures": {
+      "Variants": 2,
+      "SNPs": 0,
+      "Indels": 0,
+      "Other": 2,
+      "Ti/Tv ratio": "N/A",
+      "Meta lines": 1,
+      "Chromosomes": 2
+    },
+    "also": {
+      "bcftools stats 'number of SNPs:' (SNP alleles)": 0,
+      "bcftools stats 'number of indels:' (indel alleles)": 0
+    },
+    "sha256": "84a63c78b02e7b6aa5cd19fc60568f1fc3b3d6994a587f6d1e519ede49bf7b95"
+  },
+  "protein.faa": {
+    "kind": "fasta",
+    "figures": {
+      "Sequences": 3,
+      "Total residues": 400,
+      "Avg length": 133.33333333333334,
+      "Min length": 111,
+      "Max length": 147,
+      "Type": "Protein",
+      "Top residues": "L 14.0%, A 11.5%, V 9.3%, G 8.0%, K 6.0%"
+    },
+    "also": {},
+    "sha256": "8304f6022a1d9a72a7744d99fc50d8ee16bfb6bd3b1c7f7de29199e7ec7fb60f"
+  },
+  "rc.fasta": {
+    "kind": "fasta",
+    "figures": {
+      "Sequences": 2,
+      "Total bp": 19,
+      "Avg length": 9.5,
+      "Min length": 5,
+      "Max length": 14,
+      "N50": 14,
+      "GC %": 41.1764705882353
+    },
+    "also": {
+      "GC % (Biopython gc_fraction, ambiguous='remove')": 43.75,
+      "GC % (seqkit: G+C over all letters)": 36.84
+    },
+    "sha256": "f2ad910420e97c8d8f4c565b8999f214ef7553c84ecea33594c8c6dcd85b97bd"
+  },
+  "sample.bed": {
+    "kind": "bed",
+    "figures": {
+      "Regions": 5,
+      "Total bp covered": 19500,
+      "Avg region size": 3900,
+      "Chromosomes": 3
+    },
+    "also": {
+      "Sum of region lengths (overlaps twice)": 19500
+    },
+    "sha256": "6e11bff5b958199d836332ccc98d4314cb3859aa97884724fc3f80fb892e4ba7"
+  },
+  "sample.bedgraph": {
+    "kind": "bedgraph",
+    "figures": {
+      "Intervals": 5,
+      "Total bp covered": 4200,
+      "Mean value": 5.654761904761905,
+      "Min value": -1.5,
+      "Max value": 10,
+      "Chromosomes": 3
+    },
+    "also": {
+      "Mean of interval values (unweighted)": 3
+    },
+    "sha256": "68dbd9f238cf5ee89b43c3d11ac620977af27e605cb28d331fec28b81b2e799f"
+  },
+  "sample.broadPeak": {
+    "kind": "broadpeak",
+    "figures": {
+      "Peaks": 2,
+      "Median width": 4500,
+      "Total bp covered": 9000,
+      "Mean signal": 14.25,
+      "Chromosomes": 2,
+      "q < 0.05": 1
+    },
+    "also": {},
+    "sha256": "7ea03dba5200db37ab6901073cd61188a8f58007d2fbae7f692c86ca8e48dba0"
+  },
+  "sample.csv": {
+    "kind": "csv",
+    "figures": {
+      "Rows": 5,
+      "Columns": 7,
+      "start (mean)": 51733062.8,
+      "end (mean)": 51803709.6,
+      "expression (mean)": 11.16,
+      "pvalue (mean)": 0.010822000000000002
+    },
+    "also": {},
+    "sha256": "5a46b0883f1618adc92edc21280c0f948437cc921360f83dd0f8eda8fe381d11"
+  },
+  "sample.csv.gz": {
+    "kind": "csv",
+    "figures": {
+      "Rows": 5,
+      "Columns": 7,
+      "start (mean)": 51733062.8,
+      "end (mean)": 51803709.6,
+      "expression (mean)": 11.16,
+      "pvalue (mean)": 0.010822000000000002
+    },
+    "also": {},
+    "sha256": "e8cd0a990323207a1f1f6d61c50d527fac2f83bb209703414e1b6da26b8e8aa9"
+  },
+  "sample.embl": {
+    "kind": "embl",
+    "figures": {
+      "Records": 1,
+      "Total length": 240,
+      "Features": 2,
+      "Genes": 1,
+      "CDS": 1,
+      "GC %": 47.083333333333336,
+      "Topology": "linear",
+      "Organism": "synthetic construct"
+    },
+    "also": {
+      "GC % (Biopython gc_fraction)": 47.08
+    },
+    "sha256": "2c6e321ae8857646bef3e09e7e6725ce497f54924480702306cca65d52164e84"
+  },
+  "sample.fasta": {
+    "kind": "fasta",
+    "figures": {
+      "Sequences": 3,
+      "Total bp": 36,
+      "Avg length": 12,
+      "Min length": 4,
+      "Max length": 16,
+      "N50": 16,
+      "GC %": 50
+    },
+    "also": {
+      "GC % (Biopython gc_fraction, ambiguous='remove')": 50,
+      "GC % (seqkit: G+C over all letters)": 50
+    },
+    "sha256": "21fb24501c3ef3632c52bb2ea5fc0b4759d9495437d190bce91ce0aeb88c81b4"
+  },
+  "sample.fastq": {
+    "kind": "fastq",
+    "figures": {
+      "Reads": 3,
+      "Total bp": 40,
+      "Avg length": 13.333333333333334,
+      "Min length": 8,
+      "Max length": 16,
+      "Mean quality": 37.666666666666664,
+      "Q30 bases": 100,
+      "Q30+ reads": 100
+    },
+    "also": {},
+    "sha256": "4e0bcce1292701574efba30a53957a7971e01a789d37a468310a3bdd3a2c5254"
+  },
+  "sample.gb": {
+    "kind": "genbank",
+    "figures": {
+      "Records": 1,
+      "Total length": 600,
+      "Features": 5,
+      "Genes": 1,
+      "CDS": 1,
+      "GC %": 48.666666666666664,
+      "Topology": "circular",
+      "Organism": "synthetic construct"
+    },
+    "also": {
+      "GC % (Biopython gc_fraction)": 48.67
+    },
+    "sha256": "882055270e34de732c504cb0757a660fb4f0aac3bcf508d714b47653461bd93b"
+  },
+  "sample.gff": {
+    "kind": "gff",
+    "figures": {
+      "Features": 5,
+      "Chromosomes": 2,
+      "gene": 2,
+      "mRNA": 1,
+      "exon": 1,
+      "CDS": 1
+    },
+    "also": {},
+    "sha256": "1e68a2ebd1212175c26b65c5dee7b90768a508165b28fb3eae9328517b56ee16"
+  },
+  "sample.gtf": {
+    "kind": "gtf",
+    "figures": {
+      "Features": 5,
+      "Chromosomes": 2,
+      "gene": 2,
+      "transcript": 1,
+      "exon": 1,
+      "CDS": 1
+    },
+    "also": {},
+    "sha256": "bf730989914bde6d8d7d99ccc7c7bffb8b210ca9fcdc3d6ec531e642d5038dde"
+  },
+  "sample.narrowPeak": {
+    "kind": "narrowpeak",
+    "figures": {
+      "Peaks": 4,
+      "Median width": 373,
+      "Total bp covered": 1896,
+      "Mean signal": 83.7,
+      "Chromosomes": 2,
+      "q < 0.05": 2
+    },
+    "also": {},
+    "sha256": "c8a1bfa306d93cbce4d0a8648aa1099d3f3c0e18c3e075dfa7dcd44f47a2ee74"
+  },
+  "sample.sam": {
+    "kind": "sam",
+    "figures": {
+      "Alignments": 5,
+      "Mapped": 4,
+      "Unmapped": 1,
+      "Paired": 2,
+      "Map rate": 80,
+      "Header lines": 3
+    },
+    "also": {
+      "samtools flagstat: secondary": 0,
+      "samtools flagstat: supplementary": 0,
+      "samtools flagstat: primary": 5
+    },
+    "sha256": "f4007b8f1f19dc1e4b6d5259ec264d5e93388ae1ef663dfd872f1215cb3a0b70"
+  },
+  "sample.tsv": {
+    "kind": "tsv",
+    "figures": {
+      "Rows": 5,
+      "Columns": 10,
+      "position (mean)": 27603.4,
+      "quality (mean)": 64.38,
+      "depth (mean)": 92.4,
+      "freq (mean)": 0.31
+    },
+    "also": {},
+    "sha256": "d190552f8b75d890731e28d7c491086c6e3835d8a63171c63af0ff3d215efd89"
+  },
+  "sample.vcf": {
+    "kind": "vcf",
+    "figures": {
+      "Variants": 5,
+      "SNPs": 5,
+      "Indels": 0,
+      "Other": 0,
+      "Ti/Tv ratio": 4,
+      "Meta lines": 3,
+      "Chromosomes": 3
+    },
+    "also": {
+      "bcftools stats 'number of SNPs:' (SNP alleles)": 5,
+      "bcftools stats 'number of indels:' (indel alleles)": 0
+    },
+    "sha256": "c36cfe6068e1f80f2731e3098e3c72be5b56500f0025855e06a921da0970ec17"
+  },
+  "sample_large.csv": {
+    "kind": "csv",
+    "figures": {
+      "Rows": 1000,
+      "Columns": 10,
+      "start (mean)": 100064893.528,
+      "end (mean)": 100115641.623,
+      "expression (mean)": 24.553330000000003,
+      "pvalue (mean)": 0.050428112,
+      "log2fc (mean)": -0.06811600000000001,
+      "padj (mean)": 0.07543158400000001
+    },
+    "also": {},
+    "sha256": "76cc1bb874ee3c4ddd0141987bbbc1bf3fb999ff940e661cbc601387d6db86a9"
+  },
+  "samples.vcf": {
+    "kind": "vcf",
+    "figures": {
+      "Variants": 4,
+      "SNPs": 4,
+      "Indels": 0,
+      "Other": 0,
+      "Ti/Tv ratio": 4,
+      "Meta lines": 5,
+      "Chromosomes": 2,
+      "Samples": 2
+    },
+    "also": {
+      "bcftools stats 'number of SNPs:' (SNP alleles)": 5,
+      "bcftools stats 'number of indels:' (indel alleles)": 0
+    },
+    "sha256": "bd14d7065d9ef4851598fca7dc61faa94c2ef38b74309b1e64fd26a814b291df"
+  }
+}

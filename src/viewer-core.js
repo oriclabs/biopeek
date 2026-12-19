@@ -60,7 +60,37 @@
   // "123abc" (which parseInt reads as 123) is not taken for one.
   function isCount(v) { return /^\d+$/.test(v || ""); }
 
+  // The length of a table's preamble: leading "#" comment lines that are
+  // not its header (they have another number of fields than the line after
+  // them), and blank lines among them. A header written "#tax_id<TAB>..."
+  // has as many fields as the rows, so it stays.
+  function tablePreamble(text) {
+    var at = 0, sawComment = false;
+    for (var guard = 0; guard < 200 && at < text.length; guard++) {
+      var nl = text.indexOf("\n", at), end = nl === -1 ? text.length : nl;
+      var line = text.substring(at, end).replace(/\r$/, "");
+      if (line.trim() === "") { if (!sawComment) break; at = end + 1; continue; }
+      if (line.charAt(0) !== "#") break;
+      // the next line that is not blank or a comment
+      var next = end + 1, nextLine = null;
+      while (next < text.length) {
+        var nn = text.indexOf("\n", next), ne = nn === -1 ? text.length : nn;
+        var l = text.substring(next, ne).replace(/\r$/, "");
+        if (l.trim() !== "" && l.charAt(0) !== "#") { nextLine = l; break; }
+        next = ne + 1;
+      }
+      if (nextLine === null) break;
+      var fields = function(l, sep) { return l.split(sep).length; };
+      var sep = nextLine.indexOf("\t") !== -1 ? "\t" : ",";
+      if (fields(line, sep) === fields(nextLine, sep) && fields(nextLine, sep) > 1) break; // the header
+      sawComment = true;
+      at = end + 1;
+    }
+    return sawComment ? at : 0;
+  }
+
   function detectFormat(name, text) {
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // a UTF-8 byte order mark
     var ext = (name.replace(/\.(gz|bgz)$/i, "").match(/\.([^.]+)$/) || [,"txt"])[1].toLowerCase();
     // A file named .csv or .tsv is a table: only a format's own header
     // (##fileformat, @HD, >, LOCUS ...) overrides that, not the shape of
@@ -125,6 +155,10 @@
     // If extension matches a known format, trust it (weaker signals)
     if (FORMAT_MAP[ext]) return ext;
 
+    // A table may open with comment lines about it
+    var skip = tablePreamble(head);
+    if (skip) { head = head.substring(skip); firstLine = head.split("\n")[0] || ""; }
+
     // CSV/TSV sniffing: three or more columns on the first line, or two
     // when at least two lines have the same two-or-more (gene,log2fc), so
     // a line of prose with one comma is not a table
@@ -159,8 +193,9 @@
       }
     }
 
-    if (result.format === "fastq") {
-      // FASTQ should have quality strings matching sequence length
+    if (result.format === "fastq" && !warnings.some(function(w) { return /quality line of another length/.test(w); })) {
+      // FASTQ should have quality strings matching sequence length (the
+      // reader counts every read; this is for rows from elsewhere)
       if (result.rows.length > 0) {
         var seq = String(result.rows[0][3] || "");
         var qual = String(result.rows[0][4] || "");
@@ -242,8 +277,8 @@
     function fastaGC(s) {
       var gc = 0, total = 0;
       for (var j = 0; j < s.length; j++) {
-        var ch = s.charCodeAt(j) | 32; // lowercase
-        if (ch === 97 || ch === 116 || ch === 99 || ch === 103) { total++; if (ch === 99 || ch === 103) gc++; }
+        var ch = s.charCodeAt(j) | 32; // lowercase; RNA's u counts with t
+        if (ch === 97 || ch === 116 || ch === 117 || ch === 99 || ch === 103) { total++; if (ch === 99 || ch === 103) gc++; }
       }
       return total > 0 ? Math.round(gc / total * 1000) / 10 : 0;
     }
@@ -314,10 +349,10 @@
     var lens = records.map(function(r) { return r.length; });
     var total = lens.reduce(function(a, b) { return a + b; }, 0);
     var sorted = lens.slice().sort(function(a, b) { return b - a; });
-    // Amino acid composition of first 10 sequences (sampled)
+    // Amino acid composition of every sequence
     var aaCounts = {};
     var sampleTotal = 0;
-    records.slice(0, 10).forEach(function(r) {
+    records.forEach(function(r) {
       for (var j = 0; j < r.sequence.length; j++) {
         var c = r.sequence.charAt(j).toUpperCase();
         if (/[A-Z]/.test(c)) {
@@ -611,6 +646,12 @@
     };
   }
 
+  // True when a VCF row has an ALT allele: a reference-only record (ALT
+  // "." or "*", as in gVCF and all-sites files) is not a variant.
+  function vcfHasAlt(r) {
+    return String(r[4]).split(",").some(function(a) { return a && a !== "." && a !== "*"; });
+  }
+
   function vcfVariantStats(rows) {
     var out = { snps: 0, indels: 0, other: 0, refOnly: 0, ti: 0, tv: 0 };
     rows.forEach(function(r) {
@@ -654,6 +695,270 @@
       total += ce - cs;
     });
     return total;
+  }
+
+  // Mean and population variance (divided by n) of numbers in memory: two
+  // passes with a correction term, so values far from zero keep their
+  // spread (the NIST StRD NumAcc data sets).
+  function meanAndVariance(nums) {
+    var n = nums.length;
+    if (!n) return { mean: NaN, variance: NaN };
+    var sum = 0;
+    for (var i = 0; i < n; i++) sum += nums[i];
+    var mean = sum / n, ss = 0, d = 0;
+    for (var k = 0; k < n; k++) { var dk = nums[k] - mean; ss += dk * dk; d += dk; }
+    return { mean: mean + d / n, variance: Math.max(0, (ss - d * d / n) / n) };
+  }
+
+  // The same, one value at a time (Welford), for a file read in pieces.
+  function runningMoments() {
+    var n = 0, mean = 0, m2 = 0;
+    return {
+      add: function(x) { n++; var delta = x - mean; mean += delta / n; m2 += delta * (x - mean); },
+      result: function() { return { n: n, mean: n ? mean : NaN, variance: n ? Math.max(0, m2 / n) : NaN }; }
+    };
+  }
+
+  // ── Whole-file summary ─────────────────────────────────────────
+  // The Stats view's summary figures for a file read piece by piece, with
+  // the same names and the same definitions as the stats of the loaded
+  // rows (fastaStats, proteinStats, the viewer's fastqStatsOf, bedStatsOf,
+  // bedSubtypeStatsOf, gffStatsOf, samStatsOf and csvStatsOf). Memory grows
+  // with the number of different lengths and chromosomes, not of records;
+  // the bases BED regions cover are merged as they come when the file is
+  // sorted, and kept (up to MAX_KEPT_INTERVALS) when it is not.
+  var MAX_KEPT_INTERVALS = 5e6;
+
+  function lengthCounts() {
+    var counts = new Map(), n = 0, total = 0, min = Infinity, max = -Infinity;
+    return {
+      add: function(len) {
+        counts.set(len, (counts.get(len) || 0) + 1);
+        n++; total += len;
+        if (len < min) min = len;
+        if (len > max) max = len;
+      },
+      n: function() { return n; },
+      total: function() { return total; },
+      min: function() { return n ? min : 0; },
+      max: function() { return n ? max : 0; },
+      // The longest length L with the lengths of at least L covering half the total
+      n50: function() {
+        var keys = Array.from(counts.keys()).sort(function(a, b) { return b - a; });
+        var cum = 0;
+        for (var i = 0; i < keys.length; i++) {
+          cum += keys[i] * counts.get(keys[i]);
+          if (cum >= total / 2) return keys[i];
+        }
+        return 0;
+      },
+      median: function() {
+        if (!n) return 0;
+        var keys = Array.from(counts.keys()).sort(function(a, b) { return a - b; });
+        function at(k) {
+          var seen = 0;
+          for (var i = 0; i < keys.length; i++) { seen += counts.get(keys[i]); if (seen > k) return keys[i]; }
+          return keys[keys.length - 1];
+        }
+        return n % 2 ? at((n - 1) / 2) : (at(n / 2 - 1) + at(n / 2)) / 2;
+      }
+    };
+  }
+
+  // Bases covered by intervals, overlaps once (as bedtools merge). Each
+  // chromosome keeps its merged runs as flat [start, end, ...]; a file in
+  // order merges as it comes, one out of order is sorted at the end.
+  function coveredBases() {
+    var chroms = new Map(), stored = 0, tooMany = false;
+    return {
+      add: function(c, s, e) {
+        if (tooMany || !isFinite(s) || !isFinite(e) || e <= s) return;
+        var ch = chroms.get(c);
+        if (!ch) chroms.set(c, ch = { runs: [], sorted: true });
+        var runs = ch.runs, last = runs.length - 2;
+        if (last >= 0 && s >= runs[last]) {
+          if (s <= runs[last + 1]) { if (e > runs[last + 1]) runs[last + 1] = e; return; }
+        } else if (last >= 0) {
+          ch.sorted = false;
+        }
+        if (++stored > MAX_KEPT_INTERVALS) { tooMany = true; return; }
+        runs.push(s, e);
+      },
+      // The bases, or null past MAX_KEPT_INTERVALS separate runs
+      result: function() {
+        if (tooMany) return null;
+        var total = 0;
+        chroms.forEach(function(ch) {
+          var runs = ch.runs, pairs = [];
+          if (!ch.sorted) {
+            for (var i = 0; i < runs.length; i += 2) pairs.push([runs[i], runs[i + 1]]);
+            pairs.sort(function(a, b) { return a[0] - b[0]; });
+          }
+          var n = ch.sorted ? runs.length / 2 : pairs.length;
+          var cs = -Infinity, ce = -Infinity;
+          for (var k = 0; k < n; k++) {
+            var s = ch.sorted ? runs[2 * k] : pairs[k][0], e = ch.sorted ? runs[2 * k + 1] : pairs[k][1];
+            if (s <= ce) { if (e > ce) ce = e; }
+            else { if (ce > cs) total += ce - cs; cs = s; ce = e; }
+          }
+          if (ce > cs) total += ce - cs;
+        });
+        return total;
+      }
+    };
+  }
+
+  function wholeFileSummary(parsed) {
+    var fmt = parsed.format, sub = parsed.subtype && parsed.subtype !== "bed" ? parsed.subtype : null;
+    var protein = parsed.seqType === "protein";
+    var lengths = lengthCounts(), widths = lengthCounts(), covered = coveredBases();
+    var chroms = new Set(), types = {}, residues = {};
+    var gc = 0, notN = 0, letters = 0, seqOpen = false, seqLen = 0;
+    var q = { means: 0, meanSum: 0, q30Reads: 0, bases: 0, q30: 0 };
+    var rows = 0, mapped = 0, paired = 0, sumWidth = 0;
+    var value = { len: 0, weighted: 0, min: Infinity, max: -Infinity }, signal = { n: 0, sum: 0 }, withQ = 0, qBelow = 0;
+    var means = (parsed.columns || []).map(function(col, ci) {
+      return (parsed.colTypes || [])[ci] === "num" ? { sum: 0, n: 0 } : null;
+    });
+
+    function endSequence() {
+      if (seqOpen) lengths.add(seqLen);
+      seqOpen = false; seqLen = 0;
+    }
+    return {
+      // A FASTA line, header or sequence.
+      fastaLine: function(line) {
+        if (line.charAt(0) === ">") { endSequence(); seqOpen = true; return; }
+        seqOpen = true;
+        seqLen += line.length;
+        for (var i = 0; i < line.length; i++) {
+          var c = line.charCodeAt(i) & ~32; // upper case
+          if (protein) {
+            if (c >= 65 && c <= 90) { var a = String.fromCharCode(c); residues[a] = (residues[a] || 0) + 1; letters++; }
+          } else {
+            if (c === 71 || c === 67) gc++;
+            if (c !== 78) notN++;
+          }
+        }
+      },
+      // A FASTQ read: its sequence length and quality line.
+      fastqRead: function(len, qual) {
+        lengths.add(len);
+        if (!qual.length) return;
+        var sum = 0, n30 = 0;
+        for (var i = 0; i < qual.length; i++) { var v = qual.charCodeAt(i) - 33; sum += v; if (v >= 30) n30++; }
+        var mean = sum / qual.length;
+        q.means++; q.meanSum += mean; if (mean >= 30) q.q30Reads++;
+        q.bases += qual.length; q.q30 += n30;
+      },
+      // A parsed row of a tabular format.
+      row: function(r) {
+        rows++;
+        if (fmt === "bed") {
+          chroms.add(r[0]);
+          var s = Number(r[1]), e = Number(r[2]);
+          covered.add(r[0], s, e);
+          sumWidth += e - s;
+          if (sub === "bedgraph") {
+            var v = Number(r[3]);
+            if (!isNaN(v)) { value.len += e - s; value.weighted += v * (e - s); if (v < value.min) value.min = v; if (v > value.max) value.max = v; }
+          } else if (sub) {
+            widths.add(e - s);
+            var sv = Number(r[6]);
+            if (!isNaN(sv)) { signal.n++; signal.sum += sv; }
+            var qv = Number(r[8]);
+            if (!isNaN(qv) && qv >= 0) { withQ++; if (qv > 1.30103) qBelow++; }
+          }
+        } else if (fmt === "gff") {
+          chroms.add(r[0]);
+          types[r[2]] = (types[r[2]] || 0) + 1;
+        } else if (fmt === "sam") {
+          if (!(r[1] & 4)) mapped++;
+          if (r[1] & 1) paired++;
+        } else if (fmt === "csv" || fmt === "tsv") {
+          for (var ci = 0; ci < means.length; ci++) {
+            if (!means[ci]) continue;
+            // A piece of the file may have guessed a column's type otherwise
+            var x = typeof r[ci] === "string" && r[ci] !== "" ? Number(r[ci]) : r[ci];
+            if (typeof x === "number" && !isNaN(x)) { means[ci].sum += x; means[ci].n++; }
+          }
+        }
+      },
+      // The figures, or null for a format without a summary here.
+      result: function() {
+        var total;
+        if (fmt === "fasta") {
+          endSequence();
+          var n = lengths.n();
+          if (!n) return {};
+          total = lengths.total();
+          var common = { "Avg length": Math.round(total / n), "Min length": lengths.min(), "Max length": lengths.max() };
+          if (protein) {
+            var top = Object.keys(residues).map(function(k) { return [k, residues[k]]; })
+              .sort(function(a, b) { return b[1] - a[1]; }).slice(0, 5)
+              .map(function(e) { return e[0] + " " + (e[1] / letters * 100).toFixed(1) + "%"; }).join(", ");
+            return Object.assign({ "Sequences": n, "Total residues": total }, common, { "Type": "Protein", "Top residues": top });
+          }
+          return Object.assign({ "Sequences": n, "Total bp": total }, common,
+            { "N50": lengths.n50(), "GC %": notN ? (gc / notN * 100).toFixed(1) + "%" : "N/A" });
+        }
+        if (fmt === "fastq") {
+          var reads = lengths.n();
+          total = lengths.total();
+          var pct = function(a, b) { return b ? (a / b * 100).toFixed(1) + "%" : "0%"; };
+          return {
+            "Reads": reads, "Total bp": total,
+            "Avg length": reads ? Math.round(total / reads) : 0,
+            "Min length": lengths.min(), "Max length": lengths.max(),
+            "Mean quality": q.means ? (q.meanSum / q.means).toFixed(1) : 0,
+            "Q30 bases": pct(q.q30, q.bases), "Q30+ reads": pct(q.q30Reads, q.means)
+          };
+        }
+        var bases = covered.result();
+        var coveredCard = bases === null ? "not counted (over " + MAX_KEPT_INTERVALS.toLocaleString("en-US") + " unsorted regions)" : bases;
+        if (fmt === "bed" && sub === "bedgraph") {
+          return {
+            "Intervals": rows, "Total bp covered": coveredCard,
+            "Mean value": value.len ? Number((value.weighted / value.len).toPrecision(4)) : 0,
+            "Min value": rows ? value.min : 0, "Max value": rows ? value.max : 0,
+            "Chromosomes": chroms.size
+          };
+        }
+        if (fmt === "bed" && sub) {
+          var peaks = {
+            "Peaks": rows, "Median width": Math.round(widths.median()), "Total bp covered": coveredCard,
+            "Mean signal": signal.n ? Number((signal.sum / signal.n).toPrecision(4)) : 0,
+            "Chromosomes": chroms.size
+          };
+          if (withQ) peaks["q < 0.05"] = qBelow;
+          return peaks;
+        }
+        if (fmt === "bed") {
+          return {
+            "Regions": rows, "Total bp covered": coveredCard,
+            "Avg region size": rows ? Math.round(sumWidth / rows) : 0, "Chromosomes": chroms.size
+          };
+        }
+        if (fmt === "gff") {
+          var out = { "Features": rows, "Chromosomes": chroms.size };
+          Object.keys(types).map(function(k) { return [k, types[k]]; }).sort(function(a, b) { return b[1] - a[1]; })
+            .slice(0, 5).forEach(function(t) { out[t[0]] = t[1]; });
+          return out;
+        }
+        if (fmt === "sam") {
+          return {
+            "Alignments": rows, "Mapped": mapped, "Unmapped": rows - mapped, "Paired": paired,
+            "Map rate": rows ? (mapped / rows * 100).toFixed(1) + "%" : "0%"
+          };
+        }
+        if (fmt === "csv" || fmt === "tsv") {
+          var t = { "Rows": rows, "Columns": (parsed.columns || []).length };
+          means.forEach(function(m, ci) { if (m && m.n) t[parsed.columns[ci] + " (mean)"] = (m.sum / m.n).toFixed(2); });
+          return t;
+        }
+        return null;
+      }
+    };
   }
 
   // Counts different values, whatever their length: a number when exact, or
@@ -714,12 +1019,17 @@
     var m = t.match(/^(.+):(\d[\d,]*(?:\.\d+)?[kmKM]?)(?:\s*(?:-|\u2013|\.\.)\s*(\d[\d,]*(?:\.\d+)?[kmKM]?))?$/);
     var place = function(v) {
       var u = v.match(/^([\d,.]+)([kmKM]?)$/), n = Number(u[1].replace(/,/g, ""));
-      if (u[2]) n *= u[2].toLowerCase() === "k" ? 1e3 : 1e6;
+      if (u[2]) {
+        // 1.005k is 1005: the product is rounded when it is that close
+        n *= u[2].toLowerCase() === "k" ? 1e3 : 1e6;
+        if (Math.abs(n - Math.round(n)) < 1e-6) n = Math.round(n);
+      }
       return isFinite(n) && n === Math.floor(n) ? n : NaN;
     };
     if (!m) return /\s/.test(t) || /:/.test(t) ? null : { name: t, start: null, end: null };
     var start = place(m[2]), end = m[3] === undefined ? null : place(m[3]);
-    if (isNaN(start) || (end !== null && (isNaN(end) || end < start))) return null;
+    // Positions are 1-based: a range that ends before 1 (chr1:0-0) is none
+    if (isNaN(start) || (end !== null && (isNaN(end) || end < start || end < 1))) return null;
     var name = m[1].trim();
     return { name: (names && matchSequenceName(name, names)) || name, start: Math.max(1, start), end: end };
   }
@@ -839,11 +1149,27 @@
     return isFinite(n) ? String(n) : "nil";
   }
 
+  // Column names made different as R's make.unique does: a second "b" is
+  // "b.1", a third "b.2", skipping names already taken. (A table literal
+  // keeps one column per name, so a repeated one was lost.)
+  function uniqueNames(columns) {
+    var taken = new Set(columns.map(String)), seen = new Set();
+    return columns.map(function(c) {
+      c = String(c);
+      if (!seen.has(c)) { seen.add(c); return c; }
+      for (var k = 1; ; k++) {
+        var n = c + "." + k;
+        if (!taken.has(n)) { taken.add(n); seen.add(n); return n; }
+      }
+    });
+  }
+
   // `let name = table({...})` for the first maxRows rows: every value as it
   // is in the file (no cut text, no 0 for a missing number).
   function bioLangTable(name, columns, colTypes, rows, maxRows) {
     var count = Math.min(rows.length, maxRows);
-    var parts = columns.map(function(col, ci) {
+    var names = uniqueNames(columns);
+    var parts = names.map(function(col, ci) {
       var number = colTypes[ci] === "num";
       var values = new Array(count);
       for (var ri = 0; ri < count; ri++) {
@@ -899,13 +1225,35 @@
     return null;
   }
 
-  function blValues(values) {
+  // A filter's values as BioLang: numbers for a number column, text for
+  // any other (a gene named "12" stays "12").
+  function blValues(values, numeric) {
     var nums = [], texts = [];
     values.forEach(function(v) {
       var s = String(v);
-      if (s !== "" && String(Number(s)) === s) nums.push(s); else texts.push(blString(s));
+      if (numeric && s !== "" && String(Number(s)) === s) nums.push(s); else texts.push(blString(s));
     });
     return { nums: nums, texts: texts };
+  }
+
+  // An expression of the record r, for another name: r outside quoted text
+  // and not after a dot (columns named "r" or "gene r" keep their names).
+  function blRename(expr, name) {
+    var out = "", inText = false;
+    for (var i = 0; i < expr.length; i++) {
+      var c = expr.charAt(i);
+      if (inText) {
+        out += c;
+        if (c === "\\") { out += expr.charAt(++i); continue; }
+        if (c === '"') inText = false;
+        continue;
+      }
+      if (c === '"') { inText = true; out += c; continue; }
+      // r itself, not a field r (x.r) or part of a longer name
+      if (c === "r" && !/[\w$.]/.test(expr.charAt(i - 1) || "") && !/[\w$]/.test(expr.charAt(i + 1) || "")) { out += name; continue; }
+      out += c;
+    }
+    return out;
   }
 
   // { code, notes }: BioLang that reads the file and keeps, in order, the
@@ -926,7 +1274,7 @@
     (view.filters || []).forEach(function(fl) {
       var e = col(fl.col, "a filter");
       if (e === null) return;
-      var v = blValues(fl.values);
+      var v = blValues(fl.values, (view.colTypes || [])[fl.col] === "num");
       var tests = [];
       if (v.nums.length) tests.push("[" + v.nums.join(", ") + "] |> contains(" + e + ")");
       if (v.texts.length) tests.push("[" + v.texts.join(", ") + "] |> contains(" + e + ")");
@@ -957,7 +1305,7 @@
     if (keys.length) {
       var cmp = "0";
       for (var i = keys.length - 1; i >= 0; i--) {
-        var a = keys[i].e.replace(/\br\b/g, "a"), b = keys[i].e.replace(/\br\b/g, "b");
+        var a = blRename(keys[i].e, "a"), b = blRename(keys[i].e, "b");
         var one = keys[i].asc ? "order(" + a + ", " + b + ")" : "order(" + b + ", " + a + ")";
         cmp = i === keys.length - 1 ? one : "if " + one + " != 0 { " + one + " } else { " + cmp + " }";
       }
@@ -1071,6 +1419,12 @@
   // start at a record, as a file does).
   function wholeRecordsEnd(text, format) {
     var end = text.lastIndexOf("\n") + 1;
+    if (format === "fasta") {
+      // The last record may go on past the text: end before its header,
+      // unless it is the only one (see fastaCutRecord).
+      var last = text.lastIndexOf("\n>", end - 1);
+      return last > 0 ? last + 1 : end;
+    }
     if (format !== "fastq") return end;
     var lines = 0, cut = 0, i = -1;
     while ((i = text.indexOf("\n", i + 1)) !== -1) {
@@ -1078,6 +1432,13 @@
       if (lines % 4 === 0) cut = i + 1;
     }
     return cut;
+  }
+
+  // True when a FASTA preview (text that the file goes on after, cut by
+  // wholeRecordsEnd) holds one record only: that record is cut.
+  function fastaCutRecord(preview) {
+    var first = preview.indexOf(">");
+    return first !== -1 && preview.indexOf("\n>", first) === -1;
   }
 
   // Counts a file's records from pieces of its text, as they come; a line
@@ -1093,8 +1454,12 @@
         lineInRecord = (lineInRecord + 1) % 4;
         return;
       }
-      if (format === "bed" && /^(track|browser)\b/.test(l)) return;
-      if (l.charAt(0) === "#" || (!headerRow && count === 0 && /^[a-zA-Z]/.test(l) && format !== "bed")) {
+      if (format === "bed" && /^(track|browser)(\s|$)/.test(l)) return;
+      if (format === "sam" && l.charAt(0) === "@") return; // header lines
+      // Only a table has a header row of names; a GFF or VCF record may
+      // start with a letter (chr1)
+      var table = format === "csv" || format === "tsv" || format === "txt";
+      if (l.charAt(0) === "#" || (table && !headerRow && count === 0 && /^[a-zA-Z]/.test(l))) {
         if (!headerRow) headerRow = l;
       } else if (l.trim()) count++;
     }
@@ -1117,6 +1482,7 @@
     cigarSpan: cigarSpan,
     rowSpan: rowSpan,
     wholeRecordsEnd: wholeRecordsEnd,
+    fastaCutRecord: fastaCutRecord,
     recordCounter: recordCounter,
     ASSEMBLIES: ASSEMBLIES,
     assemblyFromName: assemblyFromName,
@@ -1126,14 +1492,20 @@
     filterView: filterView,
     sortView: sortView,
     bioLangFromView: bioLangFromView,
+    blRename: blRename,
     bioLangTable: bioLangTable,
     blString: blString,
+    uniqueNames: uniqueNames,
     distinctCounter: distinctCounter,
     vcfVariantStats: vcfVariantStats,
+    vcfHasAlt: vcfHasAlt,
     vcfSampleFields: vcfSampleFields,
     decodeGenotype: decodeGenotype,
     vcfSampleSummary: vcfSampleSummary,
     bedCoveredBases: bedCoveredBases,
+    wholeFileSummary: wholeFileSummary,
+    meanAndVariance: meanAndVariance,
+    runningMoments: runningMoments,
     proxyUrl: proxyUrl,
     linkCarriesQuery: linkCarriesQuery,
     expandIUPAC: expandIUPAC,
@@ -1142,6 +1514,7 @@
     safeMax: safeMax,
     detectFormatFromName: detectFormatFromName,
     detectFormat: detectFormat,
+    tablePreamble: tablePreamble,
     detectSeqType: detectSeqType,
     parseFasta: parseFasta,
     fastaStats: fastaStats,

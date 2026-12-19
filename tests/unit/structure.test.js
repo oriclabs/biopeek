@@ -152,3 +152,57 @@ ATOM N ALA A 1 10.0 20.0 30.0
   assert.equal(p.structure.misaligned, undefined);
   assert.deepEqual(p.warnings, []);
 });
+
+test("rows short by a whole row in all are out of place, and say so", () => {
+  // 8 columns; 8 rows each lacking z give 56 values, exactly 7 rows, so
+  // the count alone does not show the shift.
+  const head = `data_X
+loop_
+_atom_site.group_PDB
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+`;
+  const rows = [];
+  for (let k = 1; k <= 8; k++) rows.push(`ATOM CA ALA A ${k} ${10 + k}.0 20.0`); // z missing
+  const p = structure.parse("short-by-rows.cif", head + rows.join("\n") + "\n");
+  assert.equal(p.structure.misaligned, true);
+  assert.match(p.warnings.join(" "), /rows whose values are out of place/);
+});
+
+test("CIF values such as loop_1 and global_fold are values, not reserved words", () => {
+  // (data_ and save_ do start a name: an unquoted data_set opens a block)
+  const p = structure.parse("names.cif", `data_X
+_struct.title loop_1
+_exptl.method global_fold
+loop_
+_atom_site.group_PDB
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM N ALA A 1 10.0 20.0 30.0
+`);
+  assert.equal(p.structure.misaligned, undefined);
+  assert.equal(p.structure.title, "loop_1");
+  assert.equal(p.structure.method, "global_fold");
+});
+
+test("PDB lines whose values sit outside their columns say so, and have no 3D", () => {
+  // Coordinates two columns to the right of 31-54 (as in a hand-made file)
+  const moved = "ATOM      1  N   ALA A   1       10.000  20.000  30.000  1.00 20.00           N\n" +
+    "ATOM      2  CA  ALA A   1       11.400  20.000  30.000  1.00 20.00           C\n";
+  const p = structure.parse("moved.pdb", moved);
+  assert.equal(p.structure.misaligned, true);
+  assert.match(p.warnings.join(" "), /2 ATOM\/HETATM lines have values outside their columns/);
+  const ok = "ATOM      1  N   ALA A   1      10.000  20.000  30.000  1.00 20.00           N\n";
+  const q = structure.parse("ok.pdb", ok);
+  assert.equal(q.structure.misaligned, undefined);
+});

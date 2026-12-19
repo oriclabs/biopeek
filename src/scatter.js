@@ -545,7 +545,11 @@
 
     function ticks(lo, hi, most) {
       var raw = (hi - lo) / most, p = Math.pow(10, Math.floor(Math.log10(raw))), s = raw <= p ? p : raw <= 2 * p ? 2 * p : raw <= 5 * p ? 5 * p : 10 * p, out = [];
-      for (var t = Math.ceil(lo / s) * s; t <= hi; t += s) out.push(Math.abs(t) < s / 1e6 ? 0 : t);
+      // One range of no width (or of numbers past the float's steps) has
+      // one tick; steps are counted, not added, so the loop always ends.
+      if (!(s > 0) || !isFinite(s) || !isFinite(lo) || !isFinite(hi)) return isFinite(lo) ? [[lo, short(lo)]] : [];
+      var first = Math.ceil(lo / s), last = Math.floor(hi / s);
+      for (var k = first; k <= last && out.length < 1000; k++) { var t = k * s; out.push(Math.abs(t) < s / 1e6 ? 0 : t); }
       return out.map(function(t) {
         var a = Math.abs(t);
         // Positions: 50M, with as many digits as tell the steps apart

@@ -193,3 +193,25 @@ test("records are counted the same however the text is cut", () => {
   bed.add("track name=x\nbrowser position chr1:1-10\nchr1\t0\t5\r\nchr1\t5\t9");
   assert.strictEqual(bed.end(), 2);
 });
+
+test("a sort on a column named r keeps the column's name", () => {
+  const view = { format: "csv", columns: ["r", "gene r"], colTypes: ["num", "str"], rows: [], sort: [{ col: 0, asc: true }, { col: 1, asc: false }] };
+  const { code } = core.bioLangFromView(view);
+  assert.match(code, /order\(if a\.r == nil \{ "" \} else \{ a\.r \}, if b\.r == nil/);
+  assert.match(code, /b\["gene r"\]/);
+  assert.doesNotMatch(code, /a\.a\b|b\.b\b|gene b/);
+});
+
+test("a filter on a text column matches numbers as text", () => {
+  const view = { format: "csv", columns: ["gene", "count"], colTypes: ["str", "num"], rows: [], filters: [{ col: 0, values: ["12", "BRCA1"] }, { col: 1, values: ["12"] }] };
+  const { code } = core.bioLangFromView(view);
+  assert.match(code, /\["12", "BRCA1"\] \|> contains/);
+  assert.match(code, /\[12\] \|> contains/);
+});
+
+test("repeated column names are made different, as R's make.unique", () => {
+  assert.deepStrictEqual(core.uniqueNames(["b", "b.1", "b", "a", "b"]), ["b", "b.1", "b.2", "a", "b.3"]);
+  const code = core.bioLangTable("data", ["x", "x"], ["num", "num"], [[1, 2]], 1);
+  assert.match(code, /"x": \[1\]/);
+  assert.match(code, /"x\.1": \[2\]/);
+});
