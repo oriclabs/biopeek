@@ -1,4 +1,9 @@
 // @ts-check
+// Pictures of each view, compared with the ones in formats.spec.js-snapshots.
+// They are recorded on Windows and CI does not run them (it runs tests/e2e);
+// run them with `npx playwright test tests/visual`. After a change to the
+// look that is meant, record them again with --update-snapshots and look at
+// each picture before committing it.
 const { test, expect } = require('@playwright/test');
 const {
   openViewer,
