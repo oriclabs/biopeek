@@ -36,10 +36,12 @@
     sam:   { icon: "🗂️", color: "#fb923c" },
     genbank: { icon: "📜", color: "#4ade80" },
     structure: { icon: "🧊", color: "#2dd4bf" },
+    alignment: { icon: "🧩", color: "#f472b6" },
     txt:   { icon: "📄", color: "#94a3b8" }
   };
 
   // Stage 2: Content-based format detection (text files)
+  var ALIGNMENT_EXTS = { aln: 1, clustal: 1, clw: 1, clustalw: 1, sto: 1, sth: 1, stk: 1, stockholm: 1 };
   function detectFormatFromName(name) {
     // calls.vcf.gz and calls.vcf.bgz are both a VCF
     var ext = (name.replace(/\.(gz|bgz)$/i, "").match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
@@ -53,6 +55,7 @@
     if (ext === "sam") return "sam";
     if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") return "genbank";
     if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif") return "structure";
+    if (ALIGNMENT_EXTS[ext]) return "alignment";
     return null;
   }
 
@@ -103,6 +106,7 @@
     if (ext === "bedgraph" || ext === "bdg" || ext === "narrowpeak" || ext === "broadpeak") ext = "bed";
     if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") ext = "genbank";
     if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif") ext = "structure";
+    if (ALIGNMENT_EXTS[ext]) ext = "alignment";
 
     // Content sniff first (overrides wrong extensions)
     var head = text.substring(0, 2000);
@@ -117,6 +121,8 @@
     if (/^\s*(#[^\n]*\n\s*)*data_\S*\s/i.test(head) && /^_(atom_site|entry|audit_conform|struct|cell|exptl|citation|entity|ma_\w+|pdbx_\w+)\./m.test(head)) return "structure";
     if (head.indexOf("##fileformat=VCF") !== -1) return "vcf";
     if (head.indexOf("##gff-version") !== -1) return "gff";
+    // Clustal (and MUSCLE's and Kalign's Clustal output) and Stockholm
+    if (/^\s*(CLUSTAL|MUSCLE \(|PROBCONS|Kalign \(.*Clustal|# STOCKHOLM)/i.test(head)) return "alignment";
 
     // FASTA: starts with >
     if (firstLine.charAt(0) === ">" && /^>[^\t]+/.test(firstLine)) return "fasta";

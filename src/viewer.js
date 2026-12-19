@@ -28,6 +28,7 @@
   var Intersect = window.BioPeekIntersect; // intersect.js: what two files share
   var Bbi = window.BioPeekBbi; // bbi.js: bigWig and bigBed
   var Trace = window.BioPeekTrace; // trace.js: their chromatogram
+  var Msa = window.BioPeekMsa; // msa.js: multiple sequence alignments
   var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
   var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
   var Scatter = window.BioPeekScatter; // scatter.js
@@ -301,7 +302,7 @@
     fa: 1, fna: 1, faa: 1, fasta: 1, fq: 1, fastq: 1, ab1: 1, abi: 1, fsa: 1, bw: 1, bigwig: 1, bb: 1, bigbed: 1,
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
-    gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1,
+    gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1, aln: 1, clustal: 1, clw: 1, sto: 1, sth: 1, stk: 1, stockholm: 1, afa: 1, afasta: 1, fas: 1, mfa: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
     pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
   };
@@ -1275,6 +1276,7 @@
       case "sam":   result = parseSam(text); break;
       case "genbank": result = parseGenbank(text); break;
       case "structure": result = Structure.parse(name, text); break;
+      case "alignment": result = Msa.table(Msa.parse(text)); break;
       default:
         // Auto-detect delimiter for plain text files
         var body = text.substring(core.tablePreamble(text));
@@ -2644,6 +2646,7 @@
     document.getElementById("vw-view-structure").style.display = f.parsed.structure ? "" : "none";
     document.getElementById("vw-view-scatter").style.display = hasScatter(f) ? "" : "none";
     document.getElementById("vw-view-trace").style.display = f.parsed.abif ? "" : "none";
+    document.getElementById("vw-view-align").style.display = alignmentOf(f) ? "" : "none";
     document.getElementById("vw-view-compare").style.display = files.length >= 2 ? "" : "none";
 
     // Show diff button when 2+ same-format files are open
@@ -2775,6 +2778,32 @@
     });
   }
 
+  // ── Alignments ─────────────────────────────────────────────────
+  // A Clustal or Stockholm file, or a FASTA file whose sequences are aligned
+  // (two or more of one length, with gaps). Its alignment is made once.
+  function alignmentOf(f) {
+    var p = f.parsed;
+    if (p.msa) return p.msa;
+    if (p.format !== "fasta" || p._msaChecked) return p._msa || null;
+    p._msaChecked = true;
+    var s = p.columns.indexOf("sequence");
+    if (s === -1 || p.rows.length < 2 || p.rows.length > 100000) return null;
+    var seqs = p.rows.map(function(r) { return r[s]; });
+    if (!Msa.looksAligned(seqs)) return null;
+    p._msa = Msa.fromFasta(p.rows.map(function(r) { return String(r[0]); }), seqs);
+    return p._msa;
+  }
+  function renderAlignView(f) {
+    var a = alignmentOf(f);
+    if (f.truncated || f.parsed._streaming) {
+      var note = document.createElement("div");
+      note.className = "vw-msa-note";
+      note.textContent = "Only the loaded part of the file is drawn.";
+      contentEl.appendChild(note);
+    }
+    liveView = Msa.mount(contentEl, { msa: a, name: f.displayName || f.name, state: (f._align = f._align || {}), save: downloadBlob });
+  }
+
   // ── Scatter plot ───────────────────────────────────────────────
   // scatter.js draws two number columns of a CSV or TSV. The points selected
   // there are kept with the tab (f.picked) and narrow its table.
@@ -2845,7 +2874,7 @@
   function applyView(v) {
     currentView = v;
     document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.toggle("active", b.getAttribute("data-view") === v); });
-    searchInput.style.display = ["console", "tracks", "structure", "scatter", "trace", "compare"].indexOf(v) !== -1 ? "none" : "";
+    searchInput.style.display = ["console", "tracks", "structure", "scatter", "trace", "compare", "align"].indexOf(v) !== -1 ? "none" : "";
   }
   function syncModeButtons() {
     var tb = document.getElementById("vw-transpose-btn");
@@ -3118,6 +3147,10 @@
         case "structure": renderStructureView(f); break;
         case "scatter": renderScatterView(f); break;
         case "trace": renderTraceView(f); break;
+        case "align":
+          if (alignmentOf(f)) renderAlignView(f);
+          else { applyView("table"); renderTableView(f); }
+          break;
         case "compare":
           if (files.length >= 2) renderCompareView(f);
           else { applyView("table"); renderTableView(f); }
@@ -8912,6 +8945,13 @@
     } else if (targetFormat === "tsv") {
       lines.push(cols.join("\t"));
       rows.forEach(function(r) { lines.push(r.join("\t")); });
+    } else if (targetFormat === "fasta" && f.parsed.format === "alignment") {
+      // The aligned sequences, gaps kept: aligned FASTA
+      f.parsed.msa.names.forEach(function(n, i) {
+        var s = f.parsed.msa.seqs[i];
+        lines.push(">" + n);
+        for (var k = 0; k < s.length; k += 60) lines.push(s.substring(k, k + 60));
+      });
     } else if (targetFormat === "fasta" && f.parsed.format === "genbank") {
       (f.parsed.records || []).forEach(function(rec) {
         if (!rec.sequence) return;
@@ -10365,7 +10405,7 @@
   });
 
   // View mode buttons (with transition animation - Feature 9)
-  ["table", "stats", "raw", "console", "tracks", "structure", "scatter", "trace", "compare"].forEach(function(v) {
+  ["table", "stats", "raw", "console", "tracks", "structure", "scatter", "trace", "compare", "align"].forEach(function(v) {
     document.getElementById("vw-view-" + v).addEventListener("click", function() {
       if (currentView === v && !diffMode) return;
       applyView(v);
@@ -10530,7 +10570,7 @@
   // Number keys to switch views
   document.addEventListener("keydown", function(e) {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure", "7": "scatter", "8": "trace", "9": "compare" };
+    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure", "7": "scatter", "8": "trace", "9": "compare", "0": "align" };
     if (viewMap[e.key] && activeTab >= 0 && document.getElementById("vw-view-" + viewMap[e.key]).style.display !== "none") {
       var v = viewMap[e.key];
       if (currentView === v && !diffMode) return;
@@ -10759,6 +10799,7 @@
     if (f.parsed.format === "fasta" && f.parsed.seqType !== "protein") formats.push({ label: "Reverse complement FASTA", fmt: "convert:fasta-rc" });
     if (f.parsed.format === "genbank" && (f.parsed.records || []).some(function(r) { return r.sequence; })) formats.push({ label: "Sequence as FASTA", fmt: "convert:fasta" });
     if (f.parsed.format === "genbank") formats.push({ label: "Features as GFF3", fmt: "convert:gff" });
+    if (f.parsed.format === "alignment") formats.push({ label: "Alignment as FASTA (gaps kept)", fmt: "convert:fasta" });
 
     formats.forEach(function(item) {
       var btn = document.createElement("div");

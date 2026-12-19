@@ -69,6 +69,7 @@
   <a href="#scatter">Scatter plots</a>
   <a href="#plots">Volcano and Manhattan plots</a>
   <a href="#traces">Sanger traces</a>
+  <a href="#align">Alignments</a>
   <a href="#compare">Compare files</a>
   <a href="#annotations">Variant annotations</a>
   <a href="#views">Views</a>
@@ -103,6 +104,7 @@
         <tr><td><code>SAM</code></td><td>.sam</td><td>@HD/@SQ headers</td></tr>
         <tr><td><code>BAM</code></td><td>.bam, with or without its .bai index</td><td>The name, or BAM's own marker inside the file</td></tr>
         <tr><td><code>bigWig</code>, <code>bigBed</code></td><td>.bw, .bigWig, .bb, .bigBed</td><td>Their own marker at the start of the file</td></tr>
+        <tr><td><code>Clustal</code>, <code>Stockholm</code></td><td>.aln, .clustal, .sto, .sth, .stockholm</td><td>A CLUSTAL (or MUSCLE or Kalign) first line, or <code># STOCKHOLM</code>; a row per sequence, and the Align view</td></tr>
         <tr><td><code>GenBank / EMBL</code></td><td>.gb, .gbk, .gbff, .embl</td><td>A LOCUS line (GenBank) or ID line (EMBL); a row per feature, with a feature map in Stats</td></tr>
         <tr><td><code>PDB / mmCIF</code></td><td>.pdb, .ent, .cif, .mmcif</td><td>ATOM and HETATM lines, or a <code>data_</code> block with atoms</td></tr>
         <tr><td><code>CSV/TSV</code></td><td>.csv, .tsv</td><td>Comma or tab delimited</td></tr>
@@ -226,6 +228,24 @@
 </details>
 
 <!-- ════════════════════════════════════════════════════ -->
+<h2 id="align">Alignments</h2>
+
+<details open>
+  <summary>Clustal, Stockholm and aligned FASTA in the Align view</summary>
+  <div class="detail-body">
+    <p>A Clustal or Stockholm file, or a FASTA file whose sequences have gaps and one length, has an <strong>Align</strong> view (<span class="kbd">0</span>). The table has a row per sequence: its length without gaps, its gaps, and how much of it matches the consensus. Stats gives the alignment's figures, and for a Clustal file whether its conservation line agrees with BioPeek's.</p>
+    <ul>
+      <li><strong>The rows at the top</strong> stay in place: column numbers, a Stockholm file's <code>#=GC</code> lines (such as <code>SS_cons</code>), the <strong>consensus</strong> (the commonest residue in each column), the <strong>conservation</strong> (bar height is the share of sequences with the consensus residue; the mark is Clustal's: <code>*</code> the same residue in every sequence, <code>:</code> all in one of Clustal's strong groups, <code>.</code> all in one of its weak groups, none when a sequence has a gap) and a <strong>sequence logo</strong>.</li>
+      <li><strong>The logo</strong> stacks each column's residues by their share of the column's information content in bits, after Schneider and others (1986), with their correction for few sequences. Gaps are left out. <strong>Logo SVG</strong> saves the logo of the columns in view.</li>
+      <li><strong>Colours</strong>: Zappo, Taylor or percent identity for proteins, nucleotide colours for DNA and RNA, as Jalview draws them.</li>
+      <li><strong>Move</strong> with the scroll bars or the arrow keys (with Shift, ten at a time); <strong>+</strong> and <strong>&minus;</strong> zoom. Type a column number or a sequence name in the box to go there. Hover for a residue and its place in its own sequence; click a column for its residues, consensus, mark and bits.</li>
+      <li><strong>Export</strong> saves the alignment as aligned FASTA, gaps kept; <strong>Save PNG</strong> saves what is in view.</li>
+    </ul>
+    <p>The figures agree with Biopython's reading of the same files, and the conservation marks with the line Clustal itself wrote.</p>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
 <h2 id="traces">Sanger Traces</h2>
 
 <details open>
@@ -263,7 +283,7 @@
       <li><strong>Stats</strong> (<span class="kbd">2</span>) &mdash; Format-specific statistics: N50, GC% (FASTA); Q30%, mean quality, quality histogram (FASTQ); Ti/Tv, SNP/indel breakdown, variant density chart, FILTER pie chart (VCF); where records fall along each chromosome (BED, GFF, VCF, SAM, BAM); read counts as <code>samtools flagstat</code> gives them (BAM); a feature map (GenBank, EMBL). A table gives the count, unique values, min, max, mean, median and standard deviation of each column. Every chart can be saved as a PNG. Export as JSON, TSV, or clipboard.</li>
       <li><strong>Raw</strong> (<span class="kbd">3</span>) &mdash; Line-numbered text view with search highlighting</li>
       <li><strong>BioLang</strong> (<span class="kbd">4</span>) &mdash; WASM-powered console with file pre-loaded as a <code>data</code> Table variable</li>
-      <li><strong>Tracks</strong> (<span class="kbd">5</span>), <strong>3D</strong> (<span class="kbd">6</span>), <strong>Scatter</strong> (<span class="kbd">7</span>) and <strong>Trace</strong> (<span class="kbd">8</span>) appear when the open file has positions, a structure, two columns of numbers or a Sanger trace; <strong>Compare</strong> (<span class="kbd">9</span>) when two files or more are open. Each has its own part of this page, above.</li>
+      <li><strong>Tracks</strong> (<span class="kbd">5</span>), <strong>3D</strong> (<span class="kbd">6</span>), <strong>Scatter</strong> (<span class="kbd">7</span>) <strong>Trace</strong> (<span class="kbd">8</span>) and <strong>Align</strong> (<span class="kbd">0</span>) appear when the open file has positions, a structure, two columns of numbers, a Sanger trace or an alignment; <strong>Compare</strong> (<span class="kbd">9</span>) when two files or more are open. Each has its own part of this page, above.</li>
       <li><strong>What a figure means:</strong> the <strong>?</strong> beside each figure and chart in Stats says what it counts, how BioPeek works it out, which rows it covers and which tools or published figures it was checked against.</li>
       <li><strong>From a chart to its rows:</strong> click a bar of a chart (or focus it and press Enter) to see its rows in the table. <strong>Back to the stats</strong> returns.</li>
     </ul>
@@ -555,6 +575,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
         <tr><td><span class="btn">3D</span></td><td>A PDB or mmCIF structure (<span class="kbd">6</span>)</td></tr>
         <tr><td><span class="btn">Scatter</span></td><td>Two columns of numbers as points (<span class="kbd">7</span>)</td></tr>
         <tr><td><span class="btn">Trace</span></td><td>A Sanger read's chromatogram (<span class="kbd">8</span>)</td></tr>
+        <tr><td><span class="btn">Align</span></td><td>A multiple sequence alignment, coloured, with conservation and a logo (<span class="kbd">0</span>)</td></tr>
         <tr><td><span class="btn">Compare</span></td><td>Open files side by side (<span class="kbd">9</span>)</td></tr>
         <tr><td><span class="btn">Summary</span></td><td>Show the summary beside the table (<span class="kbd">S</span>)</td></tr>
         <tr class="cat-row"><td colspan="2">Find</td></tr>
@@ -596,7 +617,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
         <tr><td><span class="kbd">Ctrl+G</span></td><td>Go to specific row number</td></tr>
         <tr><td><span class="kbd">Tab</span></td><td>Switch to next file tab</td></tr>
         <tr class="cat-row"><td colspan="2">View Modes</td></tr>
-        <tr><td><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span> <span class="kbd">5</span> <span class="kbd">6</span> <span class="kbd">7</span> <span class="kbd">8</span> <span class="kbd">9</span></td><td>Table, Stats, Raw, BioLang, Tracks, 3D, Scatter, Trace, Compare</td></tr>
+        <tr><td><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> <span class="kbd">4</span> <span class="kbd">5</span> <span class="kbd">6</span> <span class="kbd">7</span> <span class="kbd">8</span> <span class="kbd">9</span> <span class="kbd">0</span></td><td>Table, Stats, Raw, BioLang, Tracks, 3D, Scatter, Trace, Compare, Align</td></tr>
         <tr><td><span class="kbd">S</span></td><td>Summary beside the table</td></tr>
         <tr><td><span class="kbd">Ctrl+T</span></td><td>Transpose (rows/columns swap)</td></tr>
         <tr><td><span class="kbd">F11</span></td><td>Fullscreen</td></tr>
