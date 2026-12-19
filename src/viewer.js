@@ -3930,7 +3930,8 @@
       if (isSorted) th.classList.add("sorted");
       if (hasFilter) th.style.borderBottom = "2px solid var(--vw-green)";
       if (f.parsed.colTypes[ci] === "num") th.classList.add("num-col");
-      th.title = "Click: sort | ▼ icon: filter | Double-click: column details";
+      var meaning = columnMeaning(f, col);
+      th.title = (meaning ? meaning + "\n\n" : "") + "Click: sort | \u25bc icon: filter";
       // A VCF's site fields end at INFO; FORMAT and the samples are per sample.
       if (vcfSampleStart(f) === ci) th.classList.add("vw-sample-start");
       if (f.parsed.format === "vcf" && ci >= 8 && ci < (f.parsed.vcfColumns || 8)) {
@@ -11601,7 +11602,7 @@
     }
     if (f) {
       document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { if (on(b)) add("Show " + plain(b), b.title, function() { b.click(); }); });
-      ["vw-biolang-btn", "vw-split-toggle", "vw-ncbi-toolbar-btn", "vw-browser-btn", "vw-diff-btn", "vw-merge-btn", "vw-screenshot-btn", "vw-share-btn"].forEach(function(id) {
+      ["vw-biolang-btn", "vw-views-btn", "vw-split-toggle", "vw-ncbi-toolbar-btn", "vw-browser-btn", "vw-diff-btn", "vw-merge-btn", "vw-screenshot-btn", "vw-share-btn"].forEach(function(id) {
         var b = document.getElementById(id);
         if (on(b)) add(b.title && b.title.length < 60 ? b.title : plain(b), b.title && b.title.length < 60 ? plain(b) || b.getAttribute("aria-label") : b.title, function() { b.click(); });
       });
@@ -12273,6 +12274,43 @@
     origUpdateSelectionSummary(f);
     renderSelectionStatsBar(f);
   };
+
+  // What a column means: the format's definition, or the file's own (a
+  // VCF's ##INFO, ##FILTER and ##FORMAT lines, a GFF's sequence regions)
+  function headerDefs(f, kind) {
+    f._headerDefs = f._headerDefs || {};
+    if (f._headerDefs[kind]) return f._headerDefs[kind];
+    var tag = "##" + kind + "=<", defs = {};
+    String(f.text || f.rawPreview || "").slice(0, 2000000).split("\n").forEach(function(line) {
+      if (line.substring(0, tag.length) !== tag) return;
+      var re = /([A-Za-z_]+)=("((?:[^"\\]|\\.)*)"|[^,>]*)/g, x, d = {};
+      while ((x = re.exec(line.slice(tag.length)))) d[x[1]] = x[3] !== undefined ? x[3].replace(/\\(.)/g, "$1") : x[2];
+      if (d.ID) defs[d.ID] = d;
+    });
+    return (f._headerDefs[kind] = defs);
+  }
+  function columnMeaning(f, col) {
+    f._meanings = f._meanings || {};
+    if (Object.prototype.hasOwnProperty.call(f._meanings, col)) return f._meanings[col];
+    var cols = f.parsed.columns, text = Metrics && Metrics.aboutColumn ? Metrics.aboutColumn(cols, col) : null;
+    var list = function(defs, most) {
+      var ids = Object.keys(defs);
+      return ids.slice(0, most).map(function(id) { return id + ": " + (defs[id].Description || ""); }).join("\n") + (ids.length > most ? "\n\u2026 and " + (ids.length - most) + " more" : "");
+    };
+    if (f.parsed.format === "vcf") {
+      var m = /^INFO_(.+)$/.exec(col), info = m ? vcfInfoOf(f)[m[1]] : null;
+      if (info) text = m[1] + ": " + (info.description || "(no description)") + " (Number " + (info.number || "?") + ", " + (info.type || "?") + "; the file's ##INFO line)";
+      if (col === "FILTER" && Object.keys(headerDefs(f, "FILTER")).length) text += "\n\nThis file's filters:\n" + list(headerDefs(f, "FILTER"), 10);
+      if (col === "FORMAT" && Object.keys(headerDefs(f, "FORMAT")).length) text += "\n\nThis file's keys:\n" + list(headerDefs(f, "FORMAT"), 10);
+      if (col === "INFO" && Object.keys(vcfInfoOf(f)).length) text += "\n\nThe file defines " + Object.keys(vcfInfoOf(f)).length + " INFO keys; Display, then Expand INFO, gives each its column.";
+    }
+    if (col === "seqid" && text) {
+      var src = String(f.text || f.rawPreview || "").slice(0, 200000), regions = src.match(/^##sequence-region[ \t]+\S+[ \t]+\d+[ \t]+\d+/gm) || [], build = /^#!genome-build[ \t]+(.+)$/m.exec(src);
+      if (build) text += "\n\nGenome build (the file's #!genome-build): " + build[1].trim();
+      if (regions.length) text += "\n\nSequence regions the file declares: " + regions.slice(0, 6).map(function(r) { var p = r.split(/[ \t]+/); return p[1] + " " + Number(p[2]).toLocaleString() + "\u2013" + Number(p[3]).toLocaleString(); }).join("; ") + (regions.length > 6 ? "; \u2026 " + (regions.length - 6) + " more" : "");
+    }
+    return (f._meanings[col] = text || null);
+  }
 
   // ── Feature 11: VCF INFO Field Parser ──────────────────────────
   // The header's INFO definitions: from the parse, or read again from the

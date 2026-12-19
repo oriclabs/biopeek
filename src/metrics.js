@@ -204,7 +204,139 @@
     return entry(CHARTS[base], base);
   }
 
-  var api = { about: about, aboutChart: aboutChart, sources: BY };
+  // ── Data dictionary: what each column means ─────────────────────
+  // Chosen by the columns a table has (not by how it was read), from the
+  // formats' own specifications: VCF 4.3, SAM v1, GFF3 and GTF, UCSC's BED
+  // and ENCODE's narrowPeak, minimap2's PAF, BLAST's -outfmt 6, Scanpy's QC
+  // names.
+  var BED_COLS = {
+    chrom: "Chromosome or contig.",
+    start: "Start, counted from 0: BED's intervals are half-open, so start 0, end 100 is the first 100 bases.",
+    end: "End, not included.",
+    name: "Name of the region.",
+    score: "A score; 0 to 1000 in BED (a shade in genome browsers). Peak callers write their own.",
+    strand: "+ forward, - reverse, . none.",
+    thickStart: "Where the thick part (such as the coding region) starts.",
+    thickEnd: "Where the thick part ends.",
+    itemRgb: "A colour, as R,G,B.",
+    blockCount: "How many blocks (exons).",
+    blockSizes: "Each block's length, separated by commas.",
+    blockStarts: "Each block's start, from start, separated by commas.",
+    value: "The signal over these bases (bedGraph).",
+    signalValue: "Enrichment over the background (MACS2 writes fold enrichment).",
+    pValue: "\u2212log10 p of the peak; \u22121 when not given.",
+    qValue: "\u2212log10 q (false discovery rate) of the peak; \u22121 when not given.",
+    peak: "The summit: bases from start to the highest point; \u22121 when not given."
+  };
+  var DICTIONARY = [
+    { when: ["CHROM", "POS", "REF", "ALT"], cols: {
+      CHROM: "Chromosome or contig, as the reference names it.",
+      POS: "Position of the first base of REF, counted from 1.",
+      ID: "Names of the variant (such as a dbSNP rs number), separated by semicolons; . when none.",
+      REF: "The reference bases at POS (an indel includes the base before it).",
+      ALT: "The other alleles, separated by commas; . when none; <DEL> and the like for symbolic alleles; * for an allele missing from an overlapping deletion.",
+      QUAL: "Phred-scaled quality that the site varies: 10 is 1 in 10 wrong, 30 is 1 in 1,000; . when not given.",
+      FILTER: "PASS when every filter passed, else the filters that failed, as the header's ##FILTER lines define them; . when not filtered.",
+      INFO: "Facts about the site, as key=value pairs separated by semicolons; the header's ##INFO lines define each key.",
+      FORMAT: "The keys of each sample's values, separated by colons (GT genotype, DP depth, AD allele depths, ...), as ##FORMAT lines define them."
+    } },
+    { when: ["QNAME", "FLAG", "RNAME"], cols: {
+      QNAME: "Name of the read (the template: both mates share it).",
+      FLAG: "Bits, added: 1 paired, 2 properly paired, 4 unmapped, 8 mate unmapped, 16 reverse strand, 32 mate reverse, 64 first of the pair, 128 second, 256 secondary, 512 failed QC, 1024 duplicate, 2048 supplementary.",
+      RNAME: "Reference sequence it maps to; * when unmapped.",
+      POS: "Leftmost mapped base, counted from 1; 0 when unmapped.",
+      MAPQ: "Mapping quality, Phred-scaled: how sure the aligner is of the place; 255 when not given.",
+      CIGAR: "How the read lines up: M aligned, I insertion, D deletion, N skipped (an intron), S soft clip, H hard clip, = match, X mismatch.",
+      RNEXT: "Reference of the mate; = when the same.",
+      PNEXT: "Leftmost base of the mate, counted from 1.",
+      TLEN: "Template length: from the leftmost to the rightmost mapped base of the pair, negative for the rightmost read.",
+      SEQ: "The read's bases, on the reference's forward strand.",
+      QUAL: "Base qualities, as Phred + 33 characters.",
+      TAGS: "Optional fields, TAG:TYPE:VALUE: NM edit distance, MD mismatching bases, AS alignment score, RG read group, ..."
+    } },
+    { when: ["seqid", "source", "type", "phase"], cols: {
+      seqid: "Chromosome or contig.",
+      source: "Program or database that made the feature.",
+      type: "Kind of feature, from the Sequence Ontology: gene, mRNA, exon, CDS, ...",
+      start: "First base, counted from 1.",
+      end: "Last base, included.",
+      score: "A score the source gives; . when none.",
+      strand: "+ forward, - reverse, . none, ? unknown.",
+      phase: "For a CDS: bases to skip before the next codon starts (0, 1 or 2).",
+      attributes: "Tag=value pairs separated by semicolons: ID, Name and Parent in GFF3; gene_id and transcript_id in GTF."
+    } },
+    { when: ["chrom", "start", "end"], cols: BED_COLS },
+    { when: ["qname", "tname", "qstart"], cols: {
+      qname: "Query sequence name.", qlen: "Query length.", qstart: "Query start, counted from 0.", qend: "Query end, not included.",
+      strand: "+ the same strand, - opposite strands.", tname: "Target sequence name.", tlen: "Target length.",
+      tstart: "Target start, counted from 0, on its forward strand.", tend: "Target end, not included.",
+      matches: "Bases that match.", block_len: "Alignment length, gaps included.", mapq: "Mapping quality, 0 to 255 (255 when missing).",
+      tp: "Kind of alignment: P primary, S secondary, I or i inversion.", NM: "Mismatches and gaps.", cg: "The CIGAR.",
+      cs: "The differences, in minimap2's short form.", de: "Gap-compressed divergence.", dv: "Approximate divergence.", s1: "Chaining score.", AS: "Alignment score."
+    } },
+    { when: ["qseqid", "sseqid"], cols: {
+      qseqid: "Query id.", sseqid: "Subject (database sequence) id.", pident: "Percent of identical positions.", length: "Alignment length.",
+      mismatch: "Mismatches.", gapopen: "Gap openings.", qstart: "Start in the query, counted from 1.", qend: "End in the query.",
+      sstart: "Start in the subject; larger than send when the match is on the reverse strand.", send: "End in the subject.",
+      evalue: "How many hits this good chance alone would give in a database this size: smaller is better.",
+      bitscore: "Score in bits, comparable between databases: larger is better.", qlen: "Query length.", slen: "Subject length.",
+      qcovs: "Percent of the query covered by this subject's matches.", staxids: "Taxonomy ids of the subject.", sscinames: "Scientific names of the subject."
+    } },
+    { when: ["id", "length", "avg_qual"], cols: {
+      id: "Read name: the header after @, up to the first space.", length: "Bases in the read.",
+      avg_qual: "Mean of the base qualities (Phred).", sequence: "The read's bases.", quality: "Base qualities, as Phred + 33 characters."
+    } },
+    { when: ["id", "description", "length"], cols: {
+      id: "Name: the header after >, up to the first space.", description: "The rest of the header line.", length: "Residues in the sequence.",
+      gc_pct: "G and C as a percent of the A, C, G and T (N and other codes left out).", sequence: "The sequence."
+    } },
+    { when: ["record", "type", "qualifiers"], cols: {
+      record: "The record (LOCUS or ID) the feature belongs to.", type: "Feature key: gene, CDS, mRNA, source, ...",
+      start: "First base, counted from 1.", end: "Last base, included.", strand: "+ or -.", length: "Bases the feature covers (its parts added).",
+      name: "Its gene or locus_tag qualifier.", product: "Its product qualifier.", location: "The location as written (join, complement, <, >).",
+      qualifiers: "The other /qualifiers.", translation: "The protein sequence, for a CDS."
+    } },
+    { when: ["chain", "number", "residue"], cols: {
+      model: "Model (NMR files have several).", chain: "Chain, as the authors named it.", number: "Residue number, as the authors gave it.",
+      insertion: "Insertion code: tells apart residues that share a number.", residue: "Residue name: three letters for an amino acid, one or two for a nucleotide, the ligand's code.",
+      type: "protein, DNA, RNA, ligand, ion or water.", structure: "Secondary structure, from the file's HELIX and SHEET (or struct_conf) records.",
+      atoms: "Atoms of the residue in the file.", "B-factor": "Mean B-factor of its atoms (\u00c5\u00b2): how much they move, or how unsure their place is.",
+      pLDDT: "The predictor's confidence, 0 to 100: over 90 very high, below 50 very low.", occupancy: "Lowest occupancy of its atoms: below 1 when they have alternate places.",
+      x: "Centre of its atoms, \u00c5.", y: "Centre of its atoms, \u00c5.", z: "Centre of its atoms, \u00c5."
+    } },
+    { when: ["formula", "heavy_atoms"], cols: {
+      molecule: "Its place in the file.", name: "Title line (SDF) or name (MOL2).", formula: "Hill order, with the hydrogens a molfile leaves out counted by valence.",
+      weight: "Molecular weight, g/mol, from IUPAC's standard atomic weights.", heavy_atoms: "Atoms other than hydrogen.", atoms: "Atoms the file lists.", bonds: "Bonds the file lists.",
+      charge: "Net formal charge.", charge_from_partials: "Sum of the partial charges, rounded.", n_plus_o: "Nitrogen and oxygen atoms (Lipinski's acceptors).",
+      nh_plus_oh: "Hydrogens on nitrogen and oxygen (Lipinski's donors).", coordinates: "2D or 3D."
+    } },
+    { when: ["barcode", "total_counts"], cols: {
+      barcode: "Cell barcode: one droplet, mostly one cell.", total_counts: "UMIs counted in the cell (Scanpy's total_counts).",
+      n_genes_by_counts: "Genes with at least one count.", pct_counts_mt: "Percent of the counts in mitochondrial genes (names starting MT-); high in broken cells.",
+      pct_counts_ribo: "Percent of the counts in ribosomal protein genes (RPS, RPL)."
+    } },
+    { when: ["node", "kind", "branch_length"], cols: {
+      node: "Number of the node, in the order the file gives them.", kind: "tip or internal.", name: "Label (a tip's taxon; an internal label may be a support value or a clade name).",
+      branch_length: "Length of the branch above it (substitutions per site, usually).", root_distance: "Branch lengths added from the root.",
+      support: "Support for the clade below (bootstrap or posterior).", tips_below: "Tips under the node.", parent: "The node above it."
+    } },
+    { when: ["identity_to_consensus_pct"], cols: {
+      id: "Sequence name.", length: "Residues, gaps left out.", gaps: "Gap characters in the row.",
+      identity_to_consensus_pct: "Percent of its residues that agree with the consensus.", sequence: "The aligned row, gaps included."
+    } },
+    { when: ["position", "base", "peak"], cols: {
+      position: "Base number in the read.", base: "Base call.", quality: "Phred quality of the call (from the instrument).", peak: "Scan where the base's peak is."
+    } }
+  ];
+  function aboutColumn(columns, name) {
+    for (var i = 0; i < DICTIONARY.length; i++) {
+      var d = DICTIONARY[i];
+      if (d.when.every(function(c) { return columns.indexOf(c) !== -1; })) return d.cols[name] || null;
+    }
+    return null;
+  }
+
+  var api = { about: about, aboutChart: aboutChart, aboutColumn: aboutColumn, sources: BY };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BioPeekMetrics = api;
 })(typeof window !== "undefined" ? window : this);
