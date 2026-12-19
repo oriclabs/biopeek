@@ -56,7 +56,7 @@ test("a bigBed: its items, autoSql fields and records with the rest of each line
   assert.equal(r.kind, "bigbed");
   assert.equal(Bbi.info(r).items, 60);
   assert.deepEqual(Bbi.fieldNames(r), ["chrom", "chromStart", "chromEnd", "name", "score", "strand", "signalValue", "pValue", "qValue", "peak"]);
-  const want = fs.readFileSync(path.join(DIR, "small.narrowPeak"), "utf8").trim().split("\n");
+  const want = fs.readFileSync(path.join(DIR, "small.narrowPeak"), "utf8").replace(/\r/g, "").trim().split("\n");
   const got = (await Bbi.records(r, null, 0, 0)).records.map((x) => [x.chrom, x.start, x.end, x.rest].join("\t"));
   assert.deepEqual(got, want);
   const first = await Bbi.records(r, null, 0, 0, { limit: 5 });
