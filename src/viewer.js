@@ -30,6 +30,7 @@
   var Trace = window.BioPeekTrace; // trace.js: their chromatogram
   var Msa = window.BioPeekMsa; // msa.js: multiple sequence alignments
   var Tree = window.BioPeekTree; // tree.js: Newick and Nexus trees
+  var Hits = window.BioPeekHits; // hits.js: PAF and BLAST tabular
   var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
   var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
   var Scatter = window.BioPeekScatter; // scatter.js
@@ -304,6 +305,7 @@
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
     gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1, aln: 1, clustal: 1, clw: 1, sto: 1, sth: 1, stk: 1, stockholm: 1, afa: 1, afasta: 1, fas: 1, mfa: 1,
+    paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
     nwk: 1, newick: 1, tree: 1, tre: 1, treefile: 1, nex: 1, nexus: 1, nxs: 1, contree: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
     pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
@@ -1280,6 +1282,8 @@
       case "structure": result = Structure.parse(name, text); break;
       case "alignment": result = Msa.table(Msa.parse(text)); break;
       case "tree": result = Tree.table(Tree.parse(text)); break;
+      case "paf": result = Hits.parsePaf(text); break;
+      case "blast": result = Hits.parseBlast(text); break;
       default:
         // Auto-detect delimiter for plain text files
         var body = text.substring(core.tablePreamble(text));
@@ -2813,7 +2817,7 @@
   // there are kept with the tab (f.picked) and narrow its table.
   function hasScatter(f) {
     var p = f.parsed;
-    if (p.format !== "csv" && p.format !== "tsv") return false;
+    if (p.format !== "csv" && p.format !== "tsv" && p.format !== "paf" && p.format !== "blast") return false;
     if (p._plots === undefined) p._plots = Scatter.numberColumns(p.columns, p.rows).length >= 2;
     return p._plots;
   }
@@ -5294,6 +5298,21 @@
         addChartCard(container, "Regions by Chromosome" + exactly, byChrom(bedRows, 0), 3, byChromPick(0));
         addChartCard(container, "Regions along Chromosomes" + exactly, along(bedRows, { chrom: 0, start: 1, end: 2, noun: "regions" }), "full");
       }
+    }
+
+    // PAF: a dot plot, and each alignment's identity and MAPQ
+    if (f.parsed.format === "paf" && f.parsed.paf) {
+      var dot = document.createElement("div");
+      dot.innerHTML = Hits.dotPlot(f.parsed.paf.rows);
+      addChartCard(container, "Dot plot (targets across, queries up)" + (f.truncated || f.parsed._streaming ? " \u2014 loaded part" : ""), dot.firstChild, "full");
+      addChartCard(container, "Identity of each alignment (matches / block)", svgHistogram(f.parsed.paf.rows.map(function(r) { return r[10] ? r[9] / r[10] * 100 : NaN; }), { color: "#fb7185", label: "Identity %", bins: 40 }), 3);
+      addChartCard(container, "MAPQ", svgHistogram(f.parsed.paf.rows.map(function(r) { return r[11]; }), { color: "#a78bfa", label: "MAPQ", bins: 30 }), 3);
+    }
+    // BLAST tabular: % identity and bit scores
+    if (f.parsed.format === "blast" && f.parsed.blast) {
+      var bc = f.parsed.columns, pi = bc.indexOf("pident"), bs = bc.indexOf("bitscore");
+      if (pi !== -1) addChartCard(container, "% identity of each hit", svgHistogram(f.parsed.rows.map(function(r) { return r[pi]; }), { color: "#facc15", label: "% identity", bins: 40 }), 3);
+      if (bs !== -1) addChartCard(container, "Bit score of each hit", svgHistogram(f.parsed.rows.map(function(r) { return r[bs]; }), { color: "#22d3ee", label: "Bit score", bins: 40 }), 3);
     }
 
     // GenBank/EMBL: a map of each record's features, and feature types

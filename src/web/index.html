@@ -516,6 +516,11 @@
         <tr><th scope="row">GenBank, EMBL<span class="vw-formats-ext">.gb .gbk .gbff .embl</span></th><td>Feature map, circular or linear, and the features as a table</td></tr>
         <tr><th scope="row">SAM, BAM<span class="vw-formats-ext">.sam .bam (and .bam.bai)</span></th><td>Mapping quality, read lengths, alignments by and along chromosomes, read counts; regions of a large BAM through its index</td></tr>
         <tr><th scope="row">PDB, mmCIF<span class="vw-formats-ext">.pdb .ent .cif</span></th><td>A row per residue and a 3D view (cartoon, sticks, surface), coloured by chain, residue, B-factor or pLDDT</td></tr>
+        <tr><th scope="row">bigWig, bigBed<span class="vw-formats-ext">.bw .bigWig .bb .bigBed</span></th><td>Whole-file figures from the header, regions read through the file's index, zoom levels in Tracks</td></tr>
+        <tr><th scope="row">Alignments<span class="vw-formats-ext">.aln .sto .afa</span></th><td>Clustal, Stockholm and aligned FASTA: colours, conservation, consensus and a sequence logo</td></tr>
+        <tr><th scope="row">Trees<span class="vw-formats-ext">.nwk .tree .nex</span></th><td>Newick and Nexus as a phylogram or cladogram, with support values and search</td></tr>
+        <tr><th scope="row">PAF, BLAST<span class="vw-formats-ext">.paf .m8 .outfmt6</span></th><td>minimap2 and BLAST hits as tables, with a dot plot, identity and score distributions</td></tr>
+        <tr><th scope="row">Sanger traces<span class="vw-formats-ext">.ab1 .abi .fsa</span></th><td>The chromatogram with base calls, qualities and trimming</td></tr>
         <tr><th scope="row">CSV, TSV, text<span class="vw-formats-ext">.csv .tsv .txt</span></th><td>A distribution for each numeric column</td></tr>
       </table>
       <div class="vw-formats-note">Every file opens as a table you can sort and filter, with Stats, Raw text and a BioLang console. Gzipped files (.gz) open too.</div>
@@ -616,7 +621,7 @@
     // On the first visit here, bring saved settings and recent files over from
     // biolang.dev/viewer before the viewer reads them; then start the viewer.
     (function () {
-      var scripts = ["viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "metrics.js", "plots.js", "abif.js", "trace.js", "tabix.js", "compare.js", "intersect.js", "bbi.js", "msa.js", "tree.js", "receive-file.js", "viewer.js"];
+      var scripts = ["viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "metrics.js", "plots.js", "abif.js", "trace.js", "tabix.js", "compare.js", "intersect.js", "bbi.js", "msa.js", "tree.js", "hits.js", "receive-file.js", "viewer.js"];
       var input = document.getElementById("vw-file-input"), held = null;
       // A file chosen or dropped before the viewer is here waits for it
       function chosen() { if (input.files.length) held = Array.from(input.files); }
