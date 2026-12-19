@@ -149,3 +149,16 @@ test('in the extension, the table is there and 3D offers the web app', async ({ 
   await expect(message.getByRole('link', { name: 'Open the web app' })).toHaveAttribute('href', 'https://peek.biolang.dev/');
   expect(await page.locator('script[src*="3dmol"]').count()).toBe(0);
 });
+
+test('an atom list missing a value per row: a warning and a plain 3D message, no script error', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const lines = fs.readFileSync(FILE('1CRN.cif'), 'utf8').split(/\r?\n/);
+  // Drop the alternate-location value ('.') from every atom row: 1CRN's rows then miss one value each.
+  const broken = lines.map((l) => (/^(ATOM|HETATM) /.test(l) ? l.replace(/^(\S+\s+\S+\s+\S+\s+\S+\s+)\.\s+/, '$1') : l)).join('\n');
+  await openWeb(page, { name: 'broken.cif', mimeType: 'text/plain', buffer: Buffer.from(broken) });
+  await expect(page.locator('#vw-file-warning')).toContainText('do not fill whole rows');
+  await page.locator('#vw-view-structure').click();
+  await expect(page.locator('.vw-3d-message')).toContainText('its atom list does not line up');
+  expect(errors).toEqual([]);
+});
