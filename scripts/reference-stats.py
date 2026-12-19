@@ -498,13 +498,16 @@ def versions():
 
 
 def sha256(path):
+    # Of the file with CRLF line ends read as LF (git gives Windows
+    # checkouts CRLF), so the sum is the same on every system; a compressed
+    # file as it is.
     import hashlib
 
-    h = hashlib.sha256()
     with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
+        data = f.read()
+    if not path.endswith(".gz"):
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def main():

@@ -13,7 +13,7 @@
       "expression (mean)": 6.125
     },
     "also": {},
-    "sha256": "de2221549e673efecddb4de0ecfcf47ac1e72baf72d9167bfb10070256221593"
+    "sha256": "0ad35a4b3dbf21872833b46e815de2039575857c290d5861773a1c0b6e53103f"
   },
   "markup-in-values.sam": {
     "kind": "sam",
@@ -61,7 +61,7 @@
       "Top residues": "L 14.0%, A 11.5%, V 9.3%, G 8.0%, K 6.0%"
     },
     "also": {},
-    "sha256": "8304f6022a1d9a72a7744d99fc50d8ee16bfb6bd3b1c7f7de29199e7ec7fb60f"
+    "sha256": "52f24e62eee5d5f2507038db5e8d67618de09e61d05de47f40403d6b681658b4"
   },
   "rc.fasta": {
     "kind": "fasta",
@@ -91,7 +91,7 @@
     "also": {
       "Sum of region lengths (overlaps twice)": 19500
     },
-    "sha256": "6e11bff5b958199d836332ccc98d4314cb3859aa97884724fc3f80fb892e4ba7"
+    "sha256": "62836be76c73db93e73704e3a12886847253457b071ad176ced25b207bed521e"
   },
   "sample.bedgraph": {
     "kind": "bedgraph",
@@ -106,7 +106,7 @@
     "also": {
       "Mean of interval values (unweighted)": 3
     },
-    "sha256": "68dbd9f238cf5ee89b43c3d11ac620977af27e605cb28d331fec28b81b2e799f"
+    "sha256": "07cfc6b8124892d54541dbfb60a638f90c7416946df44d9ccc0602cd98a93419"
   },
   "sample.broadPeak": {
     "kind": "broadpeak",
@@ -119,7 +119,7 @@
       "q < 0.05": 1
     },
     "also": {},
-    "sha256": "7ea03dba5200db37ab6901073cd61188a8f58007d2fbae7f692c86ca8e48dba0"
+    "sha256": "e2c683019209fb3c61823201b2620a308d45840e3e19bf72b0d92547de0af5c9"
   },
   "sample.csv": {
     "kind": "csv",
@@ -132,7 +132,7 @@
       "pvalue (mean)": 0.010822000000000002
     },
     "also": {},
-    "sha256": "5a46b0883f1618adc92edc21280c0f948437cc921360f83dd0f8eda8fe381d11"
+    "sha256": "2e1680124dd1824f17f5d185b5b2f583a78ce26439d0169602d31c9acb9c1940"
   },
   "sample.csv.gz": {
     "kind": "csv",
@@ -162,7 +162,7 @@
     "also": {
       "GC % (Biopython gc_fraction)": 47.08
     },
-    "sha256": "2c6e321ae8857646bef3e09e7e6725ce497f54924480702306cca65d52164e84"
+    "sha256": "39066a6cbb5a8034b3bfe01874078403a7c74a48d513085d353fbb60ec94891a"
   },
   "sample.fasta": {
     "kind": "fasta",
@@ -179,7 +179,7 @@
       "GC % (Biopython gc_fraction, ambiguous='remove')": 50,
       "GC % (seqkit: G+C over all letters)": 50
     },
-    "sha256": "21fb24501c3ef3632c52bb2ea5fc0b4759d9495437d190bce91ce0aeb88c81b4"
+    "sha256": "d5951399104ec983bbf68f67a1fb038c94330b779e62ebc2e37afb53be20cd7f"
   },
   "sample.fastq": {
     "kind": "fastq",
@@ -194,7 +194,7 @@
       "Q30+ reads": 100
     },
     "also": {},
-    "sha256": "4e0bcce1292701574efba30a53957a7971e01a789d37a468310a3bdd3a2c5254"
+    "sha256": "8f48dd3ae7c65b7017228048442eab947a00ca572cf31dd0baceaf40607bbc03"
   },
   "sample.gb": {
     "kind": "genbank",
@@ -211,7 +211,7 @@
     "also": {
       "GC % (Biopython gc_fraction)": 48.67
     },
-    "sha256": "882055270e34de732c504cb0757a660fb4f0aac3bcf508d714b47653461bd93b"
+    "sha256": "98ae14a5bd4f0ac239e52ceda50b121ca7d9e6df0420f7afdbeef0189fcc2aed"
   },
   "sample.gff": {
     "kind": "gff",
@@ -224,7 +224,7 @@
       "CDS": 1
     },
     "also": {},
-    "sha256": "1e68a2ebd1212175c26b65c5dee7b90768a508165b28fb3eae9328517b56ee16"
+    "sha256": "fbf4374370033dd42d9f944b304897af84576f21bd08062426be812a9db967ec"
   },
   "sample.gtf": {
     "kind": "gtf",
@@ -237,7 +237,7 @@
       "CDS": 1
     },
     "also": {},
-    "sha256": "bf730989914bde6d8d7d99ccc7c7bffb8b210ca9fcdc3d6ec531e642d5038dde"
+    "sha256": "68ef15baa55216541be36801fb4e1c7333af2b4a6feedd3e063534ef21307e79"
   },
   "sample.narrowPeak": {
     "kind": "narrowpeak",
@@ -250,7 +250,7 @@
       "q < 0.05": 2
     },
     "also": {},
-    "sha256": "c8a1bfa306d93cbce4d0a8648aa1099d3f3c0e18c3e075dfa7dcd44f47a2ee74"
+    "sha256": "933a7509748a343cb1f95e08242a2376c6df0e73d2cf45da18b5998325b0b290"
   },
   "sample.sam": {
     "kind": "sam",
@@ -267,7 +267,7 @@
       "samtools flagstat: supplementary": 0,
       "samtools flagstat: primary": 5
     },
-    "sha256": "f4007b8f1f19dc1e4b6d5259ec264d5e93388ae1ef663dfd872f1215cb3a0b70"
+    "sha256": "313df6cbd10bdab1ce06af85ab867adae18379a4eb067ea61494b943f1f232c3"
   },
   "sample.tsv": {
     "kind": "tsv",
@@ -280,7 +280,7 @@
       "freq (mean)": 0.31
     },
     "also": {},
-    "sha256": "d190552f8b75d890731e28d7c491086c6e3835d8a63171c63af0ff3d215efd89"
+    "sha256": "b7ed7c4bb120c5de4a46959495c72db8e197a08adf8b3de9331dcdb2874eddb8"
   },
   "sample.vcf": {
     "kind": "vcf",
@@ -297,7 +297,7 @@
       "bcftools stats 'number of SNPs:' (SNP alleles)": 5,
       "bcftools stats 'number of indels:' (indel alleles)": 0
     },
-    "sha256": "c36cfe6068e1f80f2731e3098e3c72be5b56500f0025855e06a921da0970ec17"
+    "sha256": "463a6032bcbccf8112f5296cd7e8a2ac995c99897095a7daaee08ab0829f9e72"
   },
   "sample_large.csv": {
     "kind": "csv",
@@ -312,7 +312,7 @@
       "padj (mean)": 0.07543158400000001
     },
     "also": {},
-    "sha256": "76cc1bb874ee3c4ddd0141987bbbc1bf3fb999ff940e661cbc601387d6db86a9"
+    "sha256": "47ed5d2173003a798e734923897033ea90d91733099a792ccaf29aff4506ec88"
   },
   "samples.vcf": {
     "kind": "vcf",
@@ -330,6 +330,6 @@
       "bcftools stats 'number of SNPs:' (SNP alleles)": 5,
       "bcftools stats 'number of indels:' (indel alleles)": 0
     },
-    "sha256": "bd14d7065d9ef4851598fca7dc61faa94c2ef38b74309b1e64fd26a814b291df"
+    "sha256": "6a78aef839bdf5a3929d9e8b1d8b81077c9d964e96de36e2c46d2d2673e6764a"
   }
 }

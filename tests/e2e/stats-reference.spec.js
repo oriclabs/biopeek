@@ -20,7 +20,9 @@ test.describe('stats against an independent reference', () => {
   for (const name of files) {
     test(name, async ({ page }) => {
       const ref = reference[name];
-      const bytes = fs.readFileSync(path.join(fixtures, name));
+      // CRLF read as LF, as the reference script sums it (Windows checkouts)
+      let bytes = fs.readFileSync(path.join(fixtures, name));
+      if (!name.endsWith('.gz')) bytes = Buffer.from(bytes.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
       expect(crypto.createHash('sha256').update(bytes).digest('hex'), 'the fixture changed: make the reference again').toBe(ref.sha256);
       await openViewer(page);
       await loadFixture(page, name);
