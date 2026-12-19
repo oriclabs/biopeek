@@ -113,6 +113,7 @@
         <tr><td><code>BLAST tabular</code></td><td>.m8, .outfmt6, .blast, or any name</td><td><code>-outfmt 6</code>'s 12 columns, or <code>-outfmt 7</code>'s comment lines</td></tr>
         <tr><td><code>GenBank / EMBL</code></td><td>.gb, .gbk, .gbff, .embl</td><td>A LOCUS line (GenBank) or ID line (EMBL); a row per feature, with a feature map in Stats</td></tr>
         <tr><td><code>PDB / mmCIF</code></td><td>.pdb, .ent, .cif, .mmcif</td><td>ATOM and HETATM lines, or a <code>data_</code> block with atoms</td></tr>
+        <tr><td><code>SDF / MOL2</code></td><td>.sdf, .sd, .mol, .mol2</td><td>A molfile counts line (V2000 or V3000), or <code>@&lt;TRIPOS&gt;MOLECULE</code></td></tr>
         <tr><td><code>CSV/TSV</code></td><td>.csv, .tsv</td><td>Comma or tab delimited</td></tr>
       </tbody>
     </table>
@@ -177,6 +178,8 @@
       <li>Click a residue, or type one such as <code>B:92</code>, to see what it is. <strong>Show in table</strong> opens its row.</li>
       <li>With several models (NMR), choose which to draw.</li>
     </ul>
+    <p><strong>Small molecules</strong> (SDF, MOL and MOL2 files) open with a row per molecule: its name, formula, molecular weight, heavy atoms, atoms and bonds as the file has them, net charge, Lipinski's N+O and NH+OH counts, whether the coordinates are 2D or 3D, and an SDF's data fields. Hydrogens a molfile leaves out are counted by the usual valence of each atom, shifted by its charge, as RDKit counts them, so the formula and weight are the whole molecule's. In 3D, one molecule is drawn at a time (<strong>&#9664;</strong> and <strong>&#9654;</strong>, or <span class="kbd">Page Up</span> and <span class="kbd">Page Down</span>), as sticks, ball and stick, spheres or lines, with or without hydrogens.</p>
+    <p><strong>Measure</strong> (for small molecules) shows the distance between two atoms you click, and the angle at the middle one of three.</p>
     <p>The picture shows the atoms in the file, which for a crystal may be a part of the working molecule. The extension leaves the 3D part out to stay small: its 3D button opens the web app, where you choose the file again. The file is not uploaded in either. The 3D view uses <a href="https://3dmol.org">3Dmol.js</a> (BSD-3-Clause).</p>
   </div>
 </details>

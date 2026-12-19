@@ -314,7 +314,7 @@
     xlsx: 1, xlsm: 1, parquet: 1, pq: 1, zst: 1, paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
     nwk: 1, newick: 1, tree: 1, tre: 1, treefile: 1, nex: 1, nexus: 1, nxs: 1, contree: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
-    pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
+    pdb: 1, mol: 1, sdf: 1, sd: 1, mol2: 1, phr: 1, nhr: 1, qual: 1
   };
 
 
@@ -5536,6 +5536,15 @@
         { value: function(r) { return r[9] && r[9] !== "*" ? r[9].length : NaN; } });
       addChartCard(container, "Alignments along Chromosomes" + (samWhole ? exactly : firstOnly), samWhole ? svgPositionTrackFromBins(whole.positions, { chrom: 2, start: 3, end: 3, noun: "alignments" }) : svgPositionTrack(f.parsed.rows, { chrom: 2, start: 3, end: 3, oneBased: true, noun: "alignments" }), "full");
       if (f.bam) addBamCharts(container, f);
+    }
+
+    // Small molecules: weights and sizes
+    if (f.parsed.structure && f.parsed.structure.kind === "molecules" && f.parsed.rows.length > 1) {
+      var wCol = f.parsed.columns.indexOf("weight"), hCol = f.parsed.columns.indexOf("heavy_atoms");
+      addChartCard(container, "Molecular weight (g/mol)", svgHistogram(f.parsed.rows.map(function(r) { return r[wCol]; }), { color: "#2dd4bf", label: "g/mol", bins: 30 }), 3,
+        { value: function(r) { return r[wCol]; } });
+      addChartCard(container, "Heavy atoms per molecule", svgHistogram(f.parsed.rows.map(function(r) { return r[hCol]; }), { color: "#a78bfa", label: "heavy atoms", bins: 30 }), 3,
+        { value: function(r) { return r[hCol]; } });
     }
 
     // CSV/TSV: plots for a table BioPeek recognises, then histograms for

@@ -25,6 +25,7 @@ const SHELL = [
   "xlsx.js?v=__BIOPEEK_BUILD__",
   "zstd.js?v=__BIOPEEK_BUILD__",
   "parquet.js?v=__BIOPEEK_BUILD__",
+  "molecules.js?v=__BIOPEEK_BUILD__",
   "tabix.js?v=__BIOPEEK_BUILD__",
   "compare.js?v=__BIOPEEK_BUILD__",
   "intersect.js?v=__BIOPEEK_BUILD__",

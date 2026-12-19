@@ -59,7 +59,7 @@
     if (ext === "tsv") return "tsv";
     if (ext === "sam") return "sam";
     if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") return "genbank";
-    if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif") return "structure";
+    if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif" || ext === "sdf" || ext === "sd" || ext === "mol" || ext === "mol2") return "structure";
     if (ALIGNMENT_EXTS[ext]) return "alignment";
     if (TREE_EXTS[ext]) return "tree";
     if (ext === "paf") return "paf";
@@ -113,7 +113,7 @@
     // bedGraph and ENCODE peak files are BED with more columns.
     if (ext === "bedgraph" || ext === "bdg" || ext === "narrowpeak" || ext === "broadpeak") ext = "bed";
     if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") ext = "genbank";
-    if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif") ext = "structure";
+    if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif" || ext === "sdf" || ext === "sd" || ext === "mol" || ext === "mol2") ext = "structure";
     if (ALIGNMENT_EXTS[ext]) ext = "alignment";
     if (TREE_EXTS[ext]) ext = "tree";
     if (BLAST_EXTS[ext]) ext = "blast";
@@ -129,6 +129,8 @@
     // PDB's fixed columns or record names; mmCIF's data block
     if (/^(ATOM  |HETATM)[ \w]{5} .{4}.[ \w]{3} .[ \d-]{4}.{4}[ \d.-]{24}/m.test(head) || /^HEADER {4}.{40}\d\d-[A-Z]{3}-\d\d {3}\w{4}/m.test(head)) return "structure";
     if (/^\s*(#[^\n]*\n\s*)*data_\S*\s/i.test(head) && /^_(atom_site|entry|audit_conform|struct|cell|exptl|citation|entity|ma_\w+|pdbx_\w+)\./m.test(head)) return "structure";
+    // Small molecules: MOL2's record name, or a molfile's counts line (V2000 or V3000) as the fourth line
+    if (/^@<TRIPOS>MOLECULE/m.test(head) || /^[^\n]*\n[^\n]*\n[^\n]*\n[ \d]{6}[^\n]*V[23]000[ \t\r]*(\n|$)/.test(head)) return "structure";
     if (head.indexOf("##fileformat=VCF") !== -1) return "vcf";
     if (head.indexOf("##gff-version") !== -1) return "gff";
     // Clustal (and MUSCLE's and Kalign's Clustal output) and Stockholm

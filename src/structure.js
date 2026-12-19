@@ -1,5 +1,6 @@
 // 3D structures: PDB and mmCIF files as a table with a row per residue, and
-// the 3D view of the web app. The reading has no page in it, so
+// the 3D view of the web app; small molecules (SDF, MOL, MOL2) are read by
+// molecules.js and drawn here too. The reading has no page in it, so
 // tests/unit/structure.test.js runs it in Node. The drawing is 3Dmol.js's
 // (BSD-3-Clause), which only the web app carries (3dmol.js beside this file)
 // and fetches when the 3D view is first opened.
@@ -320,6 +321,8 @@
   }
 
   function parse(name, text) {
+    var M = root.BioPeekMolecules || (typeof require === "function" ? require("./molecules.js") : null);
+    if (M && M.kindOf(name, text)) return M.parse(name, text);
     var cif = /^\s*(#[^\n]*\n\s*)*data_/i.test(text.slice(0, 5000));
     return cif ? parseCif(text) : parsePdb(text);
   }
@@ -387,40 +390,257 @@
     if (text !== undefined) e.textContent = text;
     return e;
   }
+  // All 3Dmol viewers draw through one shared WebGL context. Arrays that one
+  // leaves switched on make every later viewer's drawing fail (an empty view
+  // after Sticks), so they are switched off here.
+  function release(v) {
+    try {
+      v.setClickable({}, false);
+      v.setViewChangeCallback(null);
+      v.clear();
+      var r = v.getRenderer(), g = r.getContext();
+      for (var i = g.getParameter(g.MAX_VERTEX_ATTRIBS) - 1; i >= 0; i--) g.disableVertexAttribArray(i);
+      r.dispose();
+      // One of its own, where it could not be shared: the browser allows only a few
+      if (g.canvas && g.canvas.isConnected) { var lose = g.getExtension("WEBGL_lose_context"); if (lose) lose.loseContext(); }
+    } catch (e) { /* going away anyway */ }
+  }
+  // 3Dmol draws off the page whenever the browser has an OffscreenCanvas,
+  // also where that has no WebGL 2 (some Safari versions). It is kept from
+  // seeing it there, and then draws on the page's own canvas.
+  function createViewer(lib, holder) {
+    var off = root.OffscreenCanvas, works = false;
+    try { works = !!new off(1, 1).getContext("webgl2"); } catch (e) { /* no, then */ }
+    if (!works) root.OffscreenCanvas = undefined;
+    try { return lib.createViewer(holder, { backgroundColor: background(), antialias: true }); } finally { if (!works && off) root.OffscreenCanvas = off; }
+  }
+  function dark() { return document.documentElement.classList.contains("dark"); }
+  function background() { return getComputedStyle(document.documentElement).getPropertyValue("--vw-bg").trim(); }
+  function pngBlob(uri) {
+    var bytes = atob(uri.split(",")[1]), b = new Uint8Array(bytes.length);
+    for (var i = 0; i < bytes.length; i++) b[i] = bytes.charCodeAt(i);
+    return new Blob([b], { type: "image/png" });
+  }
+  function inExtensionMessage(wrap) {
+    var away = el("div", "vw-3d-message");
+    away.appendChild(el("p", "", "The 3D view is in the BioPeek web app. It is left out of the extension to keep the extension small."));
+    away.appendChild(el("p", "", "Open the web app and choose this file there. It opens in your browser, as it does here; nothing is uploaded."));
+    var a = el("a", "vw-tbtn", "Open the web app");
+    a.href = "https://peek.biolang.dev/";
+    a.target = "_blank";
+    a.rel = "noopener";
+    away.appendChild(a);
+    wrap.appendChild(away);
+  }
+
+  // ── Measuring: distances and angles between atoms clicked ───────
+  // Two atoms give their distance, three the angle at the middle one; a
+  // fourth click starts again. Each is drawn as a dashed line with its value.
+  function distance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
+  function angle(a, b, c) {
+    var u = [a.x - b.x, a.y - b.y, a.z - b.z], v = [c.x - b.x, c.y - b.y, c.z - b.z];
+    var d = u[0] * v[0] + u[1] * v[1] + u[2] * v[2], n = Math.hypot(u[0], u[1], u[2]) * Math.hypot(v[0], v[1], v[2]);
+    return n ? Math.acos(Math.max(-1, Math.min(1, d / n))) * 180 / Math.PI : NaN;
+  }
+  function measurer(getViewer, nameOf, tellText) {
+    var picks = [], drawn = [];
+    function clear() {
+      var v = getViewer();
+      drawn.forEach(function(d) { try { if (d.label) v.removeLabel(d.label); else v.removeShape(d.shape); } catch (e) { /* gone */ } });
+      drawn = [];
+      picks = [];
+    }
+    function mark(a, b, text) {
+      var v = getViewer(), ink = dark() ? "#f5f5f5" : "#111111";
+      drawn.push({ shape: v.addCylinder({ start: { x: a.x, y: a.y, z: a.z }, end: { x: b.x, y: b.y, z: b.z }, radius: 0.05, color: ink, dashed: true, fromCap: 1, toCap: 1 }) });
+      if (text) drawn.push({ label: v.addLabel(text, { position: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 }, fontSize: 13, fontColor: ink, backgroundColor: dark() ? "#1f2937" : "#ffffff", backgroundOpacity: 0.85, inFront: true }) });
+    }
+    return {
+      pick: function(atom) {
+        if (picks.length === 3) clear();
+        picks.push(atom);
+        var v = getViewer(), n = picks.length;
+        if (n === 2) {
+          var d = distance(picks[0], picks[1]);
+          mark(picks[0], picks[1], d.toFixed(2) + " Å");
+          tellText("Distance from " + nameOf(picks[0]) + " to " + nameOf(picks[1]) + ": " + d.toFixed(2) + " Å. Click a third atom for the angle.");
+        } else if (n === 3) {
+          var g = angle(picks[0], picks[1], picks[2]);
+          mark(picks[1], picks[2], distance(picks[1], picks[2]).toFixed(2) + " Å");
+          drawn.push({ label: v.addLabel(g.toFixed(1) + "°", { position: { x: picks[1].x, y: picks[1].y, z: picks[1].z }, fontSize: 13, fontColor: dark() ? "#f5f5f5" : "#111111", backgroundColor: dark() ? "#1f2937" : "#ffffff", backgroundOpacity: 0.85, inFront: true }) });
+          tellText("Angle " + nameOf(picks[0]) + ", " + nameOf(picks[1]) + ", " + nameOf(picks[2]) + ": " + g.toFixed(1) + "° (at " + nameOf(picks[1]) + "). Click another atom to measure again.");
+        } else tellText("Measuring from " + nameOf(atom) + ": click a second atom.");
+        v.render();
+      },
+      clear: function() { clear(); getViewer().render(); }
+    };
+  }
+
+  // ── Small molecules (SDF, MOL2) ─────────────────────────────────
+  // One molecule at a time, as sticks coloured by element; a row of the
+  // table is a molecule.
+  function mountMolecules(container, o) {
+    var info = o.parsed.structure, S = o.state, dead = false, viewer = null, sizes = null, theme = null;
+    var wrap = el("div", "vw-3d");
+    container.appendChild(wrap);
+    var view = { destroy: function() { dead = true; if (sizes) sizes.disconnect(); if (theme) theme.disconnect(); if (viewer) release(viewer); wrap.remove(); } };
+    wrap.biopeekView = view; // for tests: view.viewer once drawn
+    if (o.inExtension) { inExtensionMessage(wrap); return view; }
+    var count = info.molecules.length;
+    if (!count) { wrap.appendChild(el("div", "vw-3d-message", "This file has no molecules to draw.")); return view; }
+    S.mol = o.row !== null && o.row !== undefined ? o.row : S.mol || 0;
+    S.shape = S.shape || "stick";
+    if (S.hydrogens === undefined) S.hydrogens = true;
+    var col = function(n) { return o.parsed.columns.indexOf(n); };
+    var bar = el("div", "vw-tk-bar");
+    function button(text, title, run) {
+      var b = el("button", "vw-tbtn", text);
+      b.type = "button";
+      b.title = title;
+      b.addEventListener("click", run);
+      bar.appendChild(b);
+      return b;
+    }
+    var prev = button("\u25c0", "The molecule before", function() { go(S.mol - 1); });
+    prev.setAttribute("aria-label", "Previous molecule");
+    var which = el("label", "vw-3d-choice", "Molecule "), num = el("input", "vw-tk-go vw-3d-mol");
+    num.type = "number"; num.min = 1; num.max = count;
+    num.setAttribute("aria-label", "Molecule number");
+    num.addEventListener("change", function() { go(Number(num.value) - 1); });
+    which.appendChild(num);
+    which.appendChild(document.createTextNode(" of " + count.toLocaleString()));
+    bar.appendChild(which);
+    var next = button("\u25b6", "The molecule after", function() { go(S.mol + 1); });
+    next.setAttribute("aria-label", "Next molecule");
+    var shape = el("label", "vw-3d-choice", "Show as "), pick = el("select", "vw-tk-seq");
+    [["stick", "Sticks"], ["ballstick", "Ball and stick"], ["sphere", "Spheres"], ["line", "Lines"]].forEach(function(p) { var op = el("option", "", p[1]); op.value = p[0]; pick.appendChild(op); });
+    pick.value = S.shape;
+    pick.addEventListener("change", function() { S.shape = pick.value; style(); });
+    shape.appendChild(pick);
+    bar.appendChild(shape);
+    var hLabel = el("label", "vw-3d-choice"), hTick = el("input");
+    hTick.type = "checkbox";
+    hTick.checked = S.hydrogens;
+    hTick.addEventListener("change", function() { S.hydrogens = hTick.checked; style(); });
+    hLabel.appendChild(hTick);
+    hLabel.appendChild(document.createTextNode(" Hydrogens"));
+    bar.appendChild(hLabel);
+    var measureBtn = button("Measure", "Click two atoms for their distance, three for an angle", function() {
+      S.measuring = !S.measuring;
+      measureBtn.setAttribute("aria-pressed", S.measuring ? "true" : "false");
+      if (!S.measuring && measure) measure.clear();
+      tell(S.measuring ? "Click two atoms for their distance, or three for the angle at the middle one." : "");
+    });
+    measureBtn.classList.add("vw-tk-toggle");
+    measureBtn.setAttribute("aria-pressed", S.measuring ? "true" : "false");
+    if (count === 1) { prev.hidden = true; next.hidden = true; which.hidden = true; }
+    button("Reset view", "Show the whole molecule again", function() { if (viewer) { viewer.zoomTo(); viewer.render(); } });
+    button("Save PNG", "Save the 3D view as a picture", function() {
+      if (viewer) o.save(pngBlob(viewer.pngURI()), o.name.replace(/\.(sdf|sd|mol|mol2)(\.gz)?$/i, "") + "-" + (S.mol + 1) + ".png");
+    });
+    button("Show in table", "Go to this molecule's row", function() { o.showRow(S.mol); });
+    wrap.appendChild(bar);
+    var detail = el("div", "vw-tk-detail");
+    detail.setAttribute("aria-live", "polite");
+    wrap.appendChild(detail);
+    var stage = el("div", "vw-3d-stage");
+    stage.tabIndex = 0;
+    stage.setAttribute("role", "img");
+    stage.setAttribute("aria-label", "3D view of a molecule of " + o.name + ". Arrow keys turn it, plus and minus zoom.");
+    var message = el("div", "vw-3d-message", "Loading the 3D view…");
+    stage.appendChild(message);
+    wrap.appendChild(stage);
+    var measure = null;
+    function about() {
+      var r = o.parsed.rows[S.mol];
+      if (!r) return "";
+      var name = r[col("name")];
+      return (name ? name + ": " : "") + r[col("formula")] + ", " + r[col("weight")] + " g/mol, " + r[col("heavy_atoms")] + " heavy atoms" + (r[col("coordinates")] === "2D" ? " (flat: the file gives 2D coordinates)" : "");
+    }
+    function tell(extra) { detail.textContent = about() + (extra ? ". " + extra : ""); }
+    function atomName(a) { return a.elem + (a.serial !== undefined ? a.serial : a.index + 1); }
+    function go(k) {
+      k = Math.max(0, Math.min(count - 1, k));
+      S.mol = k;
+      num.value = k + 1;
+      prev.disabled = k === 0;
+      next.disabled = k === count - 1;
+      if (measure) measure.clear();
+      tell(S.measuring ? "Click two atoms for their distance, or three for the angle at the middle one." : "");
+      if (viewer) draw(false);
+    }
+    function draw(keep) {
+      var m = info.molecules[S.mol];
+      viewer.removeAllModels();
+      viewer.removeAllLabels();
+      viewer.removeAllShapes();
+      viewer.addModel(info.text.slice(m.span[0], m.span[1]), info.format, { keepH: true });
+      viewer.setClickable({}, true, function(atom) {
+        if (S.measuring) { measure.pick(atom); return; }
+        detail.textContent = about() + ". Atom " + atomName(atom) + (atom.atom && atom.atom !== atom.elem ? " (" + atom.atom + ")" : "") + (atom.properties && atom.properties.charge ? ", charge " + atom.properties.charge : "") +
+          ", at " + [atom.x, atom.y, atom.z].map(function(v) { return v.toFixed(3); }).join(", ") + ".";
+      });
+      style();
+      if (!keep) viewer.zoomTo();
+      viewer.render();
+    }
+    function style() {
+      if (!viewer) return;
+      var scheme = { colorscheme: dark() ? "Jmol" : "default" };
+      var s = S.shape === "ballstick" ? { stick: Object.assign({ radius: 0.12 }, scheme), sphere: Object.assign({ scale: 0.28 }, scheme) }
+        : S.shape === "sphere" ? { sphere: Object.assign({}, scheme) } : S.shape === "line" ? { line: Object.assign({ linewidth: 2 }, scheme) } : { stick: Object.assign({ radius: 0.15 }, scheme) };
+      viewer.setStyle({}, s);
+      if (!S.hydrogens) viewer.setStyle({ elem: "H" }, {});
+      viewer.render();
+    }
+    go(S.mol);
+    load3Dmol().then(function(lib) {
+      if (dead) return;
+      var test = document.createElement("canvas");
+      if (!(test.getContext("webgl2") || test.getContext("webgl"))) throw new Error("this browser has WebGL turned off, which 3D needs");
+      var holder = el("div", "vw-3d-canvas");
+      stage.insertBefore(holder, message);
+      viewer = createViewer(lib, holder);
+      if (!viewer) throw new Error("WebGL did not start");
+      measure = measurer(function() { return viewer; }, atomName, function(t) { detail.textContent = about() + ". " + t; });
+      message.hidden = true;
+      draw(false);
+      stage.dataset.ready = "true";
+      view.viewer = viewer;
+      sizes = new ResizeObserver(function() { if (!dead) { viewer.resize(); viewer.render(); } });
+      sizes.observe(stage);
+      theme = new MutationObserver(function() { viewer.setBackgroundColor(background()); style(); });
+      theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    }).catch(function(e) {
+      if (dead) return;
+      stage.dataset.ready = "failed";
+      message.textContent = "The 3D view could not start: " + (e && e.message || e) + ". The table still shows every molecule.";
+    });
+    stage.addEventListener("keydown", function(e) {
+      if (!viewer || e.target !== stage || e.ctrlKey || e.metaKey || e.altKey) return;
+      var run = { ArrowLeft: function() { viewer.rotate(-10, "y"); }, ArrowRight: function() { viewer.rotate(10, "y"); }, ArrowUp: function() { viewer.rotate(-10, "x"); }, ArrowDown: function() { viewer.rotate(10, "x"); },
+        "+": function() { viewer.zoom(1.2); }, "=": function() { viewer.zoom(1.2); }, "-": function() { viewer.zoom(0.83); }, PageDown: function() { go(S.mol + 1); }, PageUp: function() { go(S.mol - 1); } }[e.key];
+      if (!run) return;
+      e.preventDefault();
+      e.stopPropagation();
+      run();
+      viewer.render();
+    });
+    return view;
+  }
 
   // o: { parsed, text, state, row (to start at, or null), inExtension, showRow(row), save(blob, name), name }
   api.mount = function(container, o) {
+    if (o.parsed.structure.kind === "molecules") return mountMolecules(container, o);
     var info = o.parsed.structure, S = o.state, dead = false, viewer = null, GL = null, surface = 0;
     var wrap = el("div", "vw-3d");
     container.appendChild(wrap);
     var view = { destroy: function() { dead = true; if (sizes) sizes.disconnect(); if (theme) theme.disconnect(); if (viewer) release(viewer); wrap.remove(); } };
-    // All 3Dmol viewers draw through one shared WebGL context. Arrays that one
-    // leaves switched on make every later viewer's drawing fail (an empty view
-    // after Sticks), so they are switched off here.
-    function release(v) {
-      try {
-        v.setClickable({}, false);
-        v.setViewChangeCallback(null);
-        v.clear();
-        var r = v.getRenderer(), g = r.getContext();
-        for (var i = g.getParameter(g.MAX_VERTEX_ATTRIBS) - 1; i >= 0; i--) g.disableVertexAttribArray(i);
-        r.dispose();
-        // One of its own, where it could not be shared: the browser allows only a few
-        if (g.canvas && g.canvas.isConnected) { var lose = g.getExtension("WEBGL_lose_context"); if (lose) lose.loseContext(); }
-      } catch (e) { /* going away anyway */ }
-    }
+    wrap.biopeekView = view; // for tests: view.viewer once drawn
     var sizes = null, theme = null;
 
     if (o.inExtension) {
-      var away = el("div", "vw-3d-message");
-      away.appendChild(el("p", "", "The 3D view is in the BioPeek web app. It is left out of the extension to keep the extension small."));
-      away.appendChild(el("p", "", "Open the web app and choose this file there. It opens in your browser, as it does here; nothing is uploaded."));
-      var a = el("a", "vw-tbtn", "Open the web app");
-      a.href = "https://peek.biolang.dev/";
-      a.target = "_blank";
-      a.rel = "noopener";
-      away.appendChild(a);
-      wrap.appendChild(away);
+      inExtensionMessage(wrap);
       return view;
     }
     if (!info.atoms) {
@@ -500,9 +720,7 @@
     });
     wrap.appendChild(bar);
     function fetchPng(uri) {
-      var bytes = atob(uri.split(",")[1]), b = new Uint8Array(bytes.length);
-      for (var i = 0; i < bytes.length; i++) b[i] = bytes.charCodeAt(i);
-      o.save(new Blob([b], { type: "image/png" }), o.name.replace(/\.(pdb|ent|cif|mmcif)(\.gz)?$/i, "") + ".png");
+      o.save(pngBlob(uri), o.name.replace(/\.(pdb|ent|cif|mmcif)(\.gz)?$/i, "") + ".png");
     }
     var detail = el("div", "vw-tk-detail");
     detail.setAttribute("aria-live", "polite");
@@ -604,18 +822,7 @@
       });
       viewer.render();
     }
-    // 3Dmol draws off the page whenever the browser has an OffscreenCanvas,
-    // also where that has no WebGL 2 (some Safari versions). It is kept from
-    // seeing it there, and then draws on the page's own canvas.
-    function createViewer(lib, holder) {
-      var off = root.OffscreenCanvas, works = false;
-      try { works = !!new off(1, 1).getContext("webgl2"); } catch (e) { /* no, then */ }
-      if (!works) root.OffscreenCanvas = undefined;
-      try { return lib.createViewer(holder, { backgroundColor: background(), antialias: true }); } finally { if (!works && off) root.OffscreenCanvas = off; }
-    }
     function note(text) { message.textContent = text; message.hidden = !text; message.classList.add("vw-3d-note"); }
-    function dark() { return document.documentElement.classList.contains("dark"); }
-    function background() { return getComputedStyle(document.documentElement).getPropertyValue("--vw-bg").trim(); }
 
     load3Dmol().then(function(lib) {
       if (dead) return;
