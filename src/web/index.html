@@ -624,7 +624,7 @@
     // On the first visit here, bring saved settings and recent files over from
     // biolang.dev/viewer before the viewer reads them; then start the viewer.
     (function () {
-      var scripts = ["viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "metrics.js", "plots.js", "abif.js", "trace.js", "tabix.js", "compare.js", "intersect.js", "bbi.js", "msa.js", "tree.js", "hits.js", "xlsx.js", "zstd.js", "parquet.js", "molecules.js", "mtx.js", "receive-file.js", "viewer.js"];
+      var scripts = ["viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "metrics.js", "plots.js", "abif.js", "trace.js", "tabix.js", "compare.js", "intersect.js", "bbi.js", "msa.js", "tree.js", "hits.js", "xlsx.js", "zstd.js", "parquet.js", "molecules.js", "mtx.js", "tablecharts.js", "receive-file.js", "viewer.js"];
       var input = document.getElementById("vw-file-input"), held = null;
       // A file chosen or dropped before the viewer is here waits for it
       function chosen() { if (input.files.length) held = Array.from(input.files); }

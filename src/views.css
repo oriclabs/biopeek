@@ -367,3 +367,7 @@ th.vw-sample-col { font-style: italic; }
 .vw-3d-chains > summary { list-style: none; cursor: pointer; }
 .vw-3d-chains > summary::-webkit-details-marker { display: none; }
 .vw-3d-chainlist { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; display: grid; grid-template-columns: repeat(4, auto); gap: 4px 12px; padding: 8px 10px; max-height: 260px; overflow: auto; background: var(--vw-bg); border: 1px solid var(--vw-border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); }
+
+/* Table charts: the controls above a chart */
+.vw-chart-controls { margin: 4px 0 8px; }
+.vw-chart-controls select { font: inherit; background: var(--vw-panel); color: var(--vw-text); border: 1px solid var(--vw-border); border-radius: 4px; padding: 2px 4px; max-width: 220px; }
