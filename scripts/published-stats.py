@@ -9,7 +9,10 @@ by that source's own software, not ours:
   tests expect;
 - VCF files from bcftools' test suite, with the `bcftools stats` output its
   tests expect;
-- FASTQ runs from ENA, with ENA's read and base counts and md5 sums.
+- FASTQ runs from ENA, with ENA's read and base counts and md5 sums;
+- BAM files the ENCODE processing pipeline made from real experiments,
+  with the samtools flagstat (and samtools stats) reports ENCODE
+  publishes for each, and its md5 sums.
 
 The files are downloaded into a cache folder (never into the repository)
 and checked against their sha256 (md5 for ENA, as ENA publishes it). The
@@ -72,6 +75,12 @@ VCF_CASES = [
 
 # Single-end Illumina runs at ENA (the read count is then the file's)
 RUNS = ["DRR094143", "DRR003736"]
+
+# ENCODE alignments with one samtools flagstat report: two DNase-seq
+# files (single-end, 36 bp mapped) and an RNA-seq file (paired, about
+# half its reads unmapped)
+ENCODE_FILES = ["ENCFF998HLF", "ENCFF512ZPM", "ENCFF098PYR"]
+ENCODE_SITE = "https://www.encodeproject.org"
 
 
 def fetch(url, tries=4):
@@ -248,6 +257,59 @@ def ena_run(cache, accession):
     }
 
 
+# ── ENCODE alignments ──────────────────────────────────────────────────
+
+def encode_json(path):
+    return fetch_json(ENCODE_SITE + path + ("&" if "?" in path else "?") + "frame=object&format=json")
+
+
+def encode_file(cache, accession):
+    f = encode_json(f"/files/{accession}/")
+    if f["status"] != "released" or f["file_format"] != "bam":
+        raise RuntimeError(f"{accession} is not a released BAM file")
+    name = accession + ".bam"
+    cached(cache, name, ENCODE_SITE + f["href"], f["md5sum"])
+    metrics = [encode_json(m) for m in f.get("quality_metrics", [])]
+    flagstat = [m for m in metrics if "SamtoolsFlagstatsQualityMetric" in m["@type"]]
+    if len(flagstat) != 1:
+        raise RuntimeError(f"{accession} has {len(flagstat)} flagstat reports")
+    q = flagstat[0]
+    both = lambda key: int(q.get(key, 0)) + int(q.get(key + "_qc_failed", 0))  # noqa: E731
+    # flagstat counts every record (secondary and supplementary too) in
+    # total and mapped, as BioPeek's Alignments and Mapped do
+    total, mapped = both("total"), both("mapped")
+    figures = {"Alignments": total, "Mapped": mapped, "Unmapped": total - mapped, "Map rate": 100 * mapped / total}
+    # its paired count is of primary records; when every record is paired
+    # the two definitions give the same number
+    if both("paired") == total:
+        figures["Paired"] = total
+    # and each line of BioPeek's read counts table, which is flagstat's
+    lines = {"total": "Total", "duplicates": "Duplicates", "mapped": "Mapped", "paired": "Paired in sequencing",
+             "read1": "Read 1", "read2": "Read 2", "paired_properly": "Properly paired", "with_itself": "Both mates mapped",
+             "singletons": "Mate not mapped (singletons)", "diff_chroms": "Mate on another sequence"}
+    for key, line in lines.items():
+        if key in q:
+            figures["Read counts: " + line] = int(q[key])
+    also = {}
+    stats = [m for m in metrics if "SamtoolsStatsQualityMetric" in m["@type"]]
+    if stats:
+        st = stats[0]
+        also.update({
+            "ENCODE samtools stats raw total sequences (primary)": st.get("raw total sequences"),
+            "ENCODE samtools stats reads mapped (primary)": st.get("reads mapped"),
+            "ENCODE samtools stats average length": st.get("average length"),
+            "ENCODE samtools stats maximum length": st.get("maximum length"),
+        })
+        if int(st.get("non-primary alignments", 0)) == 0 and st.get("raw total sequences") != total:
+            raise RuntimeError(f"{accession}: ENCODE's flagstat and stats reports differ")
+    return name, {
+        "kind": "sam",
+        "source": f"ENCODE {accession} ({f.get('dataset', '').strip('/')}, {f.get('assembly')}): samtools flagstat report",
+        "figures": figures,
+        "also": also,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--cache", default=os.path.join(os.path.expanduser("~"), ".cache", "biopeek-published"))
@@ -259,6 +321,7 @@ def main():
     jobs += [lambda s=s, e=e: samtools_case(args.cache, s, e) for s, e in SAM_CASES]
     jobs += [lambda v=v, e=e, k=k: bcftools_case(args.cache, tools, v, e, k) for v, e, k in VCF_CASES]
     jobs += [lambda r=r: ena_run(args.cache, r) for r in RUNS]
+    jobs += [lambda a=a: encode_file(args.cache, a) for a in ENCODE_FILES]
     for job in jobs:
         name, entry = job()
         entry["sha256"] = digest(os.path.join(args.cache, name))

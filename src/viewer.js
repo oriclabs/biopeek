@@ -1870,7 +1870,7 @@
     card.innerHTML = '<div class="vw-stat-label" style="color:var(--vw-amber)">' + (f.bam.region ? "One region" : "Partly loaded") + '</div>' +
       '<div style="font-size:13px;color:var(--vw-text-dim);margin:6px 0">' + escapeHtml("The figures and charts above cover the " +
       f.parsed.rows.length.toLocaleString() + " loaded reads" + (f.bam.region ? " of " + f.bam.region.label : "") +
-      ", except where they say whole file.") + '</div>';
+      ", except where they say whole file" + (f.bam.counts && !f.bam.region && !f.bam.counts.problem ? ", and the read counts at the top, which are the whole file's (Count every read)" : "") + ".") + '</div>';
     return card;
   }
 
@@ -1909,7 +1909,12 @@
     function count() {
       body.textContent = "Counting...";
       BamReader.flagstat(b.source, b.head, { onProgress: function(pos) { body.textContent = "Counting... " + Math.round(pos / f.size * 100) + "%"; } })
-        .then(function(res) { b.counts = res; show(); }, function(err) { body.textContent = "Could not count the reads: " + (err && err.message || err); });
+        .then(function(res) {
+          b.counts = res;
+          // the figures at the top become the whole file's too
+          if (f.truncated && !b.region && files[activeTab] === f && currentView === "stats") renderView();
+          else show();
+        }, function(err) { body.textContent = "Could not count the reads: " + (err && err.message || err); });
     }
     if (b.counts) show();
     else if (!f.truncated || f.size < 20 * 1024 * 1024) count();
@@ -4536,6 +4541,21 @@
     if (f._fullStats && f._fullStats.charts && f._fullStats.charts.cards) {
       stats = Object.assign({}, stats, f._fullStats.charts.cards);
       delete stats["Records loaded"];
+    }
+    // A BAM file read only in part, once every read is counted: the counts
+    // are the whole file's, as samtools flagstat gives them
+    var b = f.bam;
+    if (b && b.counts && !b.counts.problem && f.truncated && !b.region) {
+      var c = b.counts.counts, both = function(k) { return c[k][0] + c[k][1]; };
+      var total = both("total"), mapped = both("mapped");
+      stats = Object.assign({}, stats, {
+        "Alignments": total, "Mapped": mapped, "Unmapped": total - mapped,
+        "Map rate": total ? (mapped / total * 100).toFixed(1) + "%" : "0%"
+      });
+      // flagstat counts pairs among primary reads; the card counts every
+      // record, so it takes the whole-file count only when they are the same
+      if (both("secondary") + both("supplementary") === 0) stats["Paired"] = both("paired");
+      else delete stats["Paired"];
     }
     return stats;
   }

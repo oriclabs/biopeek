@@ -36,7 +36,7 @@ To check the Stats view against figures computed independently (Biopython, panda
 Two more sources of figures can stand in for the Python one, with `--reference FILE`:
 
 - `python3 scripts/tool-stats.py FILE... > tools.json` runs seqkit, bcftools and samtools on your files (on PATH, or in the folder `BIOTOOLS` names).
-- `python -I scripts/published-stats.py --cache DIR > published.json` downloads real files whose figures their source published: NCBI RefSeq genomes with NCBI's sequence reports, the SAM and VCF cases of samtools' and bcftools' test suites with the outputs those tests expect, and ENA runs with ENA's read and base counts (md5 checked). Then `node scripts/check-stats.mjs DIR --reference published.json`.
+- `python -I scripts/published-stats.py --cache DIR > published.json` downloads real files whose figures their source published: NCBI RefSeq genomes with NCBI's sequence reports, the SAM and VCF cases of samtools' and bcftools' test suites with the outputs those tests expect, ENA runs with ENA's read and base counts, and ENCODE BAM files with ENCODE's samtools flagstat reports (md5 checked). Then `node scripts/check-stats.mjs DIR --reference published.json`.
 
 Where a tool defines a figure differently (seqkit's GC counts N, bcftools puts AT>G under "others"), the difference is listed under "also" and not compared.
 

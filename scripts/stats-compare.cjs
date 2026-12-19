@@ -26,10 +26,19 @@ function agree(shown, expected) {
 }
 
 // The label and value of every card of the Stats view now shown.
+// Runs in the page: [label, shown] of every Stats card, and of each line of
+// a BAM file's read counts table ("Read counts: Duplicates"; the failed-QC
+// column as "Read counts, failed QC: ..."), its percentage left out.
 function readCards() {
-  return [...document.querySelectorAll("#vw-content .vw-stat-card")]
+  const cards = [...document.querySelectorAll("#vw-content .vw-stat-card")]
     .map((c) => [c.querySelector(".vw-stat-label")?.textContent?.trim(), c.querySelector(".vw-stat-value")?.textContent?.trim()])
     .filter(([label, value]) => label && value != null);
+  for (const tr of document.querySelectorAll("#vw-content .vw-bam-counts tbody tr")) {
+    const [name, passed, failed] = [...tr.cells].map((td) => td.textContent.trim());
+    cards.push(["Read counts: " + name, passed.replace(/\s*\(.*\)$/, "")]);
+    if (failed !== undefined) cards.push(["Read counts, failed QC: " + name, failed]);
+  }
+  return cards;
 }
 
 module.exports = { shownNumber, agree, readCards };

@@ -10,8 +10,8 @@
 // the reference figure of the same name. Numbers agree when they are equal
 // to the precision BioPeek shows them. Prints one line per figure that
 // differs, and a summary; exits 1 when any differs. A file too large to
-// load whole is checked after Compute Full-File Stats, so the figures are
-// of the whole file.
+// load whole is checked after Compute Full-File Stats (Count every read for
+// a BAM file), so the figures are of the whole file.
 //
 // With --write-reference FILE, writes what the reference script gives for
 // the files (the committed tests/reference/fixtures.json is made this way).
@@ -113,6 +113,12 @@ try {
     await page.locator("#vw-file-input").setInputFiles(file);
     await page.waitForSelector(".vw-tab", { timeout: 60000 });
     await page.waitForTimeout(500);
+    // A partly read BAM file asks for its index: go on without it
+    const skipIndex = page.locator(".vw-index-ask button[value=skip]");
+    if (await skipIndex.count()) {
+      await skipIndex.click();
+      await page.waitForTimeout(300);
+    }
     await page.keyboard.press("2");
     await page.waitForTimeout(800);
     const compute = page.getByRole("button", { name: "Compute Full-File Stats" });
@@ -121,6 +127,14 @@ try {
       await compute.first().click();
       await page.waitForFunction(() => ![...document.querySelectorAll("#vw-content button")]
         .some((b) => /Compute Full-File Stats|Computing/.test(b.textContent) && b.offsetParent), null, { timeout: 30 * 60 * 1000, polling: 1000 });
+      await page.waitForTimeout(800);
+      whole = true;
+    }
+    // A BAM file read in part: its reads counted through the whole file
+    const countReads = page.getByRole("button", { name: "Count every read" });
+    if (await countReads.count()) {
+      await countReads.first().click();
+      await page.waitForFunction(() => document.querySelector(".vw-bam-counts table"), null, { timeout: 30 * 60 * 1000, polling: 1000 });
       await page.waitForTimeout(800);
       whole = true;
     }
@@ -143,7 +157,7 @@ try {
     results.push(row);
 
     const bad = row.figures.filter((f) => !f.ok);
-    const head = `${bad.length ? "DIFFERS" : "ok     "} ${name}  (${row.figures.length} figures checked${whole ? "; after Compute Full-File Stats" : preview ? "; preview of a large file" : ""})`;
+    const head = `${bad.length ? "DIFFERS" : "ok     "} ${name}  (${row.figures.length} figures checked${whole ? "; whole file counted" : preview ? "; preview of a large file" : ""})`;
     console.log(head);
     for (const f of bad) console.log(`          ${f.label}: BioPeek ${f.shown}, reference ${f.expected}`);
     if (row.referenceError) console.log(`          reference could not read it: ${row.referenceError}`);
