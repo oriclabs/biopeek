@@ -206,3 +206,25 @@ test("PDB lines whose values sit outside their columns say so, and have no 3D", 
   const q = structure.parse("ok.pdb", ok);
   assert.equal(q.structure.misaligned, undefined);
 });
+
+test("one model of an mmCIF NMR entry, for the 3D view", () => {
+  const cif = [
+    "data_X", "#", "_entry.id X", "loop_",
+    "_atom_site.group_PDB", "_atom_site.id", "_atom_site.label_atom_id", "_atom_site.label_comp_id", "_atom_site.auth_asym_id",
+    "_atom_site.auth_seq_id", "_atom_site.Cartn_x", "_atom_site.Cartn_y", "_atom_site.Cartn_z", "_atom_site.type_symbol", "_atom_site.pdbx_PDB_model_num",
+    "ATOM 1 N MET A 1 1.0 2.0 3.0 N 1",
+    "ATOM 2 \"O5'\" DA A 2 1.5 2.5 3.5 O 1",
+    "ATOM 3 N MET A 1 9.0 9.0 9.0 N 2",
+    "ATOM 4 \"O5'\" DA A 2 9.5 9.5 9.5 O 2",
+    "#", "_struct.title 'two models'", "",
+  ].join("\n");
+  const one = structure.parseCif(structure.cifModel(cif, 1)).structure, two = structure.parseCif(structure.cifModel(cif, 2)).structure;
+  assert.deepEqual([one.atoms, one.models], [2, [1]]);
+  assert.deepEqual([two.atoms, two.models], [2, [2]]);
+  assert.match(structure.cifModel(cif, 2), /ATOM 4 "O5'" DA A 2 9\.5/);
+  assert.match(structure.cifModel(cif, 2), /_struct\.title 'two models'/);
+  // the whole file has both
+  assert.deepEqual(structure.parseCif(cif).structure.models, [1, 2]);
+  // a file with one model keeps all its atoms
+  assert.equal(structure.parseCif(structure.cifModel(text("1CRN.cif"), 1)).structure.atoms, structure.parseCif(text("1CRN.cif")).structure.atoms);
+});

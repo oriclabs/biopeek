@@ -215,3 +215,14 @@ test("repeated column names are made different, as R's make.unique", () => {
   assert.match(code, /"x": \[1\]/);
   assert.match(code, /"x\.1": \[2\]/);
 });
+
+test("firstRowIsData: a first row of values is data, a header of names or years is not", () => {
+  const rows = [[4.9, 3.0, "Iris-setosa"], [7.0, 3.2, "Iris-versicolor"], [6.3, 3.6, "Iris-virginica"]];
+  const types = ["num", "num", "str"];
+  assert.strictEqual(core.firstRowIsData(["5.1", "3.5", "Iris-setosa"], rows, types), true);
+  assert.strictEqual(core.firstRowIsData(["sepal_length", "sepal_width", "class"], rows, types), false);
+  // years as column names over percentages: outside the values, a header
+  assert.strictEqual(core.firstRowIsData(["2019", "2020", "gene"], [[12.5, 40], [80, 3.2]], types), false);
+  // no number columns: nothing to tell by, the first row stays the header
+  assert.strictEqual(core.firstRowIsData(["a", "b"], [["x", "y"]], ["str", "str"]), false);
+});

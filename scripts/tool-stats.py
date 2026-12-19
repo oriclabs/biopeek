@@ -82,6 +82,38 @@ def seqkit(path, fastq):
     return figures, also
 
 
+# ── FastQC ──────────────────────────────────────────────────────────────
+
+def fastqc_charts(path):
+    """FastQC's per-base mean quality (one position per row, --nogroup) and
+    its sequence length distribution, as references for BioPeek's charts."""
+    import tempfile
+    import zipfile
+
+    with tempfile.TemporaryDirectory() as out:
+        run(tool("fastqc"), "--nogroup", "--quiet", "--outdir", out, path)
+        report = next(os.path.join(out, n) for n in os.listdir(out) if n.endswith("_fastqc.zip"))
+        with zipfile.ZipFile(report) as z:
+            text = z.read(next(n for n in z.namelist() if n.endswith("fastqc_data.txt"))).decode()
+    sections, name = {}, None
+    for line in text.splitlines():
+        if line.startswith(">>END_MODULE"):
+            name = None
+        elif line.startswith(">>"):
+            name = line[2:].split("\t")[0]
+            sections[name] = []
+        elif name and not line.startswith("#"):
+            sections[name].append(line.split("\t"))
+    charts = {}
+    means = {row[0]: float(row[1]) for row in sections.get("Per base sequence quality", []) if row[0].isdigit()}
+    if means:
+        charts["Per-Base Quality"] = {"type": "means", "values": means, "decimals": 1}
+    lengths = sections.get("Sequence Length Distribution", [])
+    if lengths and all(row[0].isdigit() for row in lengths):
+        charts["Read Length Distribution"] = {"type": "histogram", "counts": {int(r[0]): int(float(r[1])) for r in lengths if float(r[1])}}
+    return charts
+
+
 # ── bcftools stats ──────────────────────────────────────────────────────
 
 def bcftools(path):
@@ -163,6 +195,8 @@ def reference(path):
             figures, also = seqkit(path, False)
         elif kind == "fastq":
             figures, also = seqkit(path, True)
+            if shutil.which("fastqc") or os.path.exists(os.path.join(BIN, "fastqc")):
+                return {"kind": kind, "figures": figures, "also": also, "charts": fastqc_charts(path)}
         elif kind == "vcf":
             figures, also = bcftools(path)
         elif kind == "sam":
@@ -175,7 +209,7 @@ def reference(path):
 
 
 def main():
-    result = {"_reference": {t: version(t) for t in ("seqkit", "bcftools", "samtools")}}
+    result = {"_reference": {t: version(t) for t in ("seqkit", "bcftools", "samtools", "fastqc")}}
     for path in sys.argv[1:]:
         result[os.path.basename(path)] = reference(path)
     json.dump(result, sys.stdout, indent=2)

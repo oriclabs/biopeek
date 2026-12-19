@@ -25,6 +25,12 @@
 - **Small numbers are shown in full in the table.** A p-value of 0.000012345 showed as 0, as numbers were cut to three decimals. The 1,234 button now turns separators off and on (it did nothing), and conditional formatting compares a cell's value, not its text (1,234 was read as 1).
 - **The BioLang console** loads every table, values as they are; columns of the same name are named as R names them (b, b.1); code made from the view keeps columns named r; and a console opened while another tab's was loading gets its own file.
 - **Questions and messages use BioPeek's own dialogs**, not the browser's boxes.
+- **The figures were also checked against the standard tools and published sources**: seqkit, bcftools, samtools (stats, flagstat, depth), tabix and FastQC run on the same files, and the figures NCBI, RCSB, ENA, ENCODE, EVA, UniProt and the UCI repository publish for their own files (`scripts/tool-stats.py`, `scripts/published-stats.py`). The Tracks view's depth, overlaps and gene models were compared with samtools depth, tabix and Ensembl's REST API (`scripts/track-reference.py`, `scripts/check-tracks.mjs`), and the 3D view's atoms, chains and residues with RCSB (`scripts/check-3d.mjs`).
+- **An mmCIF NMR entry draws one model in 3D.** All of its models were drawn over each other (3Dmol's mmCIF reader takes them as one), and choosing another model failed. A multi-model structure's Atoms figure is of one model, as RCSB and Biopython count it, with the records of every model beside it.
+- **A table with no header row keeps its first row.** When the first row is values like the rows below it (UCI's iris.data, abalone.data), it is read as data and the columns are named V1, V2… as R names them, with a note saying so.
+- **GenBank and EMBL files:** Compute Full-File Stats counts records, features, genes, CDS and GC from the whole file; it read them as a table.
+- **The GC content chart** of a FASTA or FASTQ file is computed from the sequences, so values that fall on a bin's edge are in the right bin, and bar charts say each bar's value on hover.
+- **Recent files too large to keep say so.** A file over 5 MB is marked Large; in Chrome and Edge, one that was dropped or opened with the installed app opens from disk again once allowed, and otherwise the message says to choose it again and why. The list says it holds the last 50 files.
 
 ## v1.5.0
 

@@ -40,7 +40,7 @@ const writeReference = option("--write-reference", null);
 // seqkit) or reference-stats.py, in place of running reference-stats.py
 const referenceFile = option("--reference", null);
 
-const KNOWN = /\.(fa|fasta|fna|faa|fas|fq|fastq|vcf|sam|bam|bed|bedgraph|bdg|narrowpeak|broadpeak|gff|gff3|gtf|csv|tsv|gb|gbk|gbff|embl|pdb|ent|cif)(\.gz)?$/i;
+const KNOWN = /\.(fa|fasta|fna|faa|fas|fq|fastq|vcf|sam|bam|bed|bedgraph|bdg|narrowpeak|broadpeak|gff|gff3|gtf|csv|tsv|data|txt|gb|gbk|gbff|embl|pdb|ent|cif)(\.gz)?$/i;
 let files = args.flatMap((given) => {
   const full = path.resolve(given);
   if (fs.statSync(full).isDirectory()) {
@@ -76,7 +76,7 @@ if (writeReference) {
 }
 
 // ── Comparing one figure (scripts/stats-compare.cjs) ───────────────────
-const { agree, readCards } = createRequire(import.meta.url)("./stats-compare.cjs");
+const { agree, readCards, readCharts, chartAgree } = createRequire(import.meta.url)("./stats-compare.cjs");
 
 // ── The viewer ─────────────────────────────────────────────────────────
 const web = path.join(root, "dist", "web");
@@ -138,7 +138,19 @@ try {
       await page.waitForTimeout(800);
       whole = true;
     }
+    // A BAM file whose reference has charts: read every read (up to a
+    // million), so the charts are the whole file's
+    const readAll = page.getByRole("button", { name: /^Read up to/ });
+    if (ref.charts && await readAll.count()) {
+      await readAll.first().click();
+      await page.waitForFunction(() => ![...document.querySelectorAll("#vw-content button")].some((b) => /^Read up to/.test(b.textContent)),
+        null, { timeout: 30 * 60 * 1000, polling: 1000 });
+      await page.keyboard.press("2");
+      await page.waitForTimeout(1500);
+      whole = true;
+    }
     const cards = await page.evaluate(readCards);
+    const charts = ref.charts ? await page.evaluate(readCharts) : {};
     const preview = await page.evaluate(() => /preview|of [\d,]+ records/i.test(document.getElementById("vw-count-chip")?.textContent || ""));
     await page.close();
 
@@ -152,15 +164,30 @@ try {
       checked++;
       if (!ok) differ++;
     }
+    row.charts = [];
+    for (const [name, spec] of Object.entries(ref.charts || {})) {
+      const title = Object.keys(charts).find((t) => t.startsWith(name));
+      if (!title) { row.referenceOnly.push("chart: " + name); continue; }
+      const { checked: marks, bad } = chartAgree(charts[title], spec, /sampled/.test(title));
+      row.charts.push({ chart: title, marks, bad });
+      checked++;
+      if (bad.length || !marks) differ++;
+    }
     const shownLabels = new Set(cards.map(([l]) => l));
     for (const label of Object.keys(expected)) if (!shownLabels.has(label)) row.referenceOnly.push(label);
     results.push(row);
 
     const bad = row.figures.filter((f) => !f.ok);
-    const head = `${bad.length ? "DIFFERS" : "ok     "} ${name}  (${row.figures.length} figures checked${whole ? "; whole file counted" : preview ? "; preview of a large file" : ""})`;
+    const chartsBad = row.charts.some((c) => c.bad.length || !c.marks);
+    const head = `${bad.length || chartsBad ? "DIFFERS" : "ok     "} ${name}  (${row.figures.length} figures checked${whole ? "; whole file counted" : preview ? "; preview of a large file" : ""})`;
     console.log(head);
     for (const f of bad) console.log(`          ${f.label}: BioPeek ${f.shown}, reference ${f.expected}`);
+    for (const c of row.charts) {
+      console.log(`          chart ${c.chart}: ${c.marks} marks checked${c.bad.length ? ", " + c.bad.length + " differ" : c.marks ? ", all agree" : ", none could be read"}`);
+      for (const b of c.bad.slice(0, 5)) console.log(`            ${b}`);
+    }
     if (row.referenceError) console.log(`          reference could not read it: ${row.referenceError}`);
+    for (const [key, d] of Object.entries(ref.disputed || {})) console.log(`          not compared, ${key}: ${d.why}`);
     for (const p of problems) console.log(`          page error: ${p}`);
   }
 } finally {

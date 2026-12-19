@@ -102,17 +102,23 @@
   // The file's words one at a time. `quoted` tells a quoted "loop_" or "?"
   // from the real thing.
   function cifWords(text) {
-    var at = 0, n = text.length, w = { quoted: false, next: next };
+    // w.start and w.end: where in the text the word last read lies
+    var at = 0, n = text.length, w = { quoted: false, next: next, start: 0, end: 0 };
     function next() {
+      var word = read();
+      w.end = at;
+      return word;
+    }
+    function read() {
       w.quoted = false;
       for (;;) {
         var c = text.charCodeAt(at);
-        if (at >= n) return null;
+        if (at >= n) { w.start = n; return null; }
         if (c === 35) { at = text.indexOf("\n", at); if (at === -1) at = n; continue; } // # comment
         if (c > 32) break;
         at++;
       }
-      var start = at;
+      var start = w.start = at;
       if (c === 59 && (at === 0 || text.charCodeAt(at - 1) === 10)) { // ; text over several lines
         var end = text.indexOf("\n;", at);
         if (end === -1) end = n;
@@ -131,6 +137,41 @@
       return text.substring(start, at);
     }
     return w;
+  }
+
+  // An mmCIF file with only one model's atoms, for 3Dmol: its mmCIF reader
+  // takes every model of an NMR entry as one, drawn over each other (its
+  // PDB reader keeps them apart). The rows of the atom list whose
+  // pdbx_PDB_model_num is another model are left out; the rest of the file
+  // is as it was.
+  function cifModel(text, model) {
+    var w = cifWords(text), word = w.next(), out = [], from = 0, blocks = 0;
+    var tag = function(x) { return x !== null && !w.quoted && x.charAt(0) === "_"; };
+    var reserved = function(x) { return !w.quoted && /^(loop_|stop_|global_)$|^(data_|save_)/i.test(x); };
+    while (word !== null) {
+      if (!w.quoted && /^data_/i.test(word) && blocks++) break;
+      if (w.quoted || !/^loop_$/i.test(word)) { word = w.next(); continue; }
+      var cols = [];
+      word = w.next();
+      while (tag(word)) { cols.push(word.toLowerCase()); word = w.next(); }
+      var mc = cols.indexOf("_atom_site.pdbx_pdb_model_num");
+      if (mc === -1 || cols[0].indexOf("_atom_site.") !== 0 || word === null) continue;
+      out.push(text.substring(from, w.start));
+      var i = 0, keep = false, rowStart = w.start, rows = [];
+      while (word !== null && !tag(word) && !reserved(word)) {
+        if (i === mc) keep = Number(word) === model;
+        if (++i === cols.length) {
+          if (keep) rows.push(text.substring(rowStart, w.end));
+          i = 0;
+          word = w.next();
+          rowStart = w.start;
+        } else word = w.next();
+      }
+      out.push(rows.join("\n") + "\n");
+      from = w.start;
+    }
+    out.push(text.substring(from));
+    return out.join("");
   }
 
   function parseCif(text) {
@@ -231,13 +272,14 @@
     ranges.forEach(function(g) { var a = byChain.get(g[1]); if (a) a.push(g); else byChain.set(g[1], [g]); });
     var round = function(v, d) { return isFinite(v) ? Number(v.toFixed(d)) : ""; };
     var counts = { protein: 0, DNA: 0, RNA: 0, ligand: 0, ion: 0, water: 0 }, chains = [], chainSet = new Map(), bMin = Infinity, bMax = -Infinity, bSum = 0, bAtoms = 0;
-    var firstModel = list.length ? list[0].model : 1;
+    var firstModel = list.length ? list[0].model : 1, modelAtoms = 0;
     var rows = list.map(function(r) {
       r.type = typeOf(r);
       if (r.type === "protein") (byChain.get(r.chain) || []).some(function(g) { if (r.num >= g[2] && r.num <= g[3]) { r.ss = g[0]; return true; } return false; });
       var b = r.bs ? r.b / r.bs : NaN;
       if (r.model === firstModel) {
         counts[r.type]++;
+        modelAtoms += r.atoms;
         if (isFinite(b)) { bMin = Math.min(bMin, b); bMax = Math.max(bMax, b); bSum += r.b; bAtoms += r.bs; }
         var c = chainSet.get(r.chain);
         if (!c) { c = { id: r.chain, polymer: 0 }; chainSet.set(r.chain, c); chains.push(c); }
@@ -256,7 +298,10 @@
     var stats = {};
     if (info.id) stats["Entry"] = info.id;
     if (manyModels) stats["Models"] = res.models.size;
-    stats["Atoms"] = res.atoms;
+    // Of one model, as the other counts here, RCSB and Biopython give it;
+    // an NMR entry's records of every model besides
+    stats["Atoms"] = manyModels ? modelAtoms : res.atoms;
+    if (manyModels) stats["Atom records (all models)"] = res.atoms;
     stats["Chains"] = chains.length;
     if (counts.protein) stats["Amino acids"] = counts.protein;
     if (counts.DNA || counts.RNA) stats["Nucleotides"] = counts.DNA + counts.RNA;
@@ -317,7 +362,7 @@
       legend: info.chains.slice(0, 20).map(function(c) { return [chains[c.id], "Chain " + (c.id || "(no name)")]; }).concat(info.chains.length > 20 ? [["", "and " + (info.chains.length - 20) + " more"]] : []) };
   }
 
-  var api = { parse: parse, parsePdb: parsePdb, parseCif: parseCif, colouring: colouring, plddtColour: plddtColour, ramp: ramp };
+  var api = { parse: parse, parsePdb: parsePdb, parseCif: parseCif, cifModel: cifModel, colouring: colouring, plddtColour: plddtColour, ramp: ramp };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
   root.BioPeekStructure = api;
 
@@ -516,7 +561,9 @@
       viewer.removeAllModels();
       viewer.removeAllSurfaces();
       // Its atoms as the file has them, not the crystal's repeats
-      if (info.models.length > 1) {
+      if (info.models.length > 1 && info.format === "cif") {
+        viewer.addModel(cifModel(o.text, S.model), "cif", { doAssembly: false, keepH: true });
+      } else if (info.models.length > 1) {
         sets = sets || GL.GLModel.parseMolData(o.text, info.format, { doAssembly: false, keepH: true, multimodel: true });
         viewer.addModel().addAtoms(sets[info.models.indexOf(S.model)]);
       } else viewer.addModel(o.text, info.format, { doAssembly: false, keepH: true });

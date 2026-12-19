@@ -816,6 +816,88 @@
     };
   }
 
+  // GenBank and EMBL flat files read line by line: the figures parseGenbank
+  // gives (Records, Total length, Features but source, Genes, CDS, GC % over
+  // A/C/G/T, and a lone record's Topology and Organism), by its rules.
+  function flatFileSummary() {
+    var records = 0, total = 0, features = 0, genes = 0, cds = 0, gc = 0, acgt = 0;
+    var embl = null, rec = null, section = null;
+    function finish() {
+      if (!rec) return;
+      records++;
+      total += rec.seq || rec.stated;
+      if (records === 1) { var first = rec; flat.first = first; }
+      rec = null; section = null;
+    }
+    function feature(line) {
+      if (line.charAt(5) === " ") return;
+      var key = line.substring(5, 21).trim();
+      if (!key) return;
+      if (key !== "source") features++;
+      if (key === "gene") genes++;
+      else if (key === "CDS") cds++;
+    }
+    function sequence(line) {
+      for (var i = 0; i < line.length; i++) {
+        var c = line.charCodeAt(i);
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+          rec.seq++;
+          c &= ~32;
+          if (c === 71 || c === 67) { gc++; acgt++; } else if (c === 65 || c === 84) acgt++;
+        }
+      }
+    }
+    var flat = {
+      first: null,
+      line: function(raw) {
+        var line = raw.replace(/\s+$/, "");
+        if (!line) return;
+        if (embl === null) embl = /^ID {3}/.test(line);
+        if (line === "//") { finish(); return; }
+        if (embl) {
+          var code = line.substring(0, 2), body = line.substring(5);
+          if (code === "ID") {
+            finish();
+            var bp = (body.match(/(\d+)\s*(BP|AA)\.?\s*$/i) || [])[1];
+            rec = { stated: bp ? parseInt(bp, 10) : 0, seq: 0, topology: /circular/i.test(body) ? "circular" : "linear", organism: "" };
+          } else if (!rec) return;
+          else if (code === "OS") { if (!rec.organism) rec.organism = body.trim(); }
+          else if (code === "FT") { section = "features"; feature("  " + line.substring(2)); }
+          else if (code === "SQ") section = "seq";
+          else if (code === "  " && section === "seq") sequence(line);
+          return;
+        }
+        if (/^LOCUS\s/.test(line)) {
+          finish();
+          var t = line.substring(12).trim().split(/\s+/), len = 0;
+          for (var k = 1; k < t.length; k++) if (/^(bp|aa)$/i.test(t[k]) && /^\d+$/.test(t[k - 1])) len = parseInt(t[k - 1], 10);
+          rec = { stated: len, seq: 0, topology: /\bcircular\b/i.test(line) ? "circular" : "linear", organism: "" };
+          return;
+        }
+        if (!rec) return;
+        if (/^[A-Z]/.test(line)) {
+          var field = line.substring(0, 12).trim();
+          section = field === "FEATURES" ? "features" : field === "ORIGIN" ? "seq" : null;
+          return;
+        }
+        if (section === "seq") sequence(line);
+        else if (section === "features") feature(line);
+        else if (section === null && /^ {2}ORGANISM/.test(line)) rec.organism = line.substring(12).trim();
+      },
+      result: function() {
+        finish();
+        var out = { "Records": records, "Total length": total, "Features": features, "Genes": genes, "CDS": cds };
+        if (acgt) out["GC %"] = Number((gc / acgt * 100).toFixed(1));
+        if (records === 1 && flat.first) {
+          out["Topology"] = flat.first.topology;
+          if (flat.first.organism) out["Organism"] = flat.first.organism;
+        }
+        return out;
+      }
+    };
+    return flat;
+  }
+
   function wholeFileSummary(parsed) {
     var fmt = parsed.format, sub = parsed.subtype && parsed.subtype !== "bed" ? parsed.subtype : null;
     var protein = parsed.seqType === "protein";
@@ -825,6 +907,7 @@
     var q = { means: 0, meanSum: 0, q30Reads: 0, bases: 0, q30: 0 };
     var rows = 0, mapped = 0, paired = 0, sumWidth = 0;
     var value = { len: 0, weighted: 0, min: Infinity, max: -Infinity }, signal = { n: 0, sum: 0 }, withQ = 0, qBelow = 0;
+    var flat = fmt === "genbank" ? flatFileSummary() : null;
     var means = (parsed.columns || []).map(function(col, ci) {
       return (parsed.colTypes || [])[ci] === "num" ? { sum: 0, n: 0 } : null;
     });
@@ -834,6 +917,8 @@
       seqOpen = false; seqLen = 0;
     }
     return {
+      // A GenBank or EMBL line.
+      flatLine: function(line) { if (flat) flat.line(line); },
       // A FASTA line, header or sequence.
       fastaLine: function(line) {
         if (line.charAt(0) === ">") { endSequence(); seqOpen = true; return; }
@@ -895,6 +980,7 @@
       // The figures, or null for a format without a summary here.
       result: function() {
         var total;
+        if (flat) return flat.result();
         if (fmt === "fasta") {
           endSequence();
           var n = lengths.n();
@@ -1160,6 +1246,32 @@
   // Column names made different as R's make.unique does: a second "b" is
   // "b.1", a third "b.2", skipping names already taken. (A table literal
   // keeps one column per name, so a repeated one was lost.)
+  // Whether a table's first row is a header. It is data when every number
+  // column (types[ci] "num", judged from the rows below) has a number there
+  // too, inside the range of that column's first 100 values, as UCI's
+  // iris.data and abalone.data start. A header of years over a column of
+  // percentages (2019 above 0 to 100) stays a header; a table with no
+  // number columns keeps its first row as the header.
+  function firstRowIsData(first, rows, types) {
+    var numberColumns = 0;
+    for (var ci = 0; ci < types.length; ci++) {
+      if (types[ci] !== "num") continue;
+      numberColumns++;
+      var text = first[ci] === undefined ? "" : String(first[ci]).trim();
+      var v = Number(text);
+      if (text === "" || isNaN(v)) return false;
+      var min = Infinity, max = -Infinity;
+      for (var ri = 0; ri < Math.min(rows.length, 100); ri++) {
+        var cell = rows[ri][ci], n = typeof cell === "number" ? cell : Number(String(cell).trim());
+        if (cell === undefined || String(cell).trim() === "" || isNaN(n)) continue;
+        if (n < min) min = n;
+        if (n > max) max = n;
+      }
+      if (!(v >= min && v <= max)) return false;
+    }
+    return numberColumns > 0;
+  }
+
   function uniqueNames(columns) {
     var taken = new Set(columns.map(String)), seen = new Set();
     return columns.map(function(c) {
@@ -1504,6 +1616,7 @@
     bioLangTable: bioLangTable,
     blString: blString,
     uniqueNames: uniqueNames,
+    firstRowIsData: firstRowIsData,
     distinctCounter: distinctCounter,
     vcfVariantStats: vcfVariantStats,
     vcfHasAlt: vcfHasAlt,

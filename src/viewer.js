@@ -100,7 +100,7 @@
     var DB_NAME = "BioPeekHistory";
     var DB_VERSION = 1;
     var STORE_NAME = "files";
-    var MAX_ENTRIES = 50;
+    var MAX_ENTRIES = 50; // the newest; older ones drop off
     var SESSION_LIMIT = 5 * 1024 * 1024; // 5 MB — store content for files under this
 
     var dbPromise = null;
@@ -211,7 +211,39 @@
       });
     }
 
-    return { open: open, addEntry: addEntry, getAll: getAll, getById: getById, remove: remove, clearAll: clearAll, SESSION_LIMIT: SESSION_LIMIT };
+    return { open: open, addEntry: addEntry, getAll: getAll, getById: getById, remove: remove, clearAll: clearAll, SESSION_LIMIT: SESSION_LIMIT, MAX_ENTRIES: MAX_ENTRIES };
+  })();
+
+  // Where a file came from on disk, when the browser says (Chrome and Edge,
+  // for a file dropped or opened with the installed app): a recent file too
+  // large to keep then opens from there again, after the browser asks once.
+  // By name, to a promise of the handle.
+  var diskHandles = (function() {
+    var byName = new Map();
+    function note(name, handle) { if (name && handle) byName.set(name, Promise.resolve(handle).catch(function() { return null; })); }
+    function fromDrop(dt) {
+      Array.from(dt.items || []).forEach(function(item) {
+        if (item.kind !== "file" || typeof item.getAsFileSystemHandle !== "function") return;
+        var file = item.getAsFile();
+        if (file) note(file.name, item.getAsFileSystemHandle().then(function(h) { return h && h.kind === "file" ? h : null; }));
+      });
+    }
+    // A decompressed file keeps its .gz handle
+    function of(name) {
+      return byName.get(name) || byName.get(name + ".gz") || byName.get(name + ".bgz") || Promise.resolve(null);
+    }
+    // The file again, or why not: "denied" when the person said no,
+    // "gone" when it is not there any more
+    function reopen(handle) {
+      var ask = handle.queryPermission ? handle.queryPermission({ mode: "read" }) : Promise.resolve("granted");
+      return ask.then(function(state) {
+        return state === "granted" || !handle.requestPermission ? state : handle.requestPermission({ mode: "read" });
+      }).then(function(state) {
+        if (state !== "granted") throw new Error("denied");
+        return handle.getFile().catch(function() { throw new Error("gone"); });
+      });
+    }
+    return { note: note, fromDrop: fromDrop, of: of, reopen: reopen };
   })();
 
   // ── DOM refs ───────────────────────────────────────────────────
@@ -644,6 +676,13 @@
       }
       return nums > count * 0.7 ? "num" : "str";
     });
+    // A first row of data, not names: it is a row, and the columns are
+    // named as R names them (V1, V2, ...)
+    var noHeader = rows.length > 0 && core.firstRowIsData(header, rows, types);
+    if (noHeader) {
+      rows.unshift(header);
+      header = header.map(function(_, ci) { return "V" + (ci + 1); });
+    }
     // Convert numeric columns: a number becomes one; "NA", "." or a blank
     // stays as written (it became NaN, or 0 for a space)
     rows.forEach(function(row) {
@@ -657,7 +696,8 @@
     });
     var stats = csvStatsOf(header, types, rows);
     if (preamble) stats["Comment lines"] = preamble.split("\n").filter(function(l) { return l.charAt(0) === "#"; }).length;
-    return { columns: header, colTypes: types, rows: rows, preamble: preamble, stats: stats };
+    var warnings = noHeader ? ["The first row holds values, not column names, so it is read as a row; the columns are named V1 to V" + header.length + "."] : [];
+    return { columns: header, colTypes: types, rows: rows, preamble: preamble, stats: stats, noHeader: noHeader, warnings: warnings };
   }
 
   // Stats for numeric columns
@@ -2064,15 +2104,20 @@
       if (s.variants !== undefined) histStats.variants = s.variants;
       if (s.intervals !== undefined) histStats.intervals = s.intervals;
     }
-    HistoryDB.addEntry({
-      id: entryId,
-      name: name,
-      format: parsed.format || "unknown",
-      size: size,
-      rowCount: parsed.rows ? parsed.rows.length : 0,
-      date: Date.now(),
-      stats: histStats,
-      content: text && size <= HistoryDB.SESSION_LIMIT ? text : null
+    var indexName = file.bam && file.bam.indexName;
+    Promise.all([diskHandles.of(name), indexName ? diskHandles.of(indexName) : null]).then(function(h) {
+      return HistoryDB.addEntry({
+        id: entryId,
+        name: name,
+        format: parsed.format || (file.bam ? "bam" : "unknown"),
+        size: size,
+        rowCount: parsed.rows ? parsed.rows.length : 0,
+        date: Date.now(),
+        stats: histStats,
+        content: text && size <= HistoryDB.SESSION_LIMIT ? text : null,
+        handle: h[0] || null,
+        indexHandle: h[1] || null
+      });
     }).catch(function() {});
     store.set("vw-last-session", entryId);
 
@@ -4041,8 +4086,10 @@
       if (d.label.length > labelChars) lbl.innerHTML += "<title>" + escapeHtml(d.label) + "</title>";
       svg.appendChild(lbl);
 
-      // Bar
-      svg.appendChild(svgEl("rect", { x: pad.left, y: y, width: Math.max(bw, 2), height: barH, fill: color, rx: 3, opacity: 0.85 }));
+      // Bar, with its full label and value on hover
+      var rect = svgEl("rect", { x: pad.left, y: y, width: Math.max(bw, 2), height: barH, fill: color, rx: 3, opacity: 0.85 });
+      rect.innerHTML = "<title>" + escapeHtml(d.label) + ": " + d.value.toLocaleString("en-US") + "</title>";
+      svg.appendChild(rect);
 
       // Value
       var vt = svgEl("text", { x: pad.left + bw + 6, y: y + barH / 2 + 4, style: "fill: var(--vw-text)", "font-size": 10, "font-family": "var(--vw-mono)" });
@@ -4160,14 +4207,13 @@
     return svg;
   }
 
-  // GC content per sequence (FASTA)
-  // GC% per sequence. DNA FASTA rows carry gc_pct; otherwise it is counted
-  // from the sequence column. (Column 3 was read as the sequence, but for
-  // DNA FASTA it is gc_pct, so the chart was always empty.)
+  // GC% per sequence, counted from the sequence column as the whole-file
+  // chart counts it (the gc_pct column is rounded to 0.1, which moves
+  // values across bar edges); gc_pct only when there is no sequence.
   function svgGcContent(parsed) {
     var rows = parsed.rows;
     var gcCol = parsed.columns.indexOf("gc_pct");
-    if (gcCol >= 0) {
+    if (gcCol >= 0 && parsed.colTypes.indexOf("seq") < 0) {
       return svgHistogram(rows.map(function(r) { return Number(r[gcCol]); }), { color: "#22d3ee", label: "GC %", bins: 30 });
     }
     var seqCol = parsed.colTypes.indexOf("seq");
@@ -5359,6 +5405,7 @@
       },
       // A FASTA line and a FASTQ read, for the summary cards.
       fastaLine: function(line) { if (summary) summary.fastaLine(line); },
+      flatLine: function(line) { if (summary) summary.flatLine(line); },
       fastqRead: function(len, qual) { if (summary) summary.fastqRead(len, qual); },
       // One record's number for a distribution (FASTA and FASTQ).
       value: function(key, v) {
@@ -5540,8 +5587,14 @@
         return;
       }
 
+      // GenBank and EMBL: the summary reads them; they are not tables
+      if (fmt === "genbank") {
+        charts.flatLine(line);
+        return;
+      }
+
       // Tabular formats: split by delimiter
-      if (!headerSkipped && (fmt === "csv" || fmt === "tsv")) {
+      if (!headerSkipped && (fmt === "csv" || fmt === "tsv") && !f.parsed.noHeader) {
         headerSkipped = true;
         return; // skip header row
       }
@@ -9185,6 +9238,7 @@
   document.addEventListener("drop", function(e) {
     e.preventDefault();
     dropZone.classList.remove("drag-over");
+    diskHandles.fromDrop(e.dataTransfer);
     if (e.dataTransfer.files.length) loadFiles(e.dataTransfer.files);
   });
   dropZone.addEventListener("dragenter", function() { dropZone.classList.add("drag-over"); });
@@ -9771,6 +9825,7 @@
       // All at once, as a drop does: a BAM opened with its .bai is then
       // paired, and a .gz goes through the same streaming path
       if (!params.files || !params.files.length) return;
+      params.files.forEach(function(handle) { diskHandles.note(handle.name, handle); });
       Promise.all(params.files.map(function(handle) { return handle.getFile(); })).then(function(list) {
         loadFiles(list);
       });
@@ -9886,7 +9941,10 @@
         item.className = "vw-recent-item";
 
         var badge = '<span class="vw-recent-badge">' + escapeHtml(entry.format) + '</span>';
-        var cached = entry.content ? '<span class="vw-recent-cached" title="Cached — instant restore"></span>' : '';
+        var big = entry.size > HistoryDB.SESSION_LIMIT, why = big ? "Over 5 MB, so not kept in this browser" : "Not kept in this browser";
+        var cached = entry.content ? '<span class="vw-recent-cached" title="Kept in this browser: opens at once"></span>'
+          : '<span class="vw-recent-large" title="' + why + (entry.handle ? ": it opens from disk again, once you allow it" : ": you choose the file again") + '">'
+            + (big ? "Large" : "Not kept") + (entry.handle ? ", from disk" : ", choose again") + '</span>';
         var name = '<span class="vw-recent-name">' + escapeHtml(entry.name) + '</span>';
         var meta = '<span class="vw-recent-meta">' + formatBytes(entry.size) + ' · ' + (entry.rowCount || 0) + ' rows · ' + formatTimeAgo(entry.date) + '</span>';
         var removeBtn = '<button class="vw-recent-remove" title="Remove from history">&times;</button>';
@@ -9896,14 +9954,8 @@
         // Click to restore
         item.addEventListener("click", function(e) {
           if (e.target.classList.contains("vw-recent-remove")) return;
-          if (entry.content) {
-            addFile(entry.name, entry.size, entry.content, false);
-          } else {
-            // No cached content — prompt file picker
-            // The picker must open from the click itself, so it opens first.
-            showToast("\"" + entry.name + "\" was too large to keep: choose it again");
-            document.getElementById("vw-file-input").click();
-          }
+          if (entry.content) addFile(entry.name, entry.size, entry.content, false);
+          else openLargeAgain(entry);
         });
 
         // Remove button
@@ -9921,6 +9973,32 @@
       panel.style.display = "";
     }).catch(function() {
       panel.style.display = "none";
+    });
+  }
+
+  // A recent file that was not kept: from disk when BioPeek knows where it is
+  // and may read it, otherwise the person chooses it again. The picker opens
+  // from the click itself, as browsers want.
+  function openLargeAgain(entry) {
+    var choose = function(why) {
+      showToast(why + " Choose " + entry.name + " again to open it.");
+      document.getElementById("vw-file-input").click();
+    };
+    if (!entry.handle) {
+      choose(entry.size > HistoryDB.SESSION_LIMIT ? entry.name + " (" + formatBytes(entry.size) + ") is over the 5 MB BioPeek keeps in this browser." : entry.name + " is not kept in this browser.");
+      return;
+    }
+    diskHandles.reopen(entry.handle).then(function(file) {
+      diskHandles.note(file.name, entry.handle);
+      var list = [file];
+      if (!entry.indexHandle) return list;
+      return diskHandles.reopen(entry.indexHandle).then(function(index) {
+        diskHandles.note(index.name, entry.indexHandle);
+        return list.concat(index);
+      }, function() { return list; });
+    }).then(function(list) { loadFiles(list); }, function(err) {
+      if (err && err.message === "denied") showToast("BioPeek was not allowed to read " + entry.name + ". Choose it again, or allow reading it when asked.");
+      else choose(entry.name + " is not where it was: it may have been moved, renamed or deleted.");
     });
   }
 
@@ -9953,10 +10031,17 @@
           actions: [{ label: "Restore", primary: true, run: function() { addFile(entry.name, entry.size, entry.content, false); } }],
           onClose: forget
         });
+      } else if (entry.handle) {
+        showNotice({
+          id: "vw-restore-notice",
+          text: "Open your last file again? " + entry.name + " (" + formatBytes(entry.size) + ") opens from disk.",
+          actions: [{ label: "Open", primary: true, run: function() { openLargeAgain(entry); } }],
+          onClose: forget
+        });
       } else {
         showNotice({
           id: "vw-restore-notice",
-          text: "Open " + entry.name + " (" + formatBytes(entry.size) + ") again? Choose the file to re-open it.",
+          text: "Open " + entry.name + " (" + formatBytes(entry.size) + ") again? It is not kept in this browser, so choose the file.",
           actions: [{ label: "Choose file", primary: true, run: function() { document.getElementById("vw-file-input").click(); } }],
           onClose: forget
         });

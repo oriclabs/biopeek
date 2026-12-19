@@ -363,7 +363,9 @@
     .vw-recent-badge { font-family: var(--vw-mono); font-size: 12px; padding: 1px 6px; border-radius: 4px; background: rgba(124,58,237,0.15); color: var(--vw-accent); text-transform: uppercase; font-weight: 600; }
     .vw-recent-name { font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
     .vw-recent-meta { font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text-muted); white-space: nowrap; }
-    .vw-recent-cached { width: 6px; height: 6px; border-radius: 50%; background: var(--vw-green); flex-shrink: 0; title: "Cached — instant restore"; }
+    .vw-recent-cached { width: 6px; height: 6px; border-radius: 50%; background: var(--vw-green); flex-shrink: 0; }
+    .vw-recent-large { font-family: var(--vw-sans); font-size: 11px; color: var(--vw-text-muted); border: 1px solid var(--vw-border); border-radius: 4px; padding: 0 5px; white-space: nowrap; flex-shrink: 0; }
+    .vw-recent-note { font-family: var(--vw-sans); font-size: 12px; color: var(--vw-text-muted); margin-top: 6px; }
     .vw-recent-remove { background: none; border: none; color: var(--vw-text-muted); cursor: pointer; font-size: 14px; padding: 0 2px; line-height: 1; opacity: 0; transition: opacity 0.15s; }
     .vw-recent-item:hover .vw-recent-remove { opacity: 1; }
     .vw-recent-remove:hover { color: var(--vw-red, #f87171); }
@@ -498,10 +500,11 @@
       <!-- Recent files (populated from IndexedDB) -->
       <div class="vw-recent-panel" id="vw-recent-panel" style="display:none">
         <div class="vw-recent-header">
-          <span>Recent Files</span>
+          <span>Recent files</span>
           <button class="vw-recent-clear" id="vw-clear-history">Clear history</button>
         </div>
         <div class="vw-recent-list" id="vw-recent-list"></div>
+        <p class="vw-recent-note">The last 50 files you opened. Text files up to 5 MB are kept in this browser and open at once; larger ones and BAM files open from disk again where the browser allows it (Chrome, Edge), otherwise you choose them again.</p>
       </div>
       <table class="vw-formats">
         <caption>What BioPeek opens, and the charts it draws</caption>
