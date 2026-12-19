@@ -3874,7 +3874,8 @@
     var w = opts.width || chartWidth(460), h = opts.height || 130;
     var pad = { top: 16, right: 12, bottom: 28, left: 40 };
     var maxPos = 0;
-    var sampleN = Math.min(rows.length, 5000);
+    var sampleN = opts.totals ? 0 : Math.min(rows.length, 5000);
+    if (opts.totals) maxPos = opts.totals.sums.length;
 
     // Accumulate quality sums per position
     for (var ri = 0; ri < sampleN; ri++) {
@@ -3886,6 +3887,9 @@
     var posCount = Math.min(maxPos, 150); // cap at 150 positions
     var sums = new Float64Array(posCount);
     var counts = new Uint32Array(posCount);
+    if (opts.totals) {
+      for (var tp = 0; tp < posCount; tp++) { sums[tp] = opts.totals.sums[tp]; counts[tp] = opts.totals.counts[tp]; }
+    }
 
     for (var ri = 0; ri < sampleN; ri++) {
       var q = String(rows[ri][4] || rows[ri][rows[ri].length - 1]);
@@ -4131,7 +4135,43 @@
       cells.forEach(function(v) { if (v !== null && Math.abs(v) > top) top = Math.abs(v); });
       grid[c] = cells;
     });
+    return drawPositionTrack(chroms, grid, maxEnd, globalMax, binSize, top, o);
+  }
 
+  // The same track from the whole-file pass's bins (POSITION_BIN wide). Its
+  // bins are a whole number of those, so each count or overlap lands in
+  // exactly one of them.
+  function svgPositionTrackFromBins(per, o) {
+    var BINS = 100;
+    var chroms = Object.keys(per).filter(function(c) { return per[c].any; }).sort(chromOrder).slice(0, 24);
+    if (!chroms.length) return document.createTextNode("(no positions)");
+    var globalMax = 0, maxEnd = {};
+    chroms.forEach(function(c) {
+      maxEnd[c] = Math.max(per[c].maxEnd, 1);
+      if (maxEnd[c] > globalMax) globalMax = maxEnd[c];
+    });
+    var fine = POSITION_BIN;
+    var binSize = Math.max(fine, Math.ceil(Math.ceil(globalMax / BINS) / fine) * fine);
+    var grid = {}, top = 0;
+    chroms.forEach(function(c) {
+      var sum = new Array(BINS).fill(0), wt = new Array(BINS).fill(0), p = per[c];
+      var src = o.value === undefined ? p.n : p.s;
+      src.forEach(function(v, fb) {
+        var b = Math.min(BINS - 1, Math.floor(fb * fine / binSize));
+        sum[b] += v;
+        wt[b] += o.value === undefined ? 1 : p.w[fb];
+      });
+      var cells = sum.map(function(sv, b) {
+        if (!wt[b]) return null;
+        return o.value === undefined ? sv : sv / wt[b];
+      });
+      cells.forEach(function(v) { if (v !== null && Math.abs(v) > top) top = Math.abs(v); });
+      grid[c] = cells;
+    });
+    return drawPositionTrack(chroms, grid, maxEnd, globalMax, binSize, top, o);
+  }
+
+  function drawPositionTrack(chroms, grid, maxEnd, globalMax, binSize, top, o) {
     var labelW = 64, plotW = chartWidth(972) - 72, rowH = 12, gap = 5, axisH = 22;
     var w = labelW + plotW + 8, h = chroms.length * (rowH + gap) + axisH;
     var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, class: "vw-position-track" });
@@ -4171,6 +4211,10 @@
       var chr = String(r[chromCol] || "");
       if (chr && chr !== "*") chromCounts[chr] = (chromCounts[chr] || 0) + 1;
     });
+    return svgChromBars(chromCounts);
+  }
+
+  function svgChromBars(chromCounts) {
     // Sort: chr1-22, chrX, chrY, then others
     var entries = Object.entries(chromCounts).sort(function(a, b) {
       return chromOrder(a[0], b[0]);
@@ -4250,6 +4294,10 @@
   function svgFeatureTypes(rows) {
     var counts = {};
     rows.forEach(function(r) { var t = String(r[2] || ""); if (t) counts[t] = (counts[t] || 0) + 1; });
+    return svgFeatureTypeBars(counts);
+  }
+
+  function svgFeatureTypeBars(counts) {
     var entries = Object.entries(counts).sort(function(a, b) { return b[1] - a[1]; }).slice(0, 12);
     var colors = ["#a78bfa", "#7c3aed", "#6d28d9", "#818cf8", "#c084fc", "#e879f9"];
     return svgBarChart(entries.map(function(e, i) {
@@ -4384,6 +4432,9 @@
     container.className = "vw-stats";
 
     var stats = f.parsed.stats || {};
+    if (f._fullStats && f._fullStats.charts && f._fullStats.charts.cards) {
+      stats = Object.assign({}, stats, f._fullStats.charts.cards);
+    }
 
     // Feature 5: FASTQ QC verdict badge
     if (f.parsed.format === "fastq") {
@@ -4427,12 +4478,33 @@
     });
 
     // ── Format-specific SVG charts ──
+    // Once the whole file has been streamed (Compute Full-File Stats), the
+    // charts come from that pass: counts are exact, distributions come from
+    // a uniform sample of the whole file. Each title says which it shows.
+    var whole = (f._fullStats && f._fullStats.charts) || null;
+    var firstOnly = f.truncated ? " (first " + f.parsed.rows.length.toLocaleString() + " records)" : "";
+    var exactly = whole ? " (whole file)" : firstOnly;
+    var sampled = !whole ? firstOnly : whole.sampled
+      ? " (" + whole.sample.length.toLocaleString() + " records sampled from the whole file)" : " (whole file)";
+    var chartRows = whole ? whole.sample : f.parsed.rows;
+    var byChrom = function(rows, col) { return whole ? svgChromBars(whole.chrom) : svgChromDistribution(rows, col); };
+    var along = function(rows, o) { return whole ? svgPositionTrackFromBins(whole.positions, o) : svgPositionTrack(rows, o); };
+    var valuesOf = function(key, fromRows) {
+      if (!whole) return fromRows();
+      return whole.values[key] ? whole.values[key].kept : [];
+    };
+    var valueNote = function(key) {
+      if (!whole) return firstOnly;
+      var v = whole.values[key];
+      return v && v.seen > v.kept.length ? " (" + v.kept.length.toLocaleString() + " of " + v.seen.toLocaleString() + " records, sampled from the whole file)" : " (whole file)";
+    };
 
     // FASTA: Length distribution + GC content
     if (f.parsed.format === "fasta") {
-      var lenVals = f.parsed.rows.map(function(r) { return r[2]; });
-      addChartCard(container, "Length Distribution", svgHistogram(lenVals, { color: "#34d399", label: "Sequence length (bp)" }), 3);
-      if (f.parsed.seqType !== "protein") addChartCard(container, "GC Content Distribution", svgGcContent(f.parsed), 3);
+      var lenVals = valuesOf("length", function() { return f.parsed.rows.map(function(r) { return r[2]; }); });
+      addChartCard(container, "Length Distribution" + valueNote("length"), svgHistogram(lenVals, { color: "#34d399", label: "Sequence length (bp)" }), 3);
+      if (f.parsed.seqType !== "protein") addChartCard(container, "GC Content Distribution" + valueNote("gc"),
+        whole ? svgHistogram(valuesOf("gc"), { color: "#22d3ee", label: "GC %", bins: 30 }) : svgGcContent(f.parsed), 3);
 
       // GC sliding window plot (first sequence only, if long enough)
       if (f.parsed.seqType !== "protein") {
@@ -4455,40 +4527,41 @@
 
     // FASTQ: Per-base quality + Length distribution + Quality distribution + GC
     if (f.parsed.format === "fastq") {
-      addChartCard(container, "Per-Base Quality", svgPerBaseQuality(f.parsed.rows), 3);
-      var fqLens = f.parsed.rows.map(function(r) { return r[1]; });
-      addChartCard(container, "Read Length Distribution", svgHistogram(fqLens, { color: "#60a5fa", label: "Read length (bp)" }), 3);
-      var fqQuals = f.parsed.rows.map(function(r) { return parseFloat(r[2]); });
-      addChartCard(container, "Mean Quality Distribution", svgHistogram(fqQuals, { color: "#34d399", label: "Mean Phred score" }), 3);
+      addChartCard(container, "Per-Base Quality" + (whole ? " (whole file)" : firstOnly),
+        whole ? svgPerBaseQuality([], { totals: whole.perBase }) : svgPerBaseQuality(f.parsed.rows), 3);
+      var fqLens = valuesOf("length", function() { return f.parsed.rows.map(function(r) { return r[1]; }); });
+      addChartCard(container, "Read Length Distribution" + valueNote("length"), svgHistogram(fqLens, { color: "#60a5fa", label: "Read length (bp)" }), 3);
+      var fqQuals = valuesOf("quality", function() { return f.parsed.rows.map(function(r) { return parseFloat(r[2]); }); });
+      addChartCard(container, "Mean Quality Distribution" + valueNote("quality"), svgHistogram(fqQuals, { color: "#34d399", label: "Mean Phred score" }), 3);
     }
 
     // VCF: Variant type donut + Chromosome distribution
     if (f.parsed.format === "vcf") {
-      addChartCard(container, "Variant Types", svgVariantDonut(f.parsed.stats), 2);
-      addChartCard(container, "Variants by Chromosome", svgChromDistribution(f.parsed.rows, 0), 3);
-      addChartCard(container, "Variants along Chromosomes", svgPositionTrack(f.parsed.rows, { chrom: 0, start: 1, end: 1, noun: "variants" }), "full");
+      addChartCard(container, "Variant Types" + exactly, svgVariantDonut(whole ? whole.cards : f.parsed.stats), 2);
+      addChartCard(container, "Variants by Chromosome" + exactly, byChrom(f.parsed.rows, 0), 3);
+      addChartCard(container, "Variants along Chromosomes" + exactly, along(f.parsed.rows, { chrom: 0, start: 1, end: 1, noun: "variants" }), "full");
     }
 
     // BED and its relatives: sizes, chromosomes and positions; bedGraph
     // values and peak scores
     if (f.parsed.format === "bed") {
       var bedRows = f.parsed.rows, bedSub = f.parsed.subtype;
-      var bedSizes = bedRows.map(function(r) { return r[2] - r[1]; });
+      var bedSizes = chartRows.map(function(r) { return r[2] - r[1]; });
       if (bedSub === "bedgraph") {
-        addChartCard(container, "Signal along Chromosomes", svgPositionTrack(bedRows, { chrom: 0, start: 1, end: 2, value: 3, noun: "intervals" }), "full");
-        addChartCard(container, "Value Distribution", svgHistogram(bedRows.map(function(r) { return r[3]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "Value" }), 3);
-        addChartCard(container, "Intervals by Chromosome", svgChromDistribution(bedRows, 0), 3);
+        addChartCard(container, "Signal along Chromosomes" + exactly, along(bedRows, { chrom: 0, start: 1, end: 2, value: 3, noun: "intervals" }), "full");
+        addChartCard(container, "Value Distribution" + sampled, svgHistogram(chartRows.map(function(r) { return r[3]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "Value" }), 3);
+        addChartCard(container, "Intervals by Chromosome" + exactly, byChrom(bedRows, 0), 3);
       } else if (bedSub === "narrowpeak" || bedSub === "broadpeak") {
-        addChartCard(container, "Peaks along Chromosomes", svgPositionTrack(bedRows, { chrom: 0, start: 1, end: 2, noun: "peaks" }), "full");
-        addChartCard(container, "Peak Width Distribution", svgHistogram(bedSizes, { color: "#fbbf24", label: "Peak width (bp)" }), 3);
-        addChartCard(container, "Signal Value Distribution", svgHistogram(bedRows.map(function(r) { return r[6]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "signalValue" }), 3);
-        var qs = bedRows.map(function(r) { return r[8]; }).filter(function(v) { return !isNaN(v) && v >= 0; });
-        if (qs.length) addChartCard(container, "q-value Distribution (-log10)", svgHistogram(qs, { color: "#22d3ee", label: "-log10 q" }), 3);
-        addChartCard(container, "Peaks by Chromosome", svgChromDistribution(bedRows, 0), 3);
+        addChartCard(container, "Peaks along Chromosomes" + exactly, along(bedRows, { chrom: 0, start: 1, end: 2, noun: "peaks" }), "full");
+        addChartCard(container, "Peak Width Distribution" + sampled, svgHistogram(bedSizes, { color: "#fbbf24", label: "Peak width (bp)" }), 3);
+        addChartCard(container, "Signal Value Distribution" + sampled, svgHistogram(chartRows.map(function(r) { return r[6]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "signalValue" }), 3);
+        var qs = chartRows.map(function(r) { return r[8]; }).filter(function(v) { return !isNaN(v) && v >= 0; });
+        if (qs.length) addChartCard(container, "q-value Distribution (-log10)" + sampled, svgHistogram(qs, { color: "#22d3ee", label: "-log10 q" }), 3);
+        addChartCard(container, "Peaks by Chromosome" + exactly, byChrom(bedRows, 0), 3);
       } else {
-        addChartCard(container, "Region Size Distribution", svgHistogram(bedSizes, { color: "#fbbf24", label: "Region size (bp)" }), 3);
-        addChartCard(container, "Regions by Chromosome", svgChromDistribution(bedRows, 0), 3);
-        addChartCard(container, "Regions along Chromosomes", svgPositionTrack(bedRows, { chrom: 0, start: 1, end: 2, noun: "regions" }), "full");
+        addChartCard(container, "Region Size Distribution" + sampled, svgHistogram(bedSizes, { color: "#fbbf24", label: "Region size (bp)" }), 3);
+        addChartCard(container, "Regions by Chromosome" + exactly, byChrom(bedRows, 0), 3);
+        addChartCard(container, "Regions along Chromosomes" + exactly, along(bedRows, { chrom: 0, start: 1, end: 2, noun: "regions" }), "full");
       }
     }
 
@@ -4507,27 +4580,28 @@
 
     // GFF: Feature types + Chromosome distribution
     if (f.parsed.format === "gff") {
-      addChartCard(container, "Feature Types", svgFeatureTypes(f.parsed.rows), 3);
-      addChartCard(container, "Features by Chromosome", svgChromDistribution(f.parsed.rows, 0), 3);
-      addChartCard(container, "Features along Chromosomes", svgPositionTrack(f.parsed.rows, { chrom: 0, start: 3, end: 4, noun: "features" }), "full");
+      addChartCard(container, "Feature Types" + exactly, whole ? svgFeatureTypeBars(whole.types) : svgFeatureTypes(f.parsed.rows), 3);
+      addChartCard(container, "Features by Chromosome" + exactly, byChrom(f.parsed.rows, 0), 3);
+      addChartCard(container, "Features along Chromosomes" + exactly, along(f.parsed.rows, { chrom: 0, start: 3, end: 4, noun: "features" }), "full");
     }
 
     // SAM: MAPQ distribution + Chromosome distribution + Read length distribution
     if (f.parsed.format === "sam") {
-      var mapqs = f.parsed.rows.map(function(r) { return r[4]; });
-      addChartCard(container, "Mapping Quality Distribution", svgHistogram(mapqs, { color: "#a78bfa", label: "MAPQ", bins: 30 }), 3);
-      addChartCard(container, "Alignments by Chromosome", svgChromDistribution(f.parsed.rows, 2), 3);
-      var readLens = f.parsed.rows.filter(function(r) { return r[9] && r[9] !== "*"; }).map(function(r) { return r[9].length; });
-      if (readLens.length) addChartCard(container, "Read Length Distribution", svgHistogram(readLens, { color: "#22d3ee", label: "Read length (bp)" }), 3);
-      addChartCard(container, "Alignments along Chromosomes", svgPositionTrack(f.parsed.rows, { chrom: 2, start: 3, end: 3, noun: "alignments" }), "full");
+      var samWhole = whole && !f.bam;
+      var mapqs = (samWhole ? chartRows : f.parsed.rows).map(function(r) { return r[4]; });
+      addChartCard(container, "Mapping Quality Distribution" + (samWhole ? sampled : firstOnly), svgHistogram(mapqs, { color: "#a78bfa", label: "MAPQ", bins: 30 }), 3);
+      addChartCard(container, "Alignments by Chromosome" + (samWhole ? exactly : firstOnly), samWhole ? svgChromBars(whole.chrom) : svgChromDistribution(f.parsed.rows, 2), 3);
+      var readLens = (samWhole ? chartRows : f.parsed.rows).filter(function(r) { return r[9] && r[9] !== "*"; }).map(function(r) { return r[9].length; });
+      if (readLens.length) addChartCard(container, "Read Length Distribution" + (samWhole ? sampled : firstOnly), svgHistogram(readLens, { color: "#22d3ee", label: "Read length (bp)" }), 3);
+      addChartCard(container, "Alignments along Chromosomes" + (samWhole ? exactly : firstOnly), samWhole ? svgPositionTrackFromBins(whole.positions, { chrom: 2, start: 3, end: 3, noun: "alignments" }) : svgPositionTrack(f.parsed.rows, { chrom: 2, start: 3, end: 3, noun: "alignments" }), "full");
       if (f.bam) addBamCharts(container, f);
     }
 
     // CSV/TSV: Histograms for numeric columns (up to 4)
     if (f.parsed.format === "csv" || f.parsed.format === "tsv") {
-      var numCharts = svgNumericColumns(f);
+      var numCharts = svgNumericColumns(whole ? { parsed: { columns: f.parsed.columns, colTypes: f.parsed.colTypes, rows: chartRows } } : f);
       numCharts.slice(0, 4).forEach(function(nc) {
-        addChartCard(container, nc.col + " Distribution" + (nc.sampled ? " (10,000 rows sampled evenly)" : ""), nc.svg, 2);
+        addChartCard(container, nc.col + " Distribution" + (whole ? sampled : (nc.sampled ? " (10,000 rows sampled evenly)" : "") + firstOnly), nc.svg, 2);
       });
     }
 
@@ -4555,7 +4629,8 @@
         (isReallyPartial ? 'Partial Load (first ' + formatBytes(loadedBytes) + ' of ' + formatBytes(f.size) + ')' : f._loadedInFull ? 'Loaded in full (' + formatBytes(f.size) + ')' : 'Loaded') +
         '</div>' +
         '<div style="font-size:13px;color:var(--vw-text-dim);margin:6px 0">' + loadedRows + ' records loaded' +
-        (isReallyPartial ? ' — stats above reflect only the loaded portion.' : f._loadedInFull ? ' — stats above cover the whole file.' : '.') + '</div>';
+        (f._fullStats && f._fullStats.charts && isReallyPartial ? ' — the charts above that say so cover the whole file; the rest reflect the loaded portion.'
+          : isReallyPartial ? ' — stats above reflect only the loaded portion.' : f._loadedInFull ? ' — stats above cover the whole file.' : '.') + '</div>';
 
       // Full-file stats button (only if we have the File reference)
       if (f.fileRef) {
@@ -4610,8 +4685,17 @@
               computeBtn.style.display = "none";
               estLabel.style.display = "none";
               progWrap.style.display = "none";
+              // Draw the view again: the charts and counts above now come
+              // from the whole file, not the preview.
+              if (files[activeTab] === f && currentView === "stats") { renderView(); return; }
               var resEl = document.getElementById("vw-fullstats-results");
               if (resEl) renderFullStatsResults(resEl, stats, f.parsed.columns, f.parsed.colTypes);
+            }, function(problem) {
+              computeBtn.disabled = false;
+              computeBtn.style.opacity = "";
+              computeBtn.textContent = "Compute Full-File Stats";
+              progWrap.style.display = "none";
+              showToast("Could not read the whole file: " + problem);
             });
           });
         }
@@ -4631,8 +4715,147 @@
     contentEl.appendChild(container);
   }
 
+  // ── Charts for the whole file ─────────────────────────────────
+  // The full-file pass gives every piece of whole records to the parser the
+  // preview uses, and keeps for the charts only: exact counts by chromosome,
+  // feature type and position (in POSITION_BIN bins), a VCF's variant types,
+  // and a uniform sample of records (CHART_SAMPLE) for the distributions.
+  var CHART_SAMPLE = 10000;
+  var POSITION_BIN = 5000;
+  var CHART_LAYOUT = {
+    vcf: { chrom: 0, start: 1, end: 1 },
+    bed: { chrom: 0, start: 1, end: 2 },
+    gff: { chrom: 0, start: 3, end: 4, type: 2 },
+    sam: { chrom: 2, start: 3, end: 3 }
+  };
+  function chartAccumulator(f) {
+    var fmt = f.parsed.format, layout = CHART_LAYOUT[fmt];
+    var tabular = !!layout || fmt === "csv" || fmt === "tsv";
+    var valueTrack = fmt === "bed" && f.parsed.subtype === "bedgraph";
+    var header = null, seen = 0, sample = [], chrom = {}, types = {}, positions = {};
+    var variants = { snps: 0, indels: 0, other: 0, refOnly: 0, ti: 0, tv: 0 };
+    var values = {}, perBase = { sums: [], counts: [] };
+    function keepRow(row) {
+      seen++;
+      if (sample.length < CHART_SAMPLE) sample.push(row);
+      else { var j = Math.floor(Math.random() * seen); if (j < CHART_SAMPLE) sample[j] = row; }
+    }
+    function bins(c) { return positions[c] || (positions[c] = { n: [], s: [], w: [], maxEnd: 0, any: false }); }
+    // As svgPositionTrack places a row, in fine bins
+    function place(r) {
+      var c = String(r[layout.chrom] || "");
+      if (!c || c === "*") return;
+      chrom[c] = (chrom[c] || 0) + 1;
+      if (layout.type !== undefined) { var t = String(r[layout.type] || ""); if (t) types[t] = (types[t] || 0) + 1; }
+      var st = Number(r[layout.start]), en = Number(r[layout.end]);
+      if (!isFinite(st)) return;
+      if (!isFinite(en) || en < st) en = st;
+      var v = valueTrack ? Number(r[3]) : 1;
+      if (isNaN(v)) return;
+      var p = bins(c);
+      p.any = true;
+      if (en > p.maxEnd) p.maxEnd = en;
+      if (!valueTrack) {
+        var b = Math.floor(st / POSITION_BIN);
+        p.n[b] = (p.n[b] || 0) + 1;
+        return;
+      }
+      var b0 = Math.floor(st / POSITION_BIN), b1 = Math.floor(Math.max(st, en - 1) / POSITION_BIN);
+      for (var fb = b0; fb <= b1; fb++) {
+        var lo = Math.max(st, fb * POSITION_BIN), hi = Math.min(Math.max(en, st + 1), (fb + 1) * POSITION_BIN);
+        var l = Math.max(1, hi - lo);
+        p.s[fb] = (p.s[fb] || 0) + v * l;
+        p.w[fb] = (p.w[fb] || 0) + l;
+      }
+    }
+    function isHeader(line) {
+      if (fmt === "vcf" || fmt === "gff") return line.charAt(0) === "#";
+      if (fmt === "sam") return line.charAt(0) === "@";
+      if (fmt === "bed") return line.charAt(0) === "#" || /^(track|browser)\b/.test(line);
+      return false;
+    }
+    return {
+      // Whole lines of the file, in order.
+      lines: function(text) {
+        if (!tabular || !text) return;
+        if (header === null) {
+          // The lines before the first record, given again with every piece
+          var at = 0, first = true;
+          while (at < text.length) {
+            var nl = text.indexOf("\n", at);
+            var line = text.substring(at, nl === -1 ? text.length : nl).replace(/\r$/, "");
+            if (!((fmt === "csv" || fmt === "tsv") ? first : isHeader(line))) break;
+            first = false;
+            at = nl === -1 ? text.length : nl + 1;
+          }
+          header = text.substring(0, at);
+          if (header && !/\n$/.test(header)) header += "\n";
+          text = text.substring(at);
+          if (!text) return;
+        }
+        var parsed = parseFile(f.name, header + text);
+        var rows = parsed.rows;
+        if (fmt === "vcf") {
+          var v = vcfVariantStats(rows);
+          Object.keys(variants).forEach(function(k) { variants[k] += v[k]; });
+        }
+        for (var i = 0; i < rows.length; i++) {
+          if (layout) place(rows[i]);
+          keepRow(rows[i]);
+        }
+      },
+      // One record's number for a distribution (FASTA and FASTQ).
+      value: function(key, v) {
+        if (typeof v !== "number" || isNaN(v)) return;
+        var r = values[key] || (values[key] = { kept: [], seen: 0 });
+        r.seen++;
+        if (r.kept.length < CHART_SAMPLE) r.kept.push(v);
+        else { var j = Math.floor(Math.random() * r.seen); if (j < CHART_SAMPLE) r.kept[j] = v; }
+      },
+      // A FASTQ quality line, for the per-base chart (first 150 positions).
+      quality: function(q) {
+        var n = Math.min(q.length, 150);
+        for (var p = 0; p < n; p++) {
+          perBase.sums[p] = (perBase.sums[p] || 0) + q.charCodeAt(p) - 33;
+          perBase.counts[p] = (perBase.counts[p] || 0) + 1;
+        }
+      },
+      result: function() {
+        var out = { sample: sample, sampled: seen > sample.length, records: seen, chrom: chrom, types: types,
+          positions: positions, values: values, perBase: perBase, cards: null };
+        if (fmt === "vcf") {
+          out.cards = {
+            "Variants": seen - variants.refOnly, "SNPs": variants.snps, "Indels": variants.indels, "Other": variants.other,
+            "Ti/Tv ratio": variants.tv ? (variants.ti / variants.tv).toFixed(2) : "N/A",
+            "Chromosomes": Object.keys(chrom).length
+          };
+          if (variants.refOnly) out.cards["No-variant records"] = variants.refOnly;
+        }
+        return out;
+      }
+    };
+  }
+
+  // The text of an open file, piece by piece: { next() -> { text, done, frac } }.
+  // A compressed file is read through its decompressor, a plain one in
+  // slices decoded as one stream, so no character is split between pieces.
+  async function fileTextPieces(f, chunk) {
+    if (f._gz) return openGzText(f.fileRef);
+    var file = f.fileRef, pos = 0, dec = new TextDecoder();
+    return {
+      next: async function() {
+        if (pos >= file.size) return { text: dec.decode(), done: true, frac: 1 };
+        var end = Math.min(pos + chunk, file.size);
+        var buf = await file.slice(pos, end).arrayBuffer();
+        pos = end;
+        return { text: dec.decode(new Uint8Array(buf), { stream: true }), done: false, frac: pos / file.size };
+      },
+      cancel: function() { pos = file.size; }
+    };
+  }
+
   // ── Full-file streaming stats engine ─────────────────────────
-  function streamFullFileStats(f, onProgress, onComplete) {
+  function streamFullFileStats(f, onProgress, onComplete, onError) {
     var fileRef = f.fileRef;
     var fmt = f.parsed.format;
     var colCount = f.parsed.columns.length;
@@ -4680,7 +4903,14 @@
     var isFasta = (fmt === "fasta");
     var isFastq = (fmt === "fastq");
     var fastqLineInRecord = 0; // 0=header, 1=seq, 2=plus, 3=qual
-    var fastaSeqLen = 0;
+    var fastaSeqLen = 0, fastaGc = 0, fastaAt = 0;
+    var charts = chartAccumulator(f);
+    function finishFasta() {
+      accumulateValue(1, fastaSeqLen); // col 1 = sequence (track length)
+      charts.value("length", fastaSeqLen);
+      if (fastaGc + fastaAt > 0) charts.value("gc", fastaGc / (fastaGc + fastaAt) * 100);
+      totalRows++;
+    }
 
     function processLine(line) {
       if (!line) return;
@@ -4688,17 +4918,18 @@
       // FASTA: special handling — track sequence lengths
       if (isFasta) {
         if (line.charAt(0) === ">") {
-          if (fastaSeqLen > 0) {
-            // Finish previous sequence
-            accumulateValue(1, fastaSeqLen); // col 1 = sequence (track length)
-            totalRows++;
-          }
-          fastaSeqLen = 0;
+          if (fastaSeqLen > 0) finishFasta();
+          fastaSeqLen = 0; fastaGc = 0; fastaAt = 0;
           // col 0 = name
           var fastaName = line.substring(1).split(/\s/)[0];
           accumulateValue(0, fastaName);
         } else {
           fastaSeqLen += line.length;
+          for (var gi = 0; gi < line.length; gi++) {
+            var ch = line.charCodeAt(gi) | 32; // lower case
+            if (ch === 103 || ch === 99) fastaGc++; // g c
+            else if (ch === 97 || ch === 116 || ch === 117) fastaAt++; // a t u
+          }
         }
         return;
       }
@@ -4714,6 +4945,7 @@
           // sequence
           accumulateValue(1, line);
           accumulateValue(1, line.length); // also track length as numeric
+          charts.value("length", line.length);
         } else if (fastqLineInRecord === 3) {
           // quality
           accumulateValue(3, line);
@@ -4722,6 +4954,8 @@
           for (var qi = 0; qi < line.length; qi++) qSum += line.charCodeAt(qi) - 33;
           var meanQ = line.length > 0 ? qSum / line.length : 0;
           accumulateValue(3, meanQ);
+          charts.value("quality", meanQ);
+          charts.quality(line);
           totalRows++;
         }
         fastqLineInRecord = (fastqLineInRecord + 1) % 4;
@@ -4774,51 +5008,37 @@
       cs.uniq.add(val);
     }
 
-    function readNextChunk() {
-      if (offset >= fileSize) {
-        // Finish last FASTA sequence
-        if (isFasta && fastaSeqLen > 0) {
-          accumulateValue(1, fastaSeqLen);
-          totalRows++;
-        }
-        finalize();
-        return;
-      }
-
-      var end = Math.min(offset + CHUNK_SIZE, fileSize);
-      var blob = fileRef.slice(offset, end);
-      var reader = new FileReader();
-      reader.onload = function() {
-        var text = leftover + reader.result;
-        // Find last newline — keep the incomplete line for next chunk
-        var lastNl = text.lastIndexOf("\n");
-        if (lastNl === -1 && end < fileSize) {
-          // No newline in chunk — keep all as leftover
-          leftover = text;
-        } else if (end < fileSize) {
+    async function readAll() {
+      var src = await fileTextPieces(f, CHUNK_SIZE);
+      for (;;) {
+        var piece = await src.next();
+        var text = leftover + piece.text;
+        if (!piece.done) {
+          // Keep the incomplete last line for the next piece
+          var lastNl = text.lastIndexOf("\n");
+          if (lastNl === -1) { leftover = text; continue; }
           leftover = text.substring(lastNl + 1);
-          text = text.substring(0, lastNl);
+          text = text.substring(0, lastNl + 1);
         } else {
           leftover = "";
-          // Last chunk — process everything
         }
-
-        // Process lines
         var lines = text.split("\n");
         for (var i = 0; i < lines.length; i++) {
           var ln = lines[i];
           if (ln.length > 0 && ln.charAt(ln.length - 1) === "\r") ln = ln.substring(0, ln.length - 1);
           if (ln.length > 0) processLine(ln);
         }
-
-        offset = end;
-        var pct = Math.round(offset / fileSize * 100);
-        onProgress("Streaming... " + Math.round(offset / (1024 * 1024)) + " / " + Math.round(fileSize / (1024 * 1024)) + " MB — " + totalRows.toLocaleString() + " rows", pct);
-
-        // Yield to UI thread then continue
-        setTimeout(readNextChunk, 0);
-      };
-      reader.readAsText(blob);
+        charts.lines(text);
+        var pct = Math.round(piece.frac * 100);
+        onProgress((f._gz ? "Streaming... " + pct + "% of the compressed file" : "Streaming... " + Math.round(piece.frac * fileSize / (1024 * 1024)) + " / " + Math.round(fileSize / (1024 * 1024)) + " MB") +
+          " — " + totalRows.toLocaleString() + " rows", pct);
+        if (piece.done) break;
+        // Let the page paint between pieces
+        await new Promise(function(r) { setTimeout(r, 0); });
+      }
+      // Finish last FASTA sequence
+      if (isFasta && fastaSeqLen > 0) finishFasta();
+      finalize();
     }
 
     function finalize() {
@@ -4828,6 +5048,7 @@
         fileSize: fileSize,
         columns: []
       };
+      results.charts = charts.result();
       for (var ci = 0; ci < colStats.length; ci++) {
         var cs = colStats[ci];
         var col = {
@@ -4864,7 +5085,11 @@
 
     // Start
     onProgress("Starting stream...", 0);
-    setTimeout(readNextChunk, 10);
+    readAll().catch(function(e) {
+      var problem = e && e.message || String(e);
+      onProgress("Stopped: " + problem, 100);
+      if (onError) onError(problem);
+    });
   }
 
   // opts.exact: every value is in memory, so medians are exact and the

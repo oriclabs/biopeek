@@ -612,6 +612,16 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <h2 id="recent-changes">Recent Changes</h2>
 
 <details open>
+  <summary>Since v1.5.0</summary>
+  <div class="detail-body">
+    <ul>
+      <li><strong>Full-file statistics redraw the charts</strong> &mdash; After <em>Compute Full-File Stats</em>, the charts and the variant counts come from the whole file, not the preview: counts by chromosome, type and position are exact, and distributions use 10,000 records sampled from the whole file. Each chart's title says which it shows.</li>
+      <li><strong>Compressed files</strong> &mdash; <em>Compute Full-File Stats</em> on a .gz or .bgz file read its compressed bytes; it now reads the text, as the preview does.</li>
+    </ul>
+  </div>
+</details>
+
+<details>
   <summary>v1.5.0</summary>
   <div class="detail-body">
     <ul>
