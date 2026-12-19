@@ -2680,11 +2680,15 @@
           id: p.i, label: x.displayName || x.name, format: x.parsed.format, subtype: x.parsed.subtype, rows: x.parsed.rows,
           header: x.parsed.format === "sam" ? x.parsed.headerText : (x.text || x.rawPreview || "").slice(0, 500000),
           refs: b && b.head.refs, head: b && b.head, source: b && b.source, index: b && b.index, region: b && b.region,
-          note: b && b.index ? "" : b && b.region ? "Only the reads of " + b.region.label : x.truncated || x.parsed._streaming ? "Only the loaded part of the file" : ""
+          note: b && b.index ? "" : b && b.region ? "Only the reads of " + b.region.label
+            : x.bbi && x.bbi.region ? "Only " + x.bbi.region.label + (x.bbi.region.zoom ? ", in bins of " + x.bbi.region.zoom.reduction.toLocaleString() + " bases" : "")
+            : x.tabix && x.tabix.region ? "Only " + x.tabix.region.label : x.truncated || x.parsed._streaming ? "Only the loaded part of the file" : ""
         };
       }),
       active: shown.findIndex(function(p) { return p.i === activeTab; }),
-      state: trackState, cache: trackCache, bam: BamReader, toast: showToast, save: downloadBlob,
+      state: trackState, cache: trackCache, bam: BamReader, toast: showToast, save: downloadBlob, ask: askUser,
+      addTrack: function() { document.getElementById("vw-file-input").click(); },
+      reference: referenceFor(),
       showRow: function(id, row) { openAtRow(id, row); },
       showRegion: function(id, place, name) {
         showInTable(id);
@@ -2694,6 +2698,24 @@
         });
       }
     });
+  }
+
+  // The bases of a sequence from an open FASTA file, for the Tracks view's
+  // reference row and the mismatches of reads without an MD tag; null when
+  // no open FASTA file has it (names match as chr1 and 1 do).
+  function referenceFor() {
+    var fastas = files.filter(function(x) { return x.parsed.format === "fasta" && x.parsed.columns.indexOf("sequence") !== -1; });
+    if (!fastas.length) return null;
+    var find = function(seq) {
+      for (var i = 0; i < fastas.length; i++) {
+        var p = fastas[i].parsed, ids = p.rows.map(function(r) { return String(r[0]); }), own = core.sequenceMatcher(ids)(seq);
+        if (own !== null) return p.rows[ids.indexOf(own)][p.columns.indexOf("sequence")];
+      }
+      return null;
+    };
+    var cache = new Map(), ref = function(seq) { if (!cache.has(seq)) cache.set(seq, find(seq)); return cache.get(seq); };
+    ref.missing = function(seq) { return "The open FASTA " + (fastas.length === 1 ? "file has" : "files have") + " no sequence named " + seq + ", so there is no reference here."; };
+    return ref;
   }
 
   // ── 3D structures ──────────────────────────────────────────────

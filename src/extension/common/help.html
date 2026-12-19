@@ -139,8 +139,12 @@
       <li><strong>Reads</strong>: the grey area is the depth, counted as <code>samtools depth</code> counts it (duplicates, secondary and failed reads are left out). Closer in, each read is a bar: blue forward, orange reverse. A thin line is a skipped part (an intron), a thick dark line a deletion, an I mark an insertion, and a letter or coloured mark a base that differs from the reference. Differences come from the read's MD tag or = and X in its CIGAR; without those, the row says they are unknown.</li>
       <li><strong>Genes</strong>: tall blocks are coding, low blocks are the rest of the exons, and arrows show the strand. From far away only genes are drawn, and from further still only how many there are.</li>
       <li><strong>Details</strong>: click a read, gene, variant or region to see what it is. <strong>Show in table</strong> opens its row.</li>
+      <li><strong>Each track</strong> has &uarr; and &darr; to move it, <strong>Hide</strong>, and its own colour. <strong>Show hidden</strong> brings hidden tracks back; the order, hidden tracks and colours stay for the next visit. <strong>+ Add track</strong> opens more files.</li>
+      <li><strong>Same scale</strong> (with two signal tracks or more) draws every signal on one value scale, so their heights compare; each track still says its own range.</li>
+      <li><strong>A reference</strong>: with a FASTA file open whose sequence names match (chr1 and 1 match), its bases are drawn under the ruler at base zoom, and reads without an MD tag show their mismatches against it.</li>
+      <li><strong>Name region</strong> gives the region shown a name. Named regions are listed beside it to go back to, drawn as a band on the ruler, and written in the title of <strong>Save PNG</strong>, which also has the coordinates and leaves hidden tracks out.</li>
     </ul>
-    <p>A large BAM needs its <code>.bai</code> index to show reads anywhere in the file; without it, only the loaded reads are drawn.</p>
+    <p>A large BAM needs its <code>.bai</code> index to show reads anywhere in the file; without it, only the loaded reads are drawn. When files state different assemblies, or only some state one, a line above the tracks says so before anything is drawn.</p>
     <div class="note"><strong>Check the assembly.</strong> Positions from different genome versions do not match, even when the names do. BioPeek shows the assembly each file names, or says it is not stated, and warns when two files give the same sequence different lengths. It does not convert positions. <code>chr1</code> and <code>1</code> are treated as the same name only when nothing else in the file fits; <code>chrM</code> and <code>MT</code> are not, as they can be different sequences.</div>
   </div>
 </details>

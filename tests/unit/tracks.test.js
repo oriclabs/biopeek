@@ -147,3 +147,21 @@ test("the ruler steps by 1, 2 or 5", () => {
   assert.deepEqual([10, 100, 1234, 1e6, 2.5e8].map((n) => tracks.rulerStep(n, 8)), [2, 20, 200, 200000, 5e7]);
   assert.equal(tracks.placeText("chr1", 99, 200), "chr1:100-200");
 });
+
+test("mismatches against a reference for reads with no MD tag: aligned bases only, N is no mismatch", () => {
+  const ref = "ACGTACGTACGTACGT";
+  // 2 soft-clipped, 4 aligned, a 2-base deletion, 3 aligned, an insertion, 2 aligned
+  const s = tracks.readShape(0, "2S4M2D3M1I2M", "GGACGAACGTAN", null);
+  assert.equal(s.known, false);
+  // ACGA at 0-3 (ref ACGT): 3 differs; ACG at 6-8 (ref GTA): all three; T inserted; AN at 9-10 (ref CG): 9, and N is no mismatch
+  assert.deepEqual(tracks.refMismatches(s, "GGACGAACGTAN", (p) => ref.charAt(p)), [[3, "A"], [6, "A"], [7, "C"], [8, "G"], [9, "A"]]);
+  assert.deepEqual(tracks.refMismatches(s, "*", (p) => ref.charAt(p)), []);
+});
+
+test("assemblies stated differently are said before tracks are mixed; GRCh37 and hg19 are one", () => {
+  const t = (label, assembly) => ({ file: { label }, assembly });
+  assert.match(tracks.assemblyWarning([t("a.vcf", "GRCh38"), t("b.gff3", "GRCh37.p13")]), /different assemblies: GRCh38 \(a\.vcf\); GRCh37\.p13 \(b\.gff3\)/);
+  assert.equal(tracks.assemblyWarning([t("a.vcf", "GRCh37"), t("b.vcf", "hg19")]), "");
+  assert.match(tracks.assemblyWarning([t("a.vcf", "hg38"), t("b.bed", "")]), /hg38 is stated by a\.vcf; b\.bed does not say/);
+  assert.equal(tracks.assemblyWarning([t("a.bed", ""), t("b.bed", "")]), "");
+});

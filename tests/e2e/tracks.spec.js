@@ -91,7 +91,7 @@ test('the keyboard and the mouse move and zoom', async ({ page }) => {
   await expect(place(page)).toContainText('(100 bp)');
   await page.keyboard.press('ArrowLeft');
   await expect(place(page)).toContainText('1:29,981-30,080');
-  const canvas = page.locator('.vw-tk-row canvas').nth(1), box = await canvas.boundingBox();
+  const canvas = page.locator('.vw-tk-row:not(.vw-tk-ruler):not(.vw-tk-refrow) canvas').first(), box = await canvas.boundingBox();
   await page.mouse.move(box.x + 100, box.y + 5);
   await page.mouse.down();
   await page.mouse.move(box.x + 100 + box.width / 2, box.y + 5, { steps: 3 });
@@ -128,3 +128,62 @@ for (const dark of [true, false]) {
     expect(await page.evaluate(lowContrastText)).toEqual([]);
   });
 }
+
+const bg = (name, v) => text(name, `chr1\t0\t100\t${v}\nchr1\t100\t200\t${v / 2}\n`);
+const names = (page) => page.locator('.vw-tk-row .vw-tk-name').allTextContents();
+
+test('tracks move, hide and come back, and keep their order between visits', async ({ page }) => {
+  await openAll(page, [vcf(), text('r.bed', '1\t30010\t30150\tpeakA\n')]);
+  expect(await names(page)).toEqual(['v.vcf', 'r.bed']);
+  await page.getByRole('button', { name: 'Move r.bed up' }).click();
+  expect(await names(page)).toEqual(['r.bed', 'v.vcf']);
+  await expect(page.getByRole('button', { name: 'Move r.bed up' })).toBeFocused();
+  await page.getByRole('button', { name: 'Hide v.vcf' }).click();
+  await expect(page.locator('.vw-tk-row', { hasText: 'v.vcf' })).toBeHidden();
+  await page.locator('#vw-view-table').click();
+  await page.locator('#vw-view-tracks').click();
+  expect(await names(page)).toEqual(['r.bed', 'v.vcf']);
+  await expect(page.locator('.vw-tk-row', { hasText: 'v.vcf' })).toBeHidden();
+  await page.getByRole('button', { name: 'Show the hidden tracks again' }).click();
+  await expect(page.locator('.vw-tk-row', { hasText: 'v.vcf' })).toBeVisible();
+  await page.getByLabel('Colour of r.bed').fill('#cc0000');
+  await expect(page.getByLabel('Colour of r.bed')).toHaveValue('#cc0000');
+});
+
+test('signal tracks on one scale, when asked', async ({ page }) => {
+  await openAll(page, [bg('a.bedgraph', 10), bg('b.bedgraph', 2)]);
+  await goTo(page, 'chr1:1-200');
+  await expect(info(page, 'b.bedgraph')).toContainText('0 to 2');
+  await page.getByRole('button', { name: 'Draw every signal track on one value scale' }).click();
+  await expect(info(page, 'b.bedgraph')).toContainText('scale 0 to 10, shared');
+  await expect(page.getByRole('button', { name: 'Draw every signal track on one value scale' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a named region comes back from the list, and is drawn on the ruler', async ({ page }) => {
+  await openAll(page, [vcf('##contig=<ID=1,length=61000>\n')]);
+  await goTo(page, '1:30,001-30,100');
+  await page.getByRole('button', { name: /Give the region shown a name/ }).click();
+  await page.locator('dialog .vw-ask-field').fill('Promoter A');
+  await page.locator('dialog').getByRole('button', { name: 'Name it' }).click();
+  await expect(page.getByLabel('Named regions')).toContainText('Promoter A');
+  await goTo(page, '1:1-100');
+  await page.getByLabel('Named regions').selectOption({ label: 'Promoter A \u2013 1:30,001-30,100' });
+  await expect(place(page)).toContainText('1:30,001-30,100');
+  await page.getByRole('button', { name: "Forget the chosen region's name" }).click();
+  await expect(page.getByLabel('Named regions')).toBeHidden();
+});
+
+test('an open FASTA is the reference: its bases at base zoom, and mismatches of reads without an MD tag', async ({ page }) => {
+  const ref = 'ACGTACGTACGGTTAACCGGTTAAACCCGGGTTTAAACCCGGGTT';
+  await openAll(page, [text('ref.fa', '>chr1 toy\n' + ref + '\n'),
+    text('r.sam', `@SQ\tSN:chr1\tLN:${ref.length}\nq1\t0\tchr1\t1\t60\t12M\t*\t0\t0\tACGTACGTACGA\t*\n`)]);
+  await goTo(page, 'chr1:1-30');
+  await expect(page.locator('.vw-tk-refrow')).toBeVisible();
+  await expect(info(page, 'r.sam')).toContainText('against the open reference');
+  await expect(info(page, 'r.sam')).not.toContainText('no MD tag');
+});
+
+test('files that state different assemblies are said to before anything is read', async ({ page }) => {
+  await openAll(page, [vcf('##reference=GRCh38\n'), text('a.gff3', '##gff-version 3\n#!genome-build GRCh37.p13\n1\tt\tgene\t30001\t31000\t.\t+\t.\tID=g1\n')]);
+  await expect(page.locator('.vw-tk-asmnote')).toContainText('These files state different assemblies: GRCh38 (v.vcf); GRCh37.p13 (a.gff3)');
+});
