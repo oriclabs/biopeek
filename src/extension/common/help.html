@@ -210,6 +210,12 @@
       <li><strong>Other files</strong> get the distribution of a number on common bins, as each file's share: an interval's size for BED, a feature's length for GFF, a read's length for SAM and BAM, and any number column the files all have, chosen in the list above the chart.</li>
     </ul>
     <p>FastQC also names a likely source for each overrepresented sequence from its list of contaminants; BioPeek gives the sequences only.</p>
+    <p><strong>Overlap of two files.</strong> With exactly two files ticked (not FASTQ), Compare says what they share, with each set's share of its file and an <strong>Open</strong> button that opens that set as a tab of its own:</p>
+    <ul>
+      <li><strong>Intervals</strong> (BED and peak files, GFF, or a VCF against them): the records of each file that overlap one of the other's by a base or more, and those that do not, as <code>bedtools intersect -u</code> and <code>-v</code> give them, and the Jaccard index as <code>bedtools jaccard</code> gives it.</li>
+      <li><strong>Two VCFs</strong>: records with the same CHROM, POS, REF and ALT alleles (in any order), as <code>bcftools isec</code> gives them, with the Ti/Tv of the shared records and of the rest.</li>
+      <li><strong>Tables</strong>: rows whose key is also in the other file; choose each file's key column.</li>
+    </ul>
   </div>
 </details>
 

@@ -25,6 +25,7 @@
   var Abif = window.BioPeekAbif; // abif.js: Sanger trace files
   var Tabix = window.BioPeekTabix; // tabix.js: .tbi and .csi region reads
   var Compare = window.BioPeekCompare; // compare.js: files side by side
+  var Intersect = window.BioPeekIntersect; // intersect.js: what two files share
   var Trace = window.BioPeekTrace; // trace.js: their chromatogram
   var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
   var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
@@ -7116,7 +7117,10 @@
     wrap.appendChild(grid);
     var names = chosen.map(function(o) { return o.displayName || o.name; });
     if (chosen.every(function(o) { return o.parsed.format === "fastq"; })) compareFastq(wrap, grid, chosen, names);
-    else compareDistribution(wrap, grid, chosen, names);
+    else {
+      if (chosen.length === 2) compareOverlap(grid, chosen[0], chosen[1], names);
+      compareDistribution(wrap, grid, chosen, names);
+    }
   }
 
   function compareFastq(wrap, grid, chosen, names) {
@@ -7204,6 +7208,144 @@
       li.appendChild(document.createTextNode(" " + s.name));
     });
     return ul;
+  }
+
+  // ── Overlap of two files (intersect.js) ────────────────────────
+  // Intervals: as bedtools intersect -u / -v and bedtools jaccard; VCFs:
+  // as bcftools isec; tables: by a key column of each. Each set opens as a
+  // tab of its own, in the file's format.
+  function intervalsOf(o) {
+    var fmt = o.parsed.format, rows = o.parsed.rows;
+    if (fmt === "bed") return rows.map(function(r) { return { chrom: String(r[0]), start: Number(r[1]), end: Number(r[2]) }; });
+    if (fmt === "gff") return rows.map(function(r) { return { chrom: String(r[0]), start: Number(r[3]) - 1, end: Number(r[4]) }; });
+    if (fmt === "vcf") return rows.map(function(r) { var p = Number(r[1]) - 1; return { chrom: String(r[0]), start: p, end: p + String(r[3]).length }; });
+    if (fmt === "sam") return null;
+    return null;
+  }
+
+  var overlapKeys = {}; // the key column chosen for each table, by tab
+  function compareOverlap(wrap, a, b, names) {
+    var card = document.createElement("div");
+    card.className = "vw-stat-card vw-overlap";
+    card.style.gridColumn = "1 / -1";
+    var label = card.appendChild(document.createElement("div"));
+    label.className = "vw-stat-label";
+    label.textContent = "Overlap of the two files";
+    var body = card.appendChild(document.createElement("div"));
+    wrap.appendChild(card);
+    var kind, res, how;
+    var bothVcf = a.parsed.format === "vcf" && b.parsed.format === "vcf";
+    var ia = bothVcf ? null : intervalsOf(a), ib = bothVcf ? null : intervalsOf(b);
+    if (bothVcf) {
+      kind = "variants";
+      res = Intersect.variants(a.parsed.rows, b.parsed.rows);
+      how = "Records with the same CHROM, POS, REF and ALT alleles (in any order), as bcftools isec gives them.";
+    } else if (ia && ib) {
+      kind = "intervals";
+      res = Intersect.intervals(ia, ib);
+      how = "A record is shared when it overlaps one of the other file's by a base or more, as bedtools intersect -u gives them; the rest are bedtools intersect -v.";
+    } else {
+      kind = "keys";
+      var pickKey = function(o, other) {
+        var cols = o.parsed.columns, saved = overlapKeys[files.indexOf(o)];
+        if (saved !== undefined && cols[saved] !== undefined) return saved;
+        var same = cols.findIndex(function(c) { return other.parsed.columns.indexOf(c) !== -1; });
+        return same === -1 ? 0 : same;
+      };
+      var ka = pickKey(a, b), kb = pickKey(b, a);
+      var keyOf = function(o, k) { return o.parsed.rows.map(function(r) { return r[k] === null || r[k] === undefined ? "" : String(r[k]); }); };
+      res = Intersect.byKey(keyOf(a, ka), keyOf(b, kb));
+      how = "A row is shared when its key is also a key of the other file.";
+      var keys = body.appendChild(document.createElement("p"));
+      keys.className = "vw-compare-note";
+      [[a, ka, names[0]], [b, kb, names[1]]].forEach(function(x, n) {
+        var lab = keys.appendChild(document.createElement("label"));
+        lab.textContent = (n ? "  Key of " : "Key of ") + x[2] + " ";
+        var sel = lab.appendChild(document.createElement("select"));
+        x[0].parsed.columns.forEach(function(c, ci) {
+          var op = sel.appendChild(document.createElement("option"));
+          op.value = ci; op.textContent = c; op.selected = ci === x[1];
+        });
+        sel.addEventListener("change", function() { overlapKeys[files.indexOf(x[0])] = Number(sel.value); renderView(); });
+      });
+    }
+    var note = body.appendChild(document.createElement("p"));
+    note.className = "vw-compare-note";
+    note.textContent = how + (a.truncated || b.truncated ? " Of the loaded part of " + [a, b].filter(function(o) { return o.truncated; }).map(function(o) { return o.displayName || o.name; }).join(" and ") + "." : "");
+
+    var count = function(flags, v) { var n = 0; for (var i = 0; i < flags.length; i++) if (flags[i] === v) n++; return n; };
+    var pct = function(n, all) { return all ? " (" + (n / all * 100).toFixed(1) + "%)" : ""; };
+    var t = document.createElement("table");
+    t.className = "vw-compare-table";
+    var hr = t.appendChild(document.createElement("thead")).appendChild(document.createElement("tr"));
+    hr.appendChild(document.createElement("th")).textContent = kind === "variants" ? "Variants" : kind === "intervals" ? "Records" : "Rows";
+    [a, b].forEach(function(o, k) { var th = hr.appendChild(document.createElement("th")); th.textContent = names[k]; th.style.borderTop = "3px solid " + Compare.COLOURS[k]; });
+    var tb = t.appendChild(document.createElement("tbody"));
+    var sets = [res.aShared, res.bShared], files2 = [a, b];
+    var line = function(title, cells) {
+      var tr = tb.appendChild(document.createElement("tr"));
+      tr.appendChild(document.createElement("td")).textContent = title;
+      cells.forEach(function(c) { tr.appendChild(document.createElement("td")).appendChild(c); });
+    };
+    var openBtn = function(o, flags, v, what) {
+      var span = document.createElement("span"), n = count(flags, v);
+      span.textContent = n.toLocaleString() + pct(n, flags.length) + " ";
+      if (n && rowsAsFileText(o, [])) {
+        var btn = barButton("Open", "Open these " + n.toLocaleString() + " rows as a tab of their own", function() {
+          var rows = o.parsed.rows.filter(function(r, i) { return flags[i] === v; });
+          var text = rowsAsFileText(o, rows), name = setName(o, what);
+          addFile(name, text.length, text, false);
+        });
+        span.appendChild(btn);
+      }
+      return span;
+    };
+    line(kind === "intervals" ? "Overlapping the other file" : "In the other file too", files2.map(function(o, k) { return openBtn(o, sets[k], 1, "shared"); }));
+    line("Only in this file", files2.map(function(o, k) { return openBtn(o, sets[k], 0, "only"); }));
+    if (kind === "variants") {
+      var titv = function(o, flags, v) {
+        var st = core.vcfVariantStats(o.parsed.rows.filter(function(r, i) { return flags[i] === v; }));
+        return document.createTextNode((st.tv ? (st.ti / st.tv).toFixed(2) : "N/A") + "  (" + st.snps.toLocaleString() + " SNPs, " + st.indels.toLocaleString() + " indels)");
+      };
+      line("Ti/Tv of the shared ones", files2.map(function(o, k) { return titv(o, sets[k], 1); }));
+      line("Ti/Tv of the rest", files2.map(function(o, k) { return titv(o, sets[k], 0); }));
+    }
+    var box = body.appendChild(document.createElement("div"));
+    box.className = "vw-compare-figures";
+    box.appendChild(t);
+    if (kind === "intervals") {
+      var j = res.jaccard, jp = body.appendChild(document.createElement("p"));
+      jp.className = "vw-compare-note vw-overlap-jaccard";
+      jp.textContent = "Jaccard " + j.jaccard.toFixed(6) + ": " + j.intersection.toLocaleString() + " bases covered by both, of " + j.union.toLocaleString() +
+        " covered by either (each file's intervals merged first; " + j.intersections.toLocaleString() + " overlapping pieces), as bedtools jaccard gives it.";
+    }
+  }
+
+  // A set's name: x.narrowPeak → x.shared.narrowPeak
+  function setName(o, what) {
+    var n = o.displayName || o.name, dot = n.lastIndexOf(".");
+    return dot > 0 ? n.substring(0, dot) + "." + what + n.substring(dot) : n + "." + what;
+  }
+
+  // Rows as text in the file's own format, to open as a tab; null for
+  // formats that cannot be written back from their rows
+  function rowsAsFileText(o, rows) {
+    var p = o.parsed, fmt = p.format;
+    if (fmt === "bed") return rows.map(function(r) { return r.join("\t"); }).join("\n") + "\n";
+    if (fmt === "gff") return "##gff-version 3\n" + rows.map(function(r) { return r.slice(0, 9).join("\t"); }).join("\n") + "\n";
+    if (fmt === "vcf") {
+      var w = p.vcfColumns || 8;
+      return "##fileformat=VCFv4.2\n#" + p.columns.slice(0, w).join("\t") + "\n" + rows.map(function(r) { return r.slice(0, w).join("\t"); }).join("\n") + "\n";
+    }
+    if (fmt === "csv" || fmt === "tsv") {
+      var sep = fmt === "csv" ? "," : "\t";
+      var cell = function(v) {
+        var s = v === null || v === undefined ? "" : String(v);
+        return fmt === "csv" && /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      };
+      return [p.columns.map(cell).join(sep)].concat(rows.map(function(r) { return r.map(cell).join(sep); })).join("\n") + "\n";
+    }
+    return null;
   }
 
   // A value to compare for files other than FASTQ: number columns all the
