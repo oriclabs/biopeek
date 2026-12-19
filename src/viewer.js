@@ -31,6 +31,7 @@
   var Msa = window.BioPeekMsa; // msa.js: multiple sequence alignments
   var Tree = window.BioPeekTree; // tree.js: Newick and Nexus trees
   var Hits = window.BioPeekHits; // hits.js: PAF and BLAST tabular
+  var Xlsx = window.BioPeekXlsx; // xlsx.js: Excel workbooks
   var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
   var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
   var Scatter = window.BioPeekScatter; // scatter.js
@@ -305,7 +306,7 @@
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
     gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1, aln: 1, clustal: 1, clw: 1, sto: 1, sth: 1, stk: 1, stockholm: 1, afa: 1, afasta: 1, fas: 1, mfa: 1,
-    paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
+    xlsx: 1, xlsm: 1, paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
     nwk: 1, newick: 1, tree: 1, tre: 1, treefile: 1, nex: 1, nexus: 1, nxs: 1, contree: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
     pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
@@ -364,8 +365,8 @@
     // ZIP / XLSX / DOCX: "PK\x03\x04"
     if (b[0] === 0x50 && b[1] === 0x4B && b[2] === 0x03 && b[3] === 0x04) {
       var ext = (name.match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
-      if (ext === "xlsx" || ext === "xls") {
-        return { ok: false, reason: "Excel spreadsheet", hint: "Export as CSV from Excel, then drop the .csv file here." };
+      if (ext === "xls") {
+        return { ok: false, reason: "Older Excel spreadsheet (.xls)", hint: "BioPeek reads .xlsx workbooks. Save this one as .xlsx (or CSV) in Excel, then open it here." };
       }
       if (ext === "docx" || ext === "doc") {
         return { ok: false, reason: "Word document", hint: "This is a Word file, not a data file." };
@@ -1624,6 +1625,10 @@
           openBbi(file);
           return;
         }
+        if (isXlsxName(file.name) && Xlsx.isZip(new Uint8Array(headerReader.result.slice(0, 4)))) {
+          openXlsx(file);
+          return;
+        }
         if (/\.bam$/i.test(file.name)) {
           loadBam(file, indexes.filter(function(index) { return index._bam === file; })[0]);
           return;
@@ -2742,6 +2747,86 @@
     });
   }
 
+  // ── Excel workbooks (.xlsx) ────────────────────────────────────
+  // A sheet opens as a table (xlsx.js reads the workbook in the page); a
+  // workbook of several sheets has a list above the table to change sheet.
+  function isXlsxName(name) { return /\.(xlsx|xlsm)$/i.test(name); }
+  function openXlsx(file) {
+    file.arrayBuffer().then(function(buffer) { return Xlsx.open(buffer); }).then(function(book) {
+      var f = { name: file.name, size: file.size, text: null, rawPreview: "", parsed: null, fileRef: file, xlsx: { book: book, sheet: 0 } };
+      // The first sheet that is shown in Excel and has cells
+      var tryAt = function(k) {
+        if (k >= book.sheets.length) return setXlsxSheet(f, 0);
+        if (book.sheets[k].hidden) return tryAt(k + 1);
+        return book.sheet(k).then(function(rows) { return rows.some(function(r) { return r && r.length; }) ? setXlsxSheet(f, k, rows) : tryAt(k + 1); });
+      };
+      return tryAt(0).then(function() { hideLoadingOverlay(); openTab(f, null); });
+    }).catch(function(e) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Could not read this workbook", String(e && e.message || e) + "\n\nBioPeek reads Excel workbooks saved as .xlsx. An older .xls file: save it as .xlsx or CSV first.");
+      settled(e);
+    });
+  }
+  // rows: the sheet's cells, when already read
+  function setXlsxSheet(f, k, rows) {
+    var book = f.xlsx.book;
+    return (rows ? Promise.resolve(rows) : book.sheet(k)).then(function(cells) {
+      var t = Xlsx.table(cells), n = Math.min(t.rows.length, 100), asText = 0;
+      // A column is of numbers when most of its first 100 values are, also
+      // numbers saved as text (as CSV columns are read)
+      var numberLike = function(v) { return typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v))); };
+      var types = t.columns.map(function(_, ci) {
+        var nums = 0, seen = 0;
+        for (var ri = 0; ri < n; ri++) { var v = t.rows[ri][ci]; if (v === "") continue; seen++; if (numberLike(v)) nums++; }
+        return seen && nums > seen * 0.7 ? "num" : "str";
+      });
+      // Numbers in a number column, text in a text column
+      types.forEach(function(ty, ci) {
+        var converted = false;
+        t.rows.forEach(function(r) {
+          var v = r[ci];
+          if (ty === "num" && typeof v === "string" && numberLike(v)) { r[ci] = Number(v); converted = true; }
+          else if (ty === "str" && typeof v === "number") r[ci] = String(v);
+        });
+        if (converted) asText++;
+      });
+      var stats = csvStatsOf(t.columns, types, t.rows);
+      stats = Object.assign({ "Sheet": book.sheets[k].name + " (" + (k + 1) + " of " + book.sheets.length + ")" }, stats);
+      if (t.headerRow) stats["Column names from row"] = t.headerRow;
+      if (asText) stats["Columns of numbers saved as text"] = asText + " (read as numbers)";
+      if (book.date1904) stats["Date system"] = "1904";
+      var warnings = t.headerRow === null && t.rows.length ? ["The sheet's first row holds values, not column names, so the columns are named by their letters."] : [];
+      f.xlsx.sheet = k;
+      f.parsed = { format: "csv", label: "XLSX", columns: t.columns, colTypes: types, rows: t.rows, stats: stats, warnings: warnings, parseTime: "0.000" };
+      f.rawPreview = t.columns.join("\t") + "\n" + t.rows.slice(0, 200).map(function(r) { return r.join("\t"); }).join("\n");
+    });
+  }
+  function xlsxBanner(f) {
+    var book = f.xlsx.book;
+    if (book.sheets.length < 2) return null;
+    var bar = document.createElement("div"), label = document.createElement("label"), pick = document.createElement("select");
+    bar.className = "vw-bam-bar";
+    label.textContent = "Sheet ";
+    pick.className = "vw-xlsx-sheet";
+    pick.setAttribute("aria-label", "Sheet of the workbook");
+    book.sheets.forEach(function(s, k) { var o = document.createElement("option"); o.value = k; o.textContent = s.name + (s.hidden ? " (hidden)" : ""); pick.appendChild(o); });
+    pick.value = f.xlsx.sheet;
+    pick.addEventListener("change", function() {
+      setXlsxSheet(f, Number(pick.value)).then(function() {
+        // Another table in the same tab: as when a BAM region is read
+        redrawBam(f);
+        var again = document.querySelector(".vw-xlsx-sheet");
+        if (again) again.focus();
+      });
+    });
+    label.appendChild(pick);
+    bar.appendChild(label);
+    var note = document.createElement("span");
+    note.textContent = "This workbook has " + book.sheets.length + " sheets.";
+    bar.appendChild(note);
+    return bar;
+  }
+
   // ── Sanger traces ──────────────────────────────────────────────
   // An ABIF file opens as a table of its base calls (position, base,
   // quality, peak) and a Trace view of its chromatogram. It is binary, so
@@ -2982,6 +3067,7 @@
       if (tabixBar) contentEl.appendChild(tabixBar);
     }
     if (f.bbi && (currentView === "table" || currentView === "tracks")) contentEl.appendChild(bbiBanner(f));
+    if (f.xlsx && currentView === "table") { var sheetBar = xlsxBanner(f); if (sheetBar) contentEl.appendChild(sheetBar); }
 
     if (pickedOf(f) && currentView === "table") contentEl.appendChild(pickedBanner(f));
     if (f.parsed.format === "vcf" && currentView === "table") contentEl.appendChild(vcfQuickBar(f));

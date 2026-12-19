@@ -22,6 +22,7 @@ const SHELL = [
   "msa.js?v=__BIOPEEK_BUILD__",
   "tree.js?v=__BIOPEEK_BUILD__",
   "hits.js?v=__BIOPEEK_BUILD__",
+  "xlsx.js?v=__BIOPEEK_BUILD__",
   "tabix.js?v=__BIOPEEK_BUILD__",
   "compare.js?v=__BIOPEEK_BUILD__",
   "intersect.js?v=__BIOPEEK_BUILD__",
