@@ -121,6 +121,8 @@
     .vw-help-item kbd { font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text-dim); border: 1px solid var(--vw-border); border-radius: 4px; padding: 0 6px; }
     .vw-help-sep { height: 1px; margin: 4px 6px; background: var(--vw-border); }
     .vw-about { max-width: 440px; width: calc(100% - 32px); padding: 20px 24px; border: 1px solid var(--vw-border); border-radius: 12px; background: var(--vw-panel); color: var(--vw-text); font-family: var(--vw-sans); font-size: 13px; line-height: 1.55; }
+    /* The reset above takes away the margin that centres a dialog. */
+    dialog.vw-about { margin: auto; }
     .vw-about::backdrop { background: rgba(0,0,0,0.5); }
     .vw-about h2 { margin: 0 0 10px; font-size: 17px; }
     .vw-about-version { font-family: var(--vw-mono); font-size: 12px; font-weight: 500; color: var(--vw-text-dim); margin-left: 6px; }
@@ -129,6 +131,15 @@
     .vw-about-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
     .vw-about form { display: flex; justify-content: flex-end; margin-top: 14px; }
     .vw-about form .vw-tbtn { min-height: 30px; padding: 4px 16px; }
+    .vw-ask form { display: block; }
+    .vw-ask label { display: block; margin-bottom: 4px; font-weight: 600; }
+    .vw-ask-field { box-sizing: border-box; width: 100%; padding: 6px 8px; border: 1px solid var(--vw-border); border-radius: 6px; background: var(--vw-bg); color: var(--vw-text); font-family: var(--vw-mono); font-size: 13px; }
+    textarea.vw-ask-field { resize: vertical; white-space: pre; }
+    .vw-ask-field:focus { outline: 2px solid var(--vw-accent); outline-offset: 1px; }
+    .vw-ask-field[aria-invalid="true"] { border-color: var(--vw-red, #c62828); }
+    .vw-ask-hint { margin: 6px 0 0; color: var(--vw-text-dim); font-size: 12px; }
+    .vw-ask-problem { margin: 6px 0 0; color: var(--vw-red, #c62828); font-size: 12px; }
+    .vw-ask form > p:last-child { display: flex; justify-content: flex-end; gap: 6px; margin: 14px 0 0; }
     .vw-icon-btn { display:inline-flex; align-items:center; justify-content:center; width:32px; height:30px; padding:0; }
     .vw-icon-btn svg { width:18px; height:18px; display:block; }
     .vw-theme-btn { color: var(--vw-accent); border-color: var(--vw-border); }

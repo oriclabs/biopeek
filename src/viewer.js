@@ -5889,7 +5889,7 @@
   function exportBookmarked(f) {
     var bms = bookmarkedRows[activeTab];
     if (!bms || bms.size === 0) {
-      alert("No bookmarked rows. Click ☆ stars to bookmark rows first.");
+      tellUser("No bookmarked rows", "Click the ☆ star beside a row to bookmark it, then export.");
       return;
     }
     var lines = [f.parsed.columns.join("\t")];
@@ -6760,6 +6760,117 @@
     if (!link.url) { showToast("No link: " + link.why); return; }
     if (span.assumed) showToast("Start read as 1-based (the file does not say)");
     window.open(link.url, "_blank", "noopener");
+  }
+
+  // Messages and questions in BioPeek's own dialog, not the browser's alert
+  // and prompt: those look foreign, stop the whole page and can be turned
+  // off by the browser.
+  var appDialogCount = 0;
+  function appDialog(title, className) {
+    var d = document.createElement("dialog");
+    d.className = "vw-about vw-app-dialog" + (className ? " " + className : "");
+    var id = "vw-app-dialog-" + (++appDialogCount);
+    d.setAttribute("aria-labelledby", id);
+    var h = document.createElement("h2");
+    h.id = id;
+    h.textContent = title;
+    d.appendChild(h);
+    return d;
+  }
+  function appButton(text, value) {
+    var b = document.createElement("button");
+    b.className = "vw-tbtn";
+    b.value = value;
+    b.textContent = text;
+    return b;
+  }
+  function tellUser(title, message) {
+    var d = appDialog(title);
+    var p = document.createElement("p");
+    p.textContent = message;
+    var form = document.createElement("form");
+    form.method = "dialog";
+    var row = document.createElement("p");
+    var ok = appButton("OK", "ok");
+    ok.autofocus = true;
+    row.appendChild(ok);
+    form.appendChild(row);
+    d.append(p, form);
+    d.addEventListener("close", function() { d.remove(); });
+    document.body.appendChild(d);
+    d.showModal();
+  }
+  // opts: title, label, value, placeholder, hint, ok (button text),
+  // check(value) giving a message when the value will not do, multiline,
+  // readonly (to show text to copy). done(value) runs on OK only.
+  function askUser(opts, done) {
+    var d = appDialog(opts.title, "vw-ask");
+    var form = document.createElement("form");
+    form.method = "dialog";
+    var field = document.createElement(opts.multiline ? "textarea" : "input");
+    field.id = "vw-ask-field-" + appDialogCount;
+    field.className = "vw-ask-field";
+    if (!opts.multiline) field.type = "text";
+    else field.rows = 8;
+    field.value = opts.value || "";
+    if (opts.placeholder) field.placeholder = opts.placeholder;
+    if (opts.readonly) field.readOnly = true;
+    field.spellcheck = false;
+    field.setAttribute("autocomplete", "off");
+    if (opts.label) {
+      var label = document.createElement("label");
+      label.htmlFor = field.id;
+      label.textContent = opts.label;
+      form.appendChild(label);
+    }
+    form.appendChild(field);
+    if (opts.hint) {
+      var hint = document.createElement("p");
+      hint.className = "vw-ask-hint";
+      hint.textContent = opts.hint;
+      form.appendChild(hint);
+    }
+    var problem = document.createElement("p");
+    problem.className = "vw-ask-problem";
+    problem.setAttribute("role", "alert");
+    problem.hidden = true;
+    form.appendChild(problem);
+    var row = document.createElement("p");
+    var ok = appButton(opts.ok || "OK", "ok");
+    row.appendChild(ok);
+    if (!opts.readonly) {
+      row.appendChild(document.createTextNode(" "));
+      var cancel = appButton("Cancel", "cancel");
+      cancel.formNoValidate = true;
+      row.appendChild(cancel);
+    }
+    form.appendChild(row);
+    d.appendChild(form);
+    var answer = null;
+    form.addEventListener("submit", function(e) {
+      var pressed = e.submitter ? e.submitter.value : "ok";
+      if (pressed !== "ok" || opts.readonly) return;
+      var value = field.value.trim();
+      var bad = !value ? "Type something first, or press Cancel." : opts.check ? opts.check(value) : null;
+      if (bad) {
+        e.preventDefault();
+        problem.textContent = bad;
+        problem.hidden = false;
+        field.setAttribute("aria-invalid", "true");
+        field.focus();
+        return;
+      }
+      answer = value;
+    });
+    field.addEventListener("input", function() { problem.hidden = true; field.removeAttribute("aria-invalid"); });
+    d.addEventListener("close", function() {
+      d.remove();
+      if (answer !== null) done(answer);
+    });
+    document.body.appendChild(d);
+    d.showModal();
+    field.focus();
+    field.select();
   }
 
   // A BAM larger than what is shown, opened without its index: ask for the
@@ -8457,11 +8568,11 @@
     if (!f) return;
     var text = f.text || f.rawPreview || "";
     if (f.bam && !f.text) {
-      alert("BAM files this size can't be put in a link. Use Export instead.");
+      tellUser("This file can't go in a link", "BAM files this size can't be put in a link. Use Export instead.");
       return;
     }
     if (text.length > 100 * 1024) {
-      alert("File too large to encode in URL (max 100KB). Use Export instead.");
+      tellUser("This file can't go in a link", "A link holds files up to 100 KB, and this one is larger. Use Export instead.");
       return;
     }
     // Detect FASTA — use 2-bit compression for smaller URLs
@@ -8475,7 +8586,7 @@
     var shareUrl = base + "?name=" + encodeURIComponent(f.bam ? f.name.replace(/\.bam$/i, "") + ".sam" : f.name) + "&data=" + encodeURIComponent(compressed);
 
     if (shareUrl.length > 32000) {
-      alert("Encoded URL too long (" + Math.round(shareUrl.length / 1024) + "KB). Try a smaller file.");
+      tellUser("This file can't go in a link", "The link would be " + Math.round(shareUrl.length / 1024) + " KB, too long for a browser. Use Export, or share a smaller file.");
       return;
     }
 
@@ -8510,7 +8621,7 @@
 
   // ── Feature: Row Diff Between Tabs (11) ──────────────────────
   function showDiffView() {
-    if (files.length < 2) { alert("Open at least 2 files to compare."); return false; }
+    if (files.length < 2) { tellUser("Open two files to compare", "Compare shows the rows that differ between two open files of the same format. Open another file first."); return false; }
 
     // Find two files of the same format
     var f1 = files[activeTab];
@@ -8518,7 +8629,7 @@
     for (var i = 0; i < files.length; i++) {
       if (i !== activeTab && files[i].parsed.format === f1.parsed.format) { f2 = files[i]; break; }
     }
-    if (!f2) { alert("No other file with the same format (" + f1.parsed.format + ") is open."); return false; }
+    if (!f2) { tellUser("No file to compare with", "Compare needs another open " + f1.parsed.format + " file, and none is open."); return false; }
 
     // Build row keys for comparison
     function rowKey(r, fmt) {
@@ -9394,7 +9505,7 @@
     var f = files[activeTab];
     if (!f || !BROWSER_FORMATS[f.parsed.format]) return;
     if (!f.text) {
-      alert("File is too large to pass to BioBrowser (" + formatBytes(f.size) + "). Please drop the file directly in BioBrowser.");
+      tellUser("Drop the file in BioBrowser", "This file (" + formatBytes(f.size) + ") is too large to pass along. BioBrowser opens in a new tab: drop the file there.");
       window.open("browser.html", "_blank");
       return;
     }
@@ -9410,7 +9521,7 @@
       // sessionStorage may fail for very large files (>5MB quota)
       if (e.name === "QuotaExceededError") {
         // Fallback: open browser and let user re-drop
-        alert("File is too large to pass directly (" + formatBytes(f.size) + "). BioBrowser will open — please drop the file again.");
+        tellUser("Drop the file in BioBrowser", "This file (" + formatBytes(f.size) + ") is too large to pass along. BioBrowser opens in a new tab: drop the file there.");
         window.open("browser.html", "_blank");
       }
     }
@@ -9563,8 +9674,8 @@
             addFile(entry.name, entry.size, entry.content, false);
           } else {
             // No cached content — prompt file picker
-            var msg = "\"" + entry.name + "\" is too large to cache. Please re-select it.";
-            alert(msg);
+            // The picker must open from the click itself, so it opens first.
+            showToast("\"" + entry.name + "\" was too large to keep: choose it again");
             document.getElementById("vw-file-input").click();
           }
         });
@@ -9697,9 +9808,11 @@
     saveItem.textContent = "+ Save current view";
     saveItem.style.color = "var(--vw-accent)";
     saveItem.addEventListener("click", function() {
-      var name = prompt("View name:");
-      if (name && name.trim()) { saveCurrentView(name.trim()); showToast("View saved: " + name.trim()); }
       menu.remove();
+      askUser({ title: "Save this view", label: "Name", placeholder: "e.g. high-quality reads", hint: "Keeps the filters, sort and columns shown, to come back to later.", ok: "Save" }, function(name) {
+        saveCurrentView(name);
+        showToast("View saved: " + name);
+      });
     });
     menu.appendChild(saveItem);
 
@@ -11831,7 +11944,7 @@
       navigator.clipboard.writeText(made.code).then(function() {
         showToast(said);
       }, function() {
-        prompt("Copy this BioLang code:", made.code);
+        askUser({ title: "Copy this BioLang code", hint: "The clipboard could not be reached: select the code and copy it.", value: made.code, multiline: true, readonly: true, ok: "Done" }, function() {});
       });
     });
     rightGroup.insertBefore(blBtn, rightGroup.firstChild);
@@ -11987,8 +12100,23 @@
     motifSearchBtn.addEventListener("click", function() {
       var f = files[activeTab];
       if (!f) return;
-      var motif = prompt("Enter DNA motif (e.g., GAATTC, or regex like GA[AT]TTC):");
-      if (!motif) return;
+      askUser({
+        title: "Search for a motif",
+        label: "Motif",
+        value: lastMotif,
+        placeholder: "GAATTC",
+        hint: "Letters, or a pattern such as GA[AT]TTC (A or T in the middle). Case does not matter.",
+        ok: "Search",
+        check: function(value) {
+          try { new RegExp(value); return null; } catch (e) { return "This is not a pattern BioPeek can search for: " + e.message; }
+        }
+      }, function(motif) {
+        lastMotif = motif;
+        searchMotif(f, motif);
+      });
+    });
+    var lastMotif = "";
+    function searchMotif(f, motif) {
 
       // Find sequence columns
       var seqCols = [];
@@ -12024,12 +12152,12 @@
           }
         });
       } catch (e) {
-        showToast("Invalid motif regex: " + e.message);
+        showToast("This is not a pattern BioPeek can search for: " + e.message);
         return;
       }
 
       showMotifResults(results, motif, f);
-    });
+    }
     rightGroup.insertBefore(motifSearchBtn, rightGroup.firstChild);
   })();
 
