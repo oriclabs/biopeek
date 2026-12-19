@@ -73,3 +73,11 @@ test("a whole-file collector gives the same figures as the rows", () => {
   assert.deepEqual(v.counts, { up: 1, down: 0, ns: 0, missing: 1 });
   assert.equal(de.result().name(0), "TP53");
 });
+
+test("axis ticks end on ranges far below the numbers' precision", () => {
+  // 1e17 + 2 is 1e17: a step of 2 never moved on
+  const t = plots.niceTicks(1e17, 1e17 + 16, 5);
+  assert.ok(t.length >= 1 && t.length <= 1001);
+  assert.deepEqual(plots.niceTicks(0, 10, 5), [0, 2, 4, 6, 8, 10]);
+});
+

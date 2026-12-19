@@ -32,11 +32,17 @@
       var type = view.getInt16(e + 8), size = view.getInt16(e + 10), n = view.getInt32(e + 12), length = view.getInt32(e + 16);
       // four bytes or less are kept in the entry itself
       var start = length <= 4 ? e + 20 : view.getInt32(e + 20);
-      if (start < 0 || start + length > bytes.length || n < 0) continue;
+      // an entry whose values do not fit its length, or its length the file, is skipped
+      // (a date, a time and a bool are read whole even when n says 0)
+      if (start < 0 || length < 0 || n < 0 || start + length > bytes.length) continue;
+      if (SIZES[type] && (type >= 10 ? Math.max(1, n) : n) * SIZES[type] > length) continue;
       tags[name] = value(view, bytes, type, size, n, start, length);
     }
     return tags;
   }
+
+  // The bytes of each value, by type (a date and a time are 4)
+  var SIZES = { 1: 1, 2: 1, 3: 2, 4: 2, 5: 4, 7: 4, 8: 8, 10: 4, 11: 4, 13: 1 };
 
   function value(view, bytes, type, size, n, start, length) {
     var out, k;
@@ -124,7 +130,8 @@
       out["Q20 bases"] = q20;
       out["Q30 bases"] = q30;
       out["Trimmed length"] = r.trim[1] - r.trim[0];
-      out["Trimmed from"] = (r.trim[0] + 1) + "\u2013" + r.trim[1];
+      // nothing kept (every base below the cut): no range to give
+      out["Trimmed from"] = r.trim[1] > r.trim[0] ? (r.trim[0] + 1) + "\u2013" + r.trim[1] : "none kept";
     }
     out["Trace points"] = r.channels.length ? r.channels[0].data.length : 0;
     out["Channels"] = r.channels.map(function(c) { return c.name; }).join(", ");
@@ -134,7 +141,7 @@
   // FASTQ of the read, whole or trimmed
   function fastq(r, name, trimmed) {
     var a = trimmed ? r.trim[0] : 0, b = trimmed ? r.trim[1] : r.sequence.length;
-    return "@" + name + "\n" + r.sequence.substring(a, b) + "\n+\n" + r.qualities.slice(a, b).map(function(q) { return String.fromCharCode(Math.min(q, 93) + 33); }).join("") + "\n";
+    return "@" + name + "\n" + r.sequence.substring(a, b) + "\n+\n" + r.qualities.slice(a, b).map(function(q) { return String.fromCharCode(Math.max(0, Math.min(q, 93)) + 33); }).join("") + "\n";
   }
 
   var api = { isAbif: isAbif, directory: directory, read: read, mottTrim: mottTrim, stats: stats, fastq: fastq };

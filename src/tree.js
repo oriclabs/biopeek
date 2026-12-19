@@ -197,11 +197,15 @@
       tips: t.tips.length, inner: inner.length, branches: t.nodes.length - 1, withLength: lengths,
       total: total, rootChildren: t.root.children.length,
       bifurcating: inner.every(function(nd) { return nd.children.length <= 2; }), twoChildren: two,
-      minDepth: d.length ? Math.min.apply(null, d) : 0, maxDepth: d.length ? Math.max.apply(null, d) : 0,
+      minDepth: d.length ? least(d) : 0, maxDepth: d.length ? most(d) : 0,
       meanDepth: d.length ? d.reduce(function(a, b) { return a + b; }, 0) / d.length : 0,
       support: support, height: t.root.height
     };
   }
+  // Smallest and largest by a loop: Math.min.apply runs out of stack past
+  // about 100,000 values (GTDB's trees have more tips)
+  function least(v) { var m = Infinity; for (var i = 0; i < v.length; i++) if (v[i] < m) m = v[i]; return m; }
+  function most(v) { var m = -Infinity; for (var i = 0; i < v.length; i++) if (v[i] > m) m = v[i]; return m; }
   function median(v) { if (!v.length) return null; var m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; }
   function num(v) { return Number(v.toPrecision(6)).toLocaleString("en-US", { maximumFractionDigits: 6 }); }
 
@@ -330,7 +334,7 @@
       var labelW = 0;
       if (labels) { var longest = 0; tips.forEach(function(nd) { if (nd.name.length > longest) longest = nd.name.length; }); labelW = Math.min(360, longest * 6.6 + 12); }
       var W = Math.max(320, area.clientWidth - 30), plotW = Math.max(120, W - labelW - 30);
-      var maxX = phylo ? Math.max(1e-12, Math.max.apply(null, tips.map(function(nd) { return nd.depth; }))) : t.root.height;
+      var maxX = phylo ? Math.max(1e-12, most(tips.map(function(nd) { return nd.depth; }))) : t.root.height;
       var X = function(nd) { return 14 + (phylo ? nd.depth / maxX : (t.root.height - nd.height) / (t.root.height || 1)) * plotW; };
       var ys = new Map();
       tips.forEach(function(nd, k) { ys.set(nd, 16 + k * gap); });

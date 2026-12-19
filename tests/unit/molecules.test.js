@@ -80,6 +80,13 @@ test("SDF: hydrogens by valence, charges, data fields, V3000", () => {
   assert.doesNotMatch(one, /ethanol|benzene/);
 });
 
+test("SDF with Windows line ends: each molecule's own text is the whole of it", () => {
+  const lf = ETHANOL + SALT + V3000, crlf = lf.replace(/\n/g, "\r\n");
+  const a = M.parseSdf(lf).structure.molecules, b = M.parseSdf(crlf).structure.molecules;
+  assert.equal(b.length, a.length);
+  a.forEach((m, k) => assert.equal(crlf.slice(...b[k].span).replace(/\r\n/g, "\n"), lf.slice(...m.span)));
+});
+
 test("MOL2: atoms from Tripos types, hydrogens as listed, charge from partial charges", () => {
   const text = `@<TRIPOS>MOLECULE
 water

@@ -153,8 +153,13 @@
 
   function parseSdf(text) {
     var lines = text.split(/\r?\n/), molecules = [], fields = [], fieldSeen = {}, problems = [], i = 0, offset = 0, starts = [0];
-    // Where each line starts in the text, to give 3Dmol one molecule at a time
-    for (var k = 0; k < lines.length; k++) { offset += lines[k].length + 1; starts.push(offset); }
+    // Where each line starts in the text, to give 3Dmol one molecule at a
+    // time: after its line break, of one character or two (\r\n)
+    for (var k = 0; k < lines.length; k++) {
+      offset += lines[k].length;
+      offset += text.charCodeAt(offset) === 13 && text.charCodeAt(offset + 1) === 10 ? 2 : 1;
+      starts.push(offset);
+    }
     while (i < lines.length) {
       while (i < lines.length && !lines[i].trim() && !lines[i + 3]) i++;
       if (i >= lines.length) break;

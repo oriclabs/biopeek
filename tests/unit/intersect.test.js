@@ -37,3 +37,12 @@ test("rows by key", () => {
   assert.deepEqual(Array.from(r.aShared), [0, 0, 1]);
   assert.deepEqual(Array.from(r.bShared), [1, 0]);
 });
+
+test("a 0-length interval at 0 overlaps the first base: bedtools also widens it to [-1, 1)", () => {
+  // bedtools' Record::adjustZeroLength does start--, end++ with no clamp at 0;
+  // either way the only base it can share is base 0
+  const r = I.intervals(iv([[0, 0]]), iv([[0, 1], [1, 5]]));
+  assert.deepEqual(Array.from(r.aShared), [1]);
+  assert.deepEqual(Array.from(r.bShared), [1, 0]);
+});
+

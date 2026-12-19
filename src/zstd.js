@@ -113,8 +113,9 @@
       for (var i = 0; i < n; i++) { var b = u8[pos + 1 + (i >> 1)]; weights.push(i % 2 ? b & 15 : b >> 4); }
       size = 1 + ((n + 1) >> 1);
     } else {
-      // FSE-compressed weights: two states over one stream
-      var start = pos + 1, end = start + head, c = readCounts(u8, start, 255, 6), t = buildTable(c.norm, c.log);
+      // FSE-compressed weights: two states over one stream. The symbols
+      // are weights, 0 to 11 (RFC 8878 4.2.1: codes are at most 11 bits)
+      var start = pos + 1, end = start + head, c = readCounts(u8, start, 11, 6), t = buildTable(c.norm, c.log);
       var br = new Back(u8, start + c.size, end), s1 = br.read(t.log), s2 = br.read(t.log);
       var over = function() { return br.pos < 0; };
       for (;;) {
@@ -126,9 +127,14 @@
       }
       size = 1 + head;
     }
-    // The last weight makes the total a power of two
+    // At most 255 weights are given (the last of 256 symbols is implied),
+    // each at most 11; the last weight makes the total a power of two
+    if (weights.length > 255) throw new Error("Damaged Zstandard data (weights)");
     var total = 0;
-    weights.forEach(function(w) { if (w) total += 1 << (w - 1); });
+    weights.forEach(function(w) {
+      if (w > 11) throw new Error("Damaged Zstandard data (a Huffman weight over 11)");
+      if (w) total += 1 << (w - 1);
+    });
     if (!total) throw new Error("Damaged Zstandard data (weights)");
     var maxBits = 32 - Math.clz32(total), rest = (1 << maxBits) - total;
     if (rest & (rest - 1)) throw new Error("Damaged Zstandard data (weights)");
@@ -188,7 +194,10 @@
 
   function tableFor(mode, u8, pos, deflt, maxSymbol, maxLog, prev) {
     if (mode === 0) return { t: deflt, size: 0 };
-    if (mode === 1) return { t: rleTable(u8[pos]), size: 1 };
+    if (mode === 1) {
+      if (!(u8[pos] <= maxSymbol)) throw new Error("Damaged Zstandard data (sequence code)");
+      return { t: rleTable(u8[pos]), size: 1 };
+    }
     if (mode === 2) { var c = readCounts(u8, pos, maxSymbol, maxLog); return { t: buildTable(c.norm, c.log), size: c.size }; }
     if (!prev) throw new Error("Damaged Zstandard data (no table to repeat)");
     return { t: prev, size: 0 };
@@ -197,7 +206,9 @@
   function block(u8, pos, end, out, o, st) {
     var L = literals(u8, pos, st), lit = L.lit, p = pos + L.size, n = u8[p++];
     if (n >= 128) { if (n < 255) n = ((n - 128) << 8) + u8[p++]; else { n = u8[p] + (u8[p + 1] << 8) + 0x7f00; p += 2; } }
+    var room = function(need) { if (o + need > out.length) throw new Error("Damaged Zstandard data (longer than said)"); };
     if (!n) {
+      room(lit.length);
       out.set(lit, o);
       return o + lit.length;
     }
@@ -219,7 +230,8 @@
         if (idx === 0) off = rep[0];
         else {
           off = idx === 3 ? rep[0] - 1 : rep[idx];
-          if (!off) off = 1;
+          // An offset of 0 is not valid (zstd itself reports the data damaged)
+          if (!off) throw new Error("Damaged Zstandard data (offset 0)");
           if (idx !== 1) rep[2] = rep[1];
           rep[1] = rep[0]; rep[0] = off;
         }
@@ -230,14 +242,16 @@
         so = O_.next[so] + br.read(O_.bits[so]);
       }
       if (li + llen > lit.length) throw new Error("Damaged Zstandard data (literal lengths)");
+      room(llen);
       out.set(lit.subarray(li, li + llen), o); o += llen; li += llen;
       if (off > o) throw new Error("Damaged Zstandard data (offset before the start)");
-      if (o + mlen > out.length) throw new Error("Damaged Zstandard data (longer than said)");
+      room(mlen);
       if (off >= mlen) out.copyWithin(o, o - off, o - off + mlen);
       else for (var k = 0; k < mlen; k++) out[o + k] = out[o + k - off];
       o += mlen;
     }
     if (br.pos !== 0) throw new Error("Damaged Zstandard data (sequences)");
+    room(lit.length - li);
     out.set(lit.subarray(li), o);
     return o + lit.length - li;
   }
@@ -264,6 +278,9 @@
       var fcsBytes = fcsFlag === 0 ? (single ? 1 : 0) : [0, 2, 4, 8][fcsFlag], fcs = -1;
       if (fcsBytes) { fcs = 0; for (k = 0; k < fcsBytes; k++) fcs += u8[pos + k] * Math.pow(256, k); if (fcsBytes === 2) fcs += 256; }
       pos += fcsBytes;
+      // A frame that says it holds more than the caller expects is not read
+      // (its size is taken before a byte of it is decompressed)
+      if (fcs >= 0 && size !== undefined && fcs > size - total) throw new Error("Damaged Zstandard data (a frame of " + fcs + " bytes where " + (size - total) + " were expected)");
       var cap = fcs >= 0 ? fcs : size !== undefined ? size - total : null;
       if (most && cap !== null && total + cap > most) tooBig();
       var out = cap !== null ? new Uint8Array(cap) : null, o = 0, st = { rep: [1, 4, 8] }, last = 0;
@@ -275,14 +292,19 @@
         if (out) bigger.set(out.subarray(0, o));
         out = bigger;
       };
+      var cut = function() { throw new Error("Damaged Zstandard data (cut short)"); };
+      var room = function(need) { if (o + need > out.length) throw new Error("Damaged Zstandard data (longer than said)"); };
       while (!last) {
+        // Each block: a 3-byte header, then at most 128 KB (RFC 8878 3.1.1.2)
+        if (pos + 3 > u8.length) cut();
         var h = u8[pos] | (u8[pos + 1] << 8) | (u8[pos + 2] << 16);
         pos += 3;
         last = h & 1;
         var type = (h >> 1) & 3, bsize = h >>> 3;
-        if (type === 0) { grow(bsize); out.set(u8.subarray(pos, pos + bsize), o); o += bsize; pos += bsize; }
-        else if (type === 1) { grow(bsize); out.fill(u8[pos], o, o + bsize); o += bsize; pos += 1; }
-        else if (type === 2) { grow(131072); o = block(u8, pos, pos + bsize, out, o, st); pos += bsize; }
+        if (bsize > 131072) throw new Error("Damaged Zstandard data (a block over 128 KB)");
+        if (type === 0) { if (pos + bsize > u8.length) cut(); grow(bsize); room(bsize); out.set(u8.subarray(pos, pos + bsize), o); o += bsize; pos += bsize; }
+        else if (type === 1) { if (pos + 1 > u8.length) cut(); grow(bsize); room(bsize); out.fill(u8[pos], o, o + bsize); o += bsize; pos += 1; }
+        else if (type === 2) { if (pos + bsize > u8.length) cut(); grow(131072); o = block(u8, pos, pos + bsize, out, o, st); pos += bsize; }
         else throw new Error("Damaged Zstandard data (block type)");
       }
       if (checksum) pos += 4;

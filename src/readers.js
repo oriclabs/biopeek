@@ -5,7 +5,9 @@
 (function(root) {
   "use strict";
 
-  var worker = null, nextId = 1, waiting = {};
+  // started: which worker this is, so a stream opened in one that has since
+  // failed is not closed in a new one
+  var worker = null, nextId = 1, waiting = {}, started = 0;
 
   function workerUrl() {
     if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL) return chrome.runtime.getURL("readers-worker.js");
@@ -13,14 +15,17 @@
   }
 
   function failAll(message) {
-    Object.keys(waiting).forEach(function(id) { waiting[id].reject(new Error(message)); });
+    var was = waiting;
     waiting = {};
+    if (worker) { try { worker.terminate(); } catch (e) { /* already gone */ } }
     worker = null;
+    Object.keys(was).forEach(function(id) { was[id].reject(new Error(message)); });
   }
 
   function start() {
     if (worker) return worker;
     worker = new Worker(workerUrl(), { type: "module" });
+    started++;
     worker.onmessage = function(e) {
       var w = waiting[e.data.id];
       if (!w) return;
@@ -30,6 +35,9 @@
     worker.onerror = function(e) {
       if (e && e.preventDefault) e.preventDefault();
       failAll("BioLang's readers could not start in this browser" + (e && e.message ? " (" + e.message + ")" : "") + ".");
+    };
+    worker.onmessageerror = function() {
+      failAll("BioLang's readers sent back something the page could not read.");
     };
     return worker;
   }
@@ -58,17 +66,22 @@
   // view -G), for counting and whole-file figures, which read only the first
   // eight columns: no genotypes are written for them.
   function pieces(kind, files, args, size) {
-    var id = null, closed = false, sites = false;
-    var opened = ask("pieces_open", files, Object.assign({ kind: kind }, args)).then(function(n) { id = n; return n; });
+    var closed = false, sites = false, end = { text: "", done: true, frac: 1 };
+    var opened = ask("pieces_open", files, Object.assign({ kind: kind }, args)), by = started;
     function close() {
       if (closed) return;
       closed = true;
-      opened.then(function(n) { return ask("pieces_close", null, { id: n }); }).catch(function() {});
+      // a stream of a worker that has failed went with it
+      opened.then(function(n) { return worker && by === started ? ask("pieces_close", null, { id: n }) : null; }).catch(function() {});
     }
     return {
       next: function() {
-        if (closed) return Promise.resolve({ text: "", done: true, frac: 1 });
-        return opened.then(function(n) { return ask("pieces_next", null, { id: n, chars: PIECE, sites: sites }); }).then(function(r) {
+        if (closed) return Promise.resolve(end);
+        return opened.then(function(n) {
+          // cancelled while it opened: nothing more is read
+          return closed ? end : ask("pieces_next", null, { id: n, chars: PIECE, sites: sites });
+        }).then(function(r) {
+          if (r === end) return end;
           if (r.done) close();
           return { text: r.text, done: r.done, frac: r.done ? 1 : Math.min(1, r.bytes / Math.max(1, size)), records: r.records };
         }, function(e) { close(); throw e; });
@@ -93,7 +106,9 @@
     if (startsWith(b, [0x42, 0x43, 0x46, 0x02]) || (gz && /\.bcf$/i.test(name))) return "bcf";
     if (startsWith(b, [0x43, 0x52, 0x41, 0x4d])) return "cram";
     if (startsWith(b, HDF5)) return /\.h5ad$/i.test(name) ? "h5ad" : "h5";
-    if (startsWith(b, [0x52, 0x44, 0x58]) || (gz && /\.(rdata|rda)$/i.test(name))) return "rdata";
+    // RDX2/RDX3 (as R saves by default), and RDA (text) or RDB (binary),
+    // which the reader names when it cannot read them
+    if (/^RD[XAB][23]\n$/.test(String.fromCharCode(b[0], b[1], b[2], b[3], b[4])) || (gz && /\.(rdata|rda)$/i.test(name))) return "rdata";
     if (/\.rds$/i.test(name) && (gz || startsWith(b, [0x58, 0x0a]) || startsWith(b, [0x42, 0x0a]) || startsWith(b, [0x41, 0x0a]))) return "rds";
     return null;
   }

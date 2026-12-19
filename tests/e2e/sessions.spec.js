@@ -29,7 +29,7 @@ test('a saved session opens its files again, each with its view and search', asy
   await loadFixture(page, 'sample.gff');
   await page.locator('#vw-view-stats').click();
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox').fill('save session');
+  await page.getByRole('combobox', { name: 'Search the table, or type a command' }).fill('save session');
   await page.getByRole('option', { name: /Save this session/ }).click();
   const ask = page.getByRole('dialog', { name: 'Save this session' });
   await ask.getByLabel('Name').fill('two files');
@@ -72,7 +72,7 @@ test('after a reload, the last session can be opened again', async ({ page }) =>
 
 async function saveSession(page, name) {
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox').fill('save session');
+  await page.getByRole('combobox', { name: 'Search the table, or type a command' }).fill('save session');
   await page.getByRole('option', { name: /Save this session/ }).click();
   const ask = page.getByRole('dialog', { name: 'Save this session' });
   await ask.getByLabel('Name').fill(name);
@@ -94,6 +94,20 @@ test('a session does not open another file that has its name and size', async ({
   await closeAll(page);
   await page.locator('#vw-sessions-panel').getByRole('button', { name: 'the first', exact: true }).click();
   await expect(page.getByText(/its contents differ.*reads\.csv/)).toBeVisible();
+  await expect(page.locator('.vw-tab')).toHaveCount(0);
+});
+
+test('a session knows a file changed in the middle, its start and end the same', async ({ page }) => {
+  const rowsOf = (middle) => { const r = ['id,value']; for (let i = 0; i < 20000; i++) r.push(i + ',' + (i === 10000 ? middle : 'same')); return r.join('\n') + '\n'; };
+  await give(page, 'table.csv', rowsOf('aaaa'));
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+  await saveSession(page, 'before the change');
+  await closeAll(page);
+  await give(page, 'table.csv', rowsOf('bbbb'));
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
+  await closeAll(page);
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'before the change', exact: true }).click();
+  await expect(page.getByText(/its contents differ.*table\.csv/)).toBeVisible();
   await expect(page.locator('.vw-tab')).toHaveCount(0);
 });
 

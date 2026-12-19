@@ -66,15 +66,17 @@
 
   // Stockholm 1.0: the first alignment, up to "//"
   function parseStockholm(text) {
-    var lines = text.split("\n"), names = [], seqs = new Map(), out = { kind: "stockholm", names: names, gf: {}, gs: {}, gr: {}, gc: {}, marks: "" };
+    // keyed by the file's tags and names, so none may be a built-in (constructor, __proto__)
+    var dict = function() { return Object.create(null); };
+    var lines = text.split("\n"), names = [], seqs = new Map(), out = { kind: "stockholm", names: names, gf: dict(), gs: dict(), gr: dict(), gc: dict(), marks: "" };
     for (var i = 1; i < lines.length; i++) {
       var line = lines[i].replace(/\s+$/, "");
       if (line === "//") break;
       if (!line.trim()) continue;
       var m;
       if ((m = /^#=GF\s+(\S+)\s*(.*)$/.exec(line))) { (out.gf[m[1]] = out.gf[m[1]] || []).push(m[2]); continue; }
-      if ((m = /^#=GS\s+(\S+)\s+(\S+)\s*(.*)$/.exec(line))) { var g = (out.gs[m[1]] = out.gs[m[1]] || {}); (g[m[2]] = g[m[2]] || []).push(m[3]); continue; }
-      if ((m = /^#=GR\s+(\S+)\s+(\S+)\s+(\S+)$/.exec(line))) { var r = (out.gr[m[1]] = out.gr[m[1]] || {}); r[m[2]] = (r[m[2]] || "") + m[3]; continue; }
+      if ((m = /^#=GS\s+(\S+)\s+(\S+)\s*(.*)$/.exec(line))) { var g = (out.gs[m[1]] = out.gs[m[1]] || dict()); (g[m[2]] = g[m[2]] || []).push(m[3]); continue; }
+      if ((m = /^#=GR\s+(\S+)\s+(\S+)\s+(\S+)$/.exec(line))) { var r = (out.gr[m[1]] = out.gr[m[1]] || dict()); r[m[2]] = (r[m[2]] || "") + m[3]; continue; }
       if ((m = /^#=GC\s+(\S+)\s+(\S+)$/.exec(line))) { out.gc[m[1]] = (out.gc[m[1]] || "") + m[2]; continue; }
       if (line.charAt(0) === "#") continue;
       if ((m = /^(\S+)\s+(\S+)$/.exec(line))) {
@@ -111,7 +113,8 @@
     var bad = a.seqs.filter(function(s) { return s.length !== a.width; }).length;
     if (bad) {
       a.warnings.push(bad + (bad === 1 ? " sequence has" : " sequences have") + " another length than the first; they are padded with gaps.");
-      a.width = Math.max.apply(null, a.seqs.map(function(s) { return s.length; }));
+      // the longest, by a loop: Math.max.apply runs out of stack past about 100,000 sequences
+      for (var i = 0; i < a.seqs.length; i++) if (a.seqs[i].length > a.width) a.width = a.seqs[i].length;
       a.seqs = a.seqs.map(function(s) { return s + "-".repeat(a.width - s.length); });
     }
     a.alphabet = alphabetOf(a.seqs);
@@ -521,7 +524,7 @@
           var ph = p[1] / logoMax * h;
           if (ph < 0.5) return;
           // A cap height of about 0.72 em: scaled to the box
-          out.push('<text x="0" y="0" font-size="' + (w * 1.35).toFixed(1) + '" font-weight="bold" fill="' + (pal[p[0]] || "#000") + '" text-anchor="middle" transform="translate(' + (x + w / 2) + "," + y.toFixed(2) + ") scale(1," + (ph / (w * 1.35 * 0.72)).toFixed(4) + ')">' + p[0] + "</text>");
+          out.push('<text x="0" y="0" font-size="' + (w * 1.35).toFixed(1) + '" font-weight="bold" fill="' + (pal[p[0]] || "#000") + '" text-anchor="middle" transform="translate(' + (x + w / 2) + "," + y.toFixed(2) + ") scale(1," + (ph / (w * 1.35 * 0.72)).toFixed(4) + ')">' + xmlText(p[0]) + "</text>");
           y -= ph;
         });
         if ((c + 1) % 5 === 0 || c === c0) out.push('<text x="' + (x + w / 2) + '" y="' + (h + 20) + '" font-size="9" text-anchor="middle">' + (c + 1) + "</text>");
@@ -547,9 +550,13 @@
     function el(tag, cls, text) { var e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   }
 
+  // Text for an SVG file: a residue can be any character the file holds (& or <,
+  // or a control character, which XML has no way to hold)
+  function xmlText(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "\ufffd"); }
+
   var api = {
     kindOf: kindOf, parse: parse, fromFasta: fromFasta, looksAligned: looksAligned, columns: columns, summary: summary,
-    pairIdentity: pairIdentity, table: table, bits: bits, schemesFor: schemesFor, mount: mount, STRONG: STRONG, WEAK: WEAK
+    pairIdentity: pairIdentity, table: table, bits: bits, schemesFor: schemesFor, mount: mount, xmlText: xmlText, STRONG: STRONG, WEAK: WEAK
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BioPeekMsa = api;

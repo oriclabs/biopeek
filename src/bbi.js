@@ -10,13 +10,34 @@
 
   var BIGWIG = 0x888FFC26, BIGBED = 0x8789F2EB, CHROM_TREE = 0x78CA8C91, R_TREE = 0x2468ACE0;
 
-  // zlib data → bytes: DecompressionStream in the page, zlib in Node
-  async function inflate(bytes) {
+  // A block is never bigger than this, whatever the header says (UCSC's
+  // blocks are tens of kilobytes); tree nodes are never deeper than this
+  var MOST_BLOCK = 256 * 1048576, MOST_DEPTH = 64;
+  var too = function() { throw new Error("A data block of this file unpacks to more than its header allows: the file is damaged."); };
+
+  // zlib data → bytes, `most` bytes at most: DecompressionStream in the
+  // page, zlib in Node
+  async function inflate(bytes, most) {
+    most = most || MOST_BLOCK;
     if (typeof DecompressionStream !== "undefined") {
-      var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
-      return new Uint8Array(await new Response(stream).arrayBuffer());
+      var rd = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate")).getReader(), parts = [], n = 0, part;
+      while (!(part = await rd.read()).done) {
+        n += part.value.length;
+        if (n > most) { rd.cancel(); too(); }
+        parts.push(part.value);
+      }
+      var out = new Uint8Array(n), at = 0;
+      parts.forEach(function(p) { out.set(p, at); at += p.length; });
+      return out;
     }
-    return new Uint8Array(require("zlib").inflateSync(bytes));
+    try { return new Uint8Array(require("zlib").inflateSync(bytes, { maxOutputLength: most })); }
+    catch (e) { if (e && (e.code === "ERR_BUFFER_TOO_LARGE" || e instanceof RangeError)) too(); throw e; }
+  }
+
+  // Bytes read from the file, with `n` of them there, else the file is cut short
+  function need(bytes, n, what) {
+    if (bytes.length < n) throw new Error("This file ends inside " + what + ": it is cut short or damaged.");
+    return bytes;
   }
 
   function view(bytes) { return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); }
@@ -44,21 +65,21 @@
       autoSqlOffset: u64(dv, 36, le), totalSummaryOffset: u64(dv, 44, le), uncompressBufSize: dv.getUint32(52, le)
     };
     var r = { kind: h.kind, header: h, le: le, source: source, inflate: opts.inflate || inflate, zooms: [], chroms: [], byName: new Map() };
-    if (head.length < 64 + 24 * h.zoomLevels) head = await source.read(0, 64 + 24 * h.zoomLevels);
+    if (head.length < 64 + 24 * h.zoomLevels) head = need(await source.read(0, 64 + 24 * h.zoomLevels), 64 + 24 * h.zoomLevels, "its list of zoom levels");
     dv = view(head);
     for (var z = 0; z < h.zoomLevels; z++) {
       var at = 64 + 24 * z;
       r.zooms.push({ level: z + 1, reduction: dv.getUint32(at, le), dataOffset: u64(dv, at + 8, le), indexOffset: u64(dv, at + 16, le) });
     }
     if (h.totalSummaryOffset) {
-      var s = view(await source.read(h.totalSummaryOffset, h.totalSummaryOffset + 40));
+      var s = view(need(await source.read(h.totalSummaryOffset, h.totalSummaryOffset + 40), 40, "its summary"));
       r.summary = { basesCovered: u64(s, 0, le), min: s.getFloat64(8, le), max: s.getFloat64(16, le), sum: s.getFloat64(24, le), sumSquares: s.getFloat64(32, le) };
     }
     if (h.autoSqlOffset) {
       var as = await source.read(h.autoSqlOffset, Math.min(source.size, h.autoSqlOffset + 65536)), end = as.indexOf(0);
       r.autoSql = new TextDecoder().decode(as.subarray(0, end === -1 ? as.length : end));
     }
-    var count = view(await source.read(h.fullDataOffset, h.fullDataOffset + 8));
+    var count = view(need(await source.read(h.fullDataOffset, h.fullDataOffset + 8), h.kind === "bigbed" ? 8 : 4, "its data"));
     r.itemCount = h.kind === "bigbed" ? u64(count, 0, le) : count.getUint32(0, le); // bigWig: sections
     await readChromTree(r);
     return r;
@@ -66,22 +87,30 @@
 
   async function readChromTree(r) {
     var at = r.header.chromTreeOffset, src = r.source, le = r.le;
-    var th = view(await src.read(at, at + 32));
-    if (th.getUint32(0, le) !== CHROM_TREE) throw new Error("The chromosome list of this file is damaged.");
-    var keySize = th.getUint32(8, le), valSize = th.getUint32(12, le), dec = new TextDecoder();
-    async function node(offset) {
-      var nh = view(await src.read(offset, offset + 4)), leaf = nh.getUint8(0), n = nh.getUint16(2, le);
-      var item = keySize + (leaf ? valSize : 8), body = await src.read(offset + 4, offset + 4 + n * item), bv = view(body);
+    var damaged = function() { throw new Error("The chromosome list of this file is damaged."); };
+    var th = view(need(await src.read(at, at + 32), 32, "its chromosome list"));
+    if (th.getUint32(0, le) !== CHROM_TREE) damaged();
+    var keySize = th.getUint32(8, le), valSize = th.getUint32(12, le), dec = new TextDecoder(), visited = new Set();
+    // a name and its id and size: UCSC's names are below 256 bytes
+    if (keySize > 65536 || valSize < 8 || valSize > 65536) damaged();
+    async function node(offset, depth) {
+      // a node seen before, or past any real depth: the tree loops
+      if (visited.has(offset) || depth > MOST_DEPTH) damaged();
+      visited.add(offset);
+      var nh = view(need(await src.read(offset, offset + 4), 4, "its chromosome list")), leaf = nh.getUint8(0), n = nh.getUint16(2, le);
+      var item = keySize + (leaf ? valSize : 8);
+      if (offset + 4 + n * item > src.size) damaged();
+      var body = need(await src.read(offset + 4, offset + 4 + n * item), n * item, "its chromosome list"), bv = view(body);
       for (var i = 0; i < n; i++) {
         var k = i * item, key = body.subarray(k, k + keySize), zero = key.indexOf(0);
         if (leaf) {
           var c = { name: dec.decode(zero === -1 ? key : key.subarray(0, zero)), id: bv.getUint32(k + keySize, le), size: bv.getUint32(k + keySize + 4, le) };
           r.chroms.push(c);
           r.byName.set(c.name, c);
-        } else await node(u64(bv, k + keySize, le));
+        } else await node(u64(bv, k + keySize, le), depth + 1);
       }
     }
-    await node(at + 32);
+    await node(at + 32, 0);
     r.chroms.sort(function(a, b) { return a.id - b.id; });
   }
 
@@ -89,32 +118,44 @@
   // (every block when chromId is null), in file order
   async function blocks(r, indexOffset, chromId, start, end) {
     var src = r.source, le = r.le;
-    var ih = view(await src.read(indexOffset, indexOffset + 48));
-    if (ih.getUint32(0, le) !== R_TREE) throw new Error("The index of this file is damaged.");
-    var out = [];
+    var damaged = function() { throw new Error("The index of this file is damaged."); };
+    var ih = view(need(await src.read(indexOffset, indexOffset + 48), 48, "its index"));
+    if (ih.getUint32(0, le) !== R_TREE) damaged();
+    var out = [], visited = new Set();
     var before = function(c1, b1, c2, b2) { return c1 < c2 || (c1 === c2 && b1 < b2); };
     var overlaps = function(sc, sb, ec, eb) {
       if (chromId === null) return true;
       // the block runs from (sc, sb) to (ec, eb); the query from (chromId, start) to (chromId, end)
       return before(sc, sb, chromId, end) && before(chromId, start, ec, eb);
     };
-    async function node(offset) {
-      var nh = view(await src.read(offset, offset + 4)), leaf = nh.getUint8(0), n = nh.getUint16(2, le);
-      var item = leaf ? 32 : 24, body = await src.read(offset + 4, offset + 4 + n * item), bv = view(body);
+    async function node(offset, depth) {
+      // a node seen before, or past any real depth: the tree loops
+      if (visited.has(offset) || depth > MOST_DEPTH) damaged();
+      visited.add(offset);
+      var nh = view(need(await src.read(offset, offset + 4), 4, "its index")), leaf = nh.getUint8(0), n = nh.getUint16(2, le);
+      var item = leaf ? 32 : 24, body = need(await src.read(offset + 4, offset + 4 + n * item), n * item, "its index"), bv = view(body);
       for (var i = 0; i < n; i++) {
         var k = i * item, sc = bv.getUint32(k, le), sb = bv.getUint32(k + 4, le), ec = bv.getUint32(k + 8, le), eb = bv.getUint32(k + 12, le);
         if (!overlaps(sc, sb, ec, eb)) continue;
-        if (leaf) out.push({ offset: u64(bv, k + 16, le), size: u64(bv, k + 24, le) });
-        else await node(u64(bv, k + 16, le));
+        if (leaf) {
+          var b = { offset: u64(bv, k + 16, le), size: u64(bv, k + 24, le) };
+          if (b.size > MOST_BLOCK || (src.size !== undefined && b.offset + b.size > src.size)) damaged();
+          out.push(b);
+        } else await node(u64(bv, k + 16, le), depth + 1);
       }
     }
-    await node(indexOffset + 48);
+    await node(indexOffset + 48, 0);
     return out;
   }
 
   async function blockData(r, b) {
-    var raw = await r.source.read(b.offset, b.offset + b.size);
-    return r.header.uncompressBufSize > 0 ? await r.inflate(raw) : raw;
+    var raw = need(await r.source.read(b.offset, b.offset + b.size), b.size, "a data block");
+    if (!(r.header.uncompressBufSize > 0)) return raw;
+    // UCSC's readers unpack each block into a buffer of uncompressBufSize
+    // bytes, so no block is bigger
+    var most = Math.min(MOST_BLOCK, Math.max(r.header.uncompressBufSize, 65536)), data = await r.inflate(raw, most);
+    if (data.length > most) too();
+    return data;
   }
 
   function chromName(r, id) { var c = r.chroms[id]; return c && c.id === id ? c.name : (r.chroms.find(function(x) { return x.id === id; }) || { name: String(id) }).name; }
@@ -124,8 +165,10 @@
     var dv = view(data), le = r.le, i, n, s, e;
     var keep = function(c, s, e) { return chromId === null || (c === chromId && e > start && s < end); };
     if (r.kind === "bigwig") {
+      need(data, 24, "a data block");
       var c = dv.getUint32(0, le), cs = dv.getUint32(4, le), step = dv.getUint32(12, le), span = dv.getUint32(16, le), type = dv.getUint8(20);
       n = dv.getUint16(22, le);
+      need(data, 24 + n * (type === 1 ? 12 : type === 2 ? 8 : 4), "a data block");
       var name = chromName(r, c);
       for (i = 0; i < n; i++) {
         var v;
@@ -197,7 +240,8 @@
     var size = (end - start) / bins, out = [];
     for (var b = 0; b < bins; b++) out.push({ start: start + b * size, end: start + (b + 1) * size, covered: 0, sum: 0, min: Infinity, max: -Infinity });
     items.forEach(function(it) {
-      var first = Math.max(0, Math.floor((it.start - start) / size)), last = Math.min(bins - 1, Math.floor((it.end - 1 - start) / size));
+      // the last bin that starts before the item's end (bins can be under a base wide)
+      var first = Math.max(0, Math.floor((it.start - start) / size)), last = Math.min(bins - 1, Math.ceil((it.end - start) / size) - 1);
       for (var b = first; b <= last; b++) {
         var o = Math.min(it.end, out[b].end) - Math.max(it.start, out[b].start);
         if (o <= 0) continue;

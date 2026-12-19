@@ -48,3 +48,12 @@ test("only text that is a tree is taken for one", () => {
   assert.equal(Tree.kindOf("#NEXUS\nbegin data; end;"), null);
   assert.equal(Tree.kindOf("(not a tree"), null);
 });
+
+test("a tree with more tips than Math.max.apply can take (GTDB has hundreds of thousands)", () => {
+  const n = 200000, tips = [];
+  for (let i = 0; i < n; i++) tips.push("t" + i + ":" + (1 + (i % 7)));
+  const s = Tree.summary(Tree.parse("(" + tips.join(",") + ");").trees[0]);
+  assert.equal(s.tips, n);
+  assert.equal(s.minDepth, 1);
+  assert.equal(s.maxDepth, 7);
+});

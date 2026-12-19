@@ -58,7 +58,7 @@
 
   // One read at a time: add(sequence, quality) then result(). quality may be "".
   function profiler() {
-    var n = 0, maxLen = 0, qSum = [], qCount = [], gc = new Uint32Array(101), lengths = new Map(), seen = new Map();
+    var n = 0, maxLen = 0, qSum = [], qCount = [], gc = new Uint32Array(101), gcReads = 0, lengths = new Map(), seen = new Map();
     var firstAt = ADAPTERS.map(function() { return []; }), bases = 0, gcBases = 0, trackedUntil = -1;
     function add(sequence, quality) {
       var seq = String(sequence).toUpperCase(), qual = String(quality || ""), len = seq.length, p;
@@ -71,7 +71,7 @@
         if (c === 71 || c === 67) { g++; known++; } else if (c === 65 || c === 84) known++;
       }
       bases += known; gcBases += g;
-      if (known) gc[Math.round(g / known * 100)]++;
+      if (known) { gc[Math.round(g / known * 100)]++; gcReads++; }
       lengths.set(len, (lengths.get(len) || 0) + 1);
       var key = len > CUT_LENGTH ? seq.substring(0, CUT_LENGTH) : seq;
       var had = seen.get(key);
@@ -116,7 +116,8 @@
       return {
         reads: n, maxLength: maxLen, gcPercent: bases ? gcBases / bases * 100 : 0,
         meanQuality: meanQuality,
-        gc: Array.prototype.map.call(gc, function(v, k) { return [k, n ? v / n * 100 : 0]; }),
+        // of the reads with a GC figure: one of only N has none
+        gc: Array.prototype.map.call(gc, function(v, k) { return [k, gcReads ? v / gcReads * 100 : 0]; }),
         gcCounts: Array.from(gc),
         lengths: Array.from(lengths.entries()).sort(function(x, y) { return x[0] - y[0]; }),
         duplication: {
@@ -191,7 +192,11 @@
     if (!(hi > lo)) return [lo];
     var raw = (hi - lo) / (want || 5), mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
     var step = (f >= 5 ? 5 : f >= 2 ? 2 : 1) * mag, out = [];
-    for (var v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : +v.toPrecision(12));
+    for (var v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) {
+      out.push(Math.abs(v) < step * 1e-9 ? 0 : +v.toPrecision(12));
+      // a step too small to move v (a range far below v's precision) would never end
+      if (v + step === v || out.length > 1000) break;
+    }
     return out;
   }
 
@@ -256,7 +261,7 @@
 
   var api = {
     ADAPTERS: ADAPTERS, LEVELS: LEVELS, COLOURS: COLOURS, TRACKED_READS: TRACKED_READS,
-    fastqProfile: fastqProfile, profiler: profiler, sharedHistogram: sharedHistogram, sharedCounts: sharedCounts, lineChart: lineChart, levelOf: levelOf, seenChance: seenChance
+    fastqProfile: fastqProfile, profiler: profiler, sharedHistogram: sharedHistogram, sharedCounts: sharedCounts, lineChart: lineChart, levelOf: levelOf, seenChance: seenChance, niceTicks: niceTicks
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BioPeekCompare = api;

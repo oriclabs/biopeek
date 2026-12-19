@@ -11,8 +11,12 @@
 
   // The matrix, line by line: push(text) as it is read, then end().
   // groups: { mt, ribo } flags per gene, to sum each cell's counts in them
+  // Rows (genes or peaks) and columns (cells) at most: each takes a few
+  // numbers, and the table a row per cell
+  var MOST_ROWS = 20000000, MOST_COLS = 20000000;
+
   function reader(groups) {
-    var st = { header: null, rows: 0, cols: 0, nnz: 0, seen: 0, sizeRead: false, carry: "", problems: [], lineNo: 0, symmetric: false, pattern: false };
+    var st = { header: null, rows: 0, cols: 0, nnz: 0, seen: 0, stored: 0, sizeRead: false, carry: "", problems: [], lineNo: 0, symmetric: false, pattern: false };
     var cellSum = null, cellGenes = null, geneSum = null, geneCells = null, cellMt = null, cellRibo = null;
     var mtF = groups && groups.mt, riboF = groups && groups.ribo;
     function line(l) {
@@ -30,7 +34,10 @@
         if (l.charAt(0) === "%" || !l.trim()) return;
         var s = l.trim().split(/\s+/).map(Number);
         st.rows = s[0]; st.cols = s[1]; st.nnz = s[2];
-        if (!(st.rows >= 0 && st.cols >= 0 && st.nnz >= 0)) throw new Error("The size line is not three numbers: " + l.trim());
+        if (!(Number.isInteger(st.rows) && Number.isInteger(st.cols) && Number.isInteger(st.nnz) && st.rows >= 0 && st.cols >= 0 && st.nnz >= 0)) throw new Error("The size line is not three whole numbers: " + l.trim());
+        // a total per row and per column is kept: past these the page would run out of memory
+        if (st.rows > MOST_ROWS || st.cols > MOST_COLS) throw new Error("The matrix is " + st.rows.toLocaleString("en-US") + " by " + st.cols.toLocaleString("en-US") + "; BioPeek reads up to " + MOST_ROWS.toLocaleString("en-US") + " rows (genes) and " + MOST_COLS.toLocaleString("en-US") + " columns (cells).");
+        if (st.symmetric && st.rows !== st.cols) throw new Error("The matrix is marked symmetric but is " + st.rows.toLocaleString("en-US") + " by " + st.cols.toLocaleString("en-US") + ": a symmetric matrix is square.");
         cellSum = new Float64Array(st.cols); cellGenes = new Int32Array(st.cols);
         geneSum = new Float64Array(st.rows); geneCells = new Int32Array(st.rows);
         if (groups) { cellMt = new Float64Array(st.cols); cellRibo = new Float64Array(st.cols); }
@@ -50,15 +57,17 @@
         while (p < n && ((c = l.charCodeAt(p)) === 32 || c === 9)) p++;
         var start = p, whole = 0, simple = true;
         while (p < n && (c = l.charCodeAt(p)) > 32) { if (c >= 48 && c <= 57) whole = whole * 10 + c - 48; else simple = false; p++; }
-        v = simple ? whole : parseFloat(l.substring(start, p));
+        // no value at all is not a 0
+        v = p === start ? NaN : simple ? whole : parseFloat(l.substring(start, p));
       }
       if (i < 1 || j < 1 || i > st.rows || j > st.cols || !isFinite(v)) {
         if (st.problems.length < 5) st.problems.push("Line " + st.lineNo + " is not an entry inside the matrix: " + l.trim().slice(0, 60));
         return;
       }
-      st.seen++;
+      st.seen++; st.stored++;
       add(i - 1, j - 1, v);
-      if (st.symmetric && i !== j) add(j - 1, i - 1, v);
+      // the other half of a symmetric matrix, which the file leaves out
+      if (st.symmetric && i !== j) { add(j - 1, i - 1, v); st.stored++; }
     }
     function add(g, cell, v) {
       cellSum[cell] += v; geneSum[g] += v;
@@ -80,7 +89,7 @@
         if (st.carry) { line(st.carry); st.carry = ""; }
         if (!st.sizeRead) throw new Error("The matrix has no size line");
         if (st.seen !== st.nnz) st.problems.push("The size line says " + st.nnz.toLocaleString("en-US") + " entries; " + st.seen.toLocaleString("en-US") + " were read" + (st.seen < st.nnz ? ": the file may be cut short." : "."));
-        return { rows: st.rows, cols: st.cols, nnz: st.nnz, entries: st.seen, header: st.header, cellSum: cellSum, cellGenes: cellGenes, geneSum: geneSum, geneCells: geneCells, problems: st.problems,
+        return { rows: st.rows, cols: st.cols, nnz: st.nnz, entries: st.seen, stored: st.stored, header: st.header, cellSum: cellSum, cellGenes: cellGenes, geneSum: geneSum, geneCells: geneCells, problems: st.problems,
           groupSums: cellMt ? { mt: cellMt, ribo: cellRibo } : null };
       },
       progress: function() { return st.nnz ? st.seen / st.nnz : 0; }
@@ -127,13 +136,15 @@
     stats["Cells (barcodes)"] = fmt(m.cols);
     stats[genes && genes.some(function(x) { return x.type && x.type !== "Gene Expression"; }) ? "Features" : "Genes"] = fmt(m.rows);
     stats["Non-zero entries"] = fmt(m.entries);
-    stats["Sparsity"] = (m.rows * m.cols ? (100 * (1 - m.entries / (m.rows * m.cols))).toFixed(2) : "0") + "% zeros";
+    // a symmetric file lists one half: the entries of the whole matrix count here
+    var stored = m.stored !== undefined ? m.stored : m.entries;
+    stats["Sparsity"] = (m.rows * m.cols ? (100 * (1 - stored / (m.rows * m.cols))).toFixed(2) : "0") + "% zeros";
     stats["Total counts"] = fmt(total);
     stats["Median counts per cell"] = fmt(median(m.cellSum));
     stats["Median genes per cell"] = fmt(median(m.cellGenes));
     stats["Genes detected (in any cell)"] = fmt(detected);
     if (genes) {
-      var kinds = {};
+      var kinds = Object.create(null); // keyed by the file's type names, so none is a built-in
       genes.forEach(function(x) { if (x.type) kinds[x.type] = (kinds[x.type] || 0) + 1; });
       if (Object.keys(kinds).length > 1) stats["Feature types"] = Object.keys(kinds).map(function(k) { return k + " " + fmt(kinds[k]); }).join(", ");
     }

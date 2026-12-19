@@ -68,3 +68,45 @@ test("files that are neither are refused", async () => {
   const bytes = new Uint8Array(100);
   await assert.rejects(Bbi.open({ size: 100, read: async (s, e) => bytes.subarray(s, e) }), /not a bigWig or bigBed/);
 });
+
+// A copy of a fixture with some bytes changed
+function patched(name, change) {
+  const buf = Buffer.from(fs.readFileSync(path.join(DIR, name)));
+  change(buf);
+  return { size: buf.length, read: async (s, e) => new Uint8Array(buf.buffer, buf.byteOffset + s, Math.min(e, buf.length) - s) };
+}
+
+test("a chromosome list or an index whose node points back at itself is refused, not followed for ever", async () => {
+  const r = await Bbi.open(source("small.bw"));
+  assert.equal(r.le, true);
+  const chromRoot = r.header.chromTreeOffset + 32, keySize = 4; // small.bw's names are chr1 and chr2
+  await assert.rejects(Bbi.open(patched("small.bw", (b) => {
+    b[chromRoot] = 0; b.writeUInt16LE(1, chromRoot + 2);
+    b.writeUInt32LE(chromRoot, chromRoot + 4 + keySize); b.writeUInt32LE(0, chromRoot + 8 + keySize);
+  })), /chromosome list of this file is damaged/);
+  const indexRoot = r.header.fullIndexOffset + 48;
+  const looped = await Bbi.open(patched("small.bw", (b) => {
+    b[indexRoot] = 0; b.writeUInt16LE(1, indexRoot + 2);
+    b.writeUInt32LE(0, indexRoot + 4); b.writeUInt32LE(0, indexRoot + 8); b.writeUInt32LE(0xffffffff, indexRoot + 12); b.writeUInt32LE(0xffffffff, indexRoot + 16);
+    b.writeUInt32LE(indexRoot, indexRoot + 20); b.writeUInt32LE(0, indexRoot + 24);
+  }));
+  await assert.rejects(Bbi.records(looped, "chr1", 0, 60000), /index of this file is damaged/);
+});
+
+test("a block that unpacks past the header's buffer size, or lies past the file's end, is refused", async () => {
+  const big = await Bbi.open(source("small.bw"), { inflate: async () => new Uint8Array(64 * 1048576) });
+  await assert.rejects(Bbi.records(big, "chr1", 0, 60000), /unpacks to more than its header allows/);
+  const r = await Bbi.open(source("small.bw"));
+  const leafAt = r.header.fullIndexOffset + 48;
+  // small.bw's index root is a leaf: its first item's block size, made larger than the file
+  const cut = await Bbi.open(patched("small.bw", (b) => { assert.equal(b[leafAt], 1); b.writeUInt32LE(0x7fffffff, leafAt + 4 + 24); }));
+  await assert.rejects(Bbi.records(cut, "chr1", 0, 60000), /index of this file is damaged/);
+});
+
+test("bins under a base wide: an item fills every bin it overlaps, the last one too", () => {
+  const bins = Bbi.binStats([{ start: 10, end: 11, value: 2 }], 10, 11, 2, false);
+  assert.deepEqual(bins.map((b) => [b.covered, b.mean]), [[0.5, 2], [0.5, 2]]);
+  // whole-base bins are as before
+  const wide = Bbi.binStats([{ start: 0, end: 10, value: 1 }, { start: 10, end: 15, value: 3 }], 0, 20, 2, false);
+  assert.deepEqual(wide.map((b) => [b.covered, b.mean]), [[10, 1], [5, 3]]);
+});

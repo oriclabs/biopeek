@@ -1452,7 +1452,7 @@
       updateLoadingOverlay("Parsing data...", 75);
       setTimeout(function() {
         var before = files.length;
-        addFile(name, text.length, text, false, null);
+        addFile(name, text.length, text, false, file._pieces ? file : null);
         if (file._pieces && files.length > before) piecesEntry(files[files.length - 1], file, true);
         hideLoadingOverlay();
       }, 10);
@@ -2086,7 +2086,7 @@
   function attachTabixIndex(indexFile) {
     var open = files.filter(function(f) { return f._gz && f.fileRef && !f.fileRef._pieces; });
     var f = open.filter(function(g) { return isTabixIndexOf(indexFile.name, g.fileRef.name); })[0] ||
-      (files[activeTab] && files[activeTab]._gz && !files[activeTab].tabix ? files[activeTab] : open.length === 1 ? open[0] : null);
+      (open.indexOf(files[activeTab]) !== -1 && !files[activeTab].tabix ? files[activeTab] : open.length === 1 ? open[0] : null);
     if (!f) {
       var whole = files.filter(function(g) { return isTabixIndexOf(indexFile.name, g.name + ".gz") || isTabixIndexOf(indexFile.name, g.name + ".bgz"); })[0];
       if (whole) { showToast(whole.name + " is loaded whole, so it needs no index."); return; }
@@ -2102,7 +2102,8 @@
   // The lines overlapping a region, through the index, as the table
   async function showTabixRegion(f, place) {
     var t = f.tabix, start = place.start === null ? 1 : place.start;
-    var end = place.start === null ? 0x7fffffff : place.end === null ? place.start : place.end;
+    // a whole sequence: to its end, which a CSI index allows past 2^31
+    var end = place.start === null ? Number.MAX_SAFE_INTEGER : place.end === null ? place.start : place.end;
     var label = place.start === null ? place.name : place.name + ":" + start.toLocaleString() + (end !== start ? "-" + end.toLocaleString() : "");
     showLoadingOverlay(f.name, f.size);
     updateLoadingOverlay("Reading " + label + "...", 30);
@@ -2421,9 +2422,13 @@
   // A tab in the recent files: its text when small, else the way back to
   // the file on disk where the browser gives one; sessions find it there.
   function noteInHistory(file, text) {
+    // A tab made with another from one file (an AnnData file's genes) comes
+    // back with it
+    if (file._partOf) return;
     var name = file.name, size = file.size, parsed = file.parsed;
     var entryId = name + "_" + Date.now();
     file._historyId = entryId;
+    printSoon(file);
     var histStats = {};
     if (parsed.stats) {
       // Copy a few key stats for the history card
@@ -2435,8 +2440,13 @@
       if (s.variants !== undefined) histStats.variants = s.variants;
       if (s.intervals !== undefined) histStats.intervals = s.intervals;
     }
+    // A BCF or CRAM is kept as the file it is, not as the VCF or SAM text
+    // shown for it, with the files it opens with (a CRAM's .crai and
+    // reference); a BAM with its index
+    var pieces = file.fileRef && file.fileRef._piecesShared;
     var indexName = file.bam && file.bam.indexName;
-    Promise.all([diskHandles.of(name), indexName ? diskHandles.of(indexName) : null]).then(function(h) {
+    var companions = pieces ? [pieces.crai, pieces.fasta, pieces.fai].filter(Boolean).map(function(c) { return c.name; }) : indexName ? [indexName] : [];
+    Promise.all([diskHandles.of(name)].concat(companions.map(function(c) { return diskHandles.of(c); }))).then(function(h) {
       return HistoryDB.addEntry({
         id: entryId,
         name: name,
@@ -2445,9 +2455,11 @@
         rowCount: parsed.rows ? parsed.rows.length : 0,
         date: Date.now(),
         stats: histStats,
-        content: text && size <= HistoryDB.SESSION_LIMIT ? text : null,
+        content: text && size <= HistoryDB.SESSION_LIMIT && !pieces ? text : null,
         handle: h[0] || null,
-        indexHandle: h[1] || null
+        indexHandle: indexName ? h[1] || null : null,
+        companionHandles: h.slice(1).filter(Boolean),
+        companions: companions
       });
     }).catch(function() {});
     store.set("vw-last-session", entryId);
@@ -2674,46 +2686,42 @@
     currentPage = s.page || 0;
   }
 
-  // What a tab's file is, to know it again when a session opens it: a hash
-  // of its first 64 KB of text, of all of it when it is held, and of its
-  // last 64 KB (of the file on disk, or of the text). Two files of one name
-  // and size are told apart by these, not taken for each other.
-  function hashText(s) {
-    var h = 0x811c9dc5;
-    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
-    return (h >>> 0).toString(16) + ":" + s.length;
+  // What a tab's file is, to know it again when a session opens it: the
+  // SHA-256 of all of the file's bytes (when the tab has the file), and of
+  // all its text (when the tab holds it whole, as a file kept in this
+  // browser is opened again). Another file of the same name and size, or the
+  // same file changed anywhere since, does not match. Worked out in the
+  // background after a tab opens (files up to PRINT_AHEAD), and when a
+  // session is saved, for any size.
+  var PRINT_AHEAD = 1024 * 1024 * 1024, printQueue = Promise.resolve();
+  function tabPrint(f, progress) {
+    if (f._print) return Promise.resolve(f._print);
+    if (f._printing && !progress) return f._printing;
+    var text = f.text && !f.truncated ? f.text : null;
+    f._printing = Promise.all([
+      f.fileRef && typeof f.fileRef.slice === "function" ? hashFile(f, progress) : null,
+      text ? core.sha256().update(new TextEncoder().encode(text)).hex() : null
+    ]).then(function(r) {
+      f._print = r[0] || r[1] ? { bytes: r[0], text: r[1] } : null;
+      return f._print;
+    }, function() { f._printing = null; return null; });
+    return f._printing;
   }
-  function hashBytes(b) {
-    var h = 0x811c9dc5;
-    for (var i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193); }
-    return (h >>> 0).toString(16) + ":" + b.length;
+  // After a tab opens, its print, one file at a time; the last session is
+  // noted again with it
+  function printSoon(f) {
+    if (!f || (f.fileRef && f.fileRef.size > PRINT_AHEAD)) return;
+    printQueue = printQueue.then(function() {
+      return files.indexOf(f) >= 0 ? tabPrint(f).then(function() { noteSession(); }) : null;
+    }).catch(function() {});
   }
-  var PRINT_PART = 65536;
-  function tabPrint(f) {
-    if (f._print && f._print.of === f.text) return f._print.value;
-    var text = f.text || f.rawPreview || "";
-    var value = { head: hashText(text.slice(0, PRINT_PART)), whole: f.text ? hashText(f.text) : null, tail: f._tailPrint || null };
-    f._print = { of: f.text, value: value };
-    return value;
-  }
-  // The last 64 KB, read from the file when there is one (kept on the tab)
-  function tailPrint(f) {
-    if (f._tailPrint !== undefined) return Promise.resolve(f._tailPrint);
-    var done = function(v) { f._tailPrint = v; if (f._print) f._print.value.tail = v; return v; };
-    if (f.fileRef && f.fileRef.slice && f.fileRef.size) {
-      return f.fileRef.slice(Math.max(0, f.fileRef.size - PRINT_PART)).arrayBuffer()
-        .then(function(b) { return done("b" + hashBytes(new Uint8Array(b))); }, function() { return done(null); });
-    }
-    return Promise.resolve(done(f.text ? "t" + hashText(f.text.slice(-PRINT_PART)) : null));
-  }
-  // Whether a tab opened for a session is the file the session was saved
-  // with: each part both have must agree
+  // Whether a tab opened for a session is the file it was saved with: the
+  // bytes when both have them, else the text; nothing to compare is no match
   function samePrint(saved, now) {
-    if (!saved) return true;
-    if (saved.head !== now.head) return false;
-    if (saved.whole && now.whole && saved.whole !== now.whole) return false;
-    if (saved.tail && now.tail && saved.tail.charAt(0) === now.tail.charAt(0) && saved.tail !== now.tail) return false;
-    return true;
+    if (!saved || !now) return false;
+    if (saved.bytes && now.bytes) return saved.bytes === now.bytes;
+    if (saved.text && now.text) return saved.text === now.text;
+    return false;
   }
 
   // Every open tab: the recent-files entry that holds it (its text, or the
@@ -2725,13 +2733,14 @@
     var tabs = [];
     files.forEach(function(f, i) {
       if (!f) return;
-      if (!f._historyId) { tabs.push({ id: null, name: f.displayName || f.name, size: f.size || 0, notKept: true }); tailPrint(f); return; }
-      tailPrint(f);
+      var part = f._partOf && f._partOf._historyId && files.indexOf(f._partOf) !== -1;
+      if (!f._historyId && !part) { tabs.push({ id: null, name: f.displayName || f.name, size: f.size || 0, notKept: true }); return; }
       var active = i === activeTab;
       var sort = active ? { col: sortCol, asc: sortAsc, sortCols: sortCols.slice() } : tabSortState[i] || null;
       var plain = function(o) { try { return o ? JSON.parse(JSON.stringify(o)) : null; } catch (e) { return null; } };
       tabs.push({
-        id: f._historyId, name: f.name, size: f.size, print: tabPrint(f), view: active ? currentView : f.view || "table",
+        id: part ? null : f._historyId, partOf: part ? f._partOf._historyId : undefined,
+        name: f.name, size: f.size, print: part ? null : f._print || null, view: active ? currentView : f.view || "table",
         state: active ? captureViewState() : f._viewState || null, sort: sort,
         hidden: hiddenCols[i] ? Array.from(hiddenCols[i]) : [],
         settings: { view3D: plain(f._view3D), scatter: plain(f._viewScatter), align: plain(f._align), tree: plain(f._tree) },
@@ -2753,8 +2762,19 @@
     try { return JSON.parse(store.get("vw-sessions") || "{}") || {}; } catch (e) { return {}; }
   }
   function saveSessionAs() {
-    // The ends of the files first, so each tab is known again by them
-    Promise.all(files.map(function(f) { return f ? tailPrint(f) : null; })).then(saveSessionNamed, saveSessionNamed);
+    // Each file's print first, so the session knows its files again
+    var todo = files.filter(function(f) { return f && f._historyId && !f._print; });
+    if (!todo.length) { saveSessionNamed(); return; }
+    var total = todo.reduce(function(n, f) { return n + (f.fileRef ? f.fileRef.size : 0); }, 0), done = 0;
+    showToast("Reading the open files, to know them again when the session opens...");
+    todo.reduce(function(chain, f) {
+      return chain.then(function() {
+        var before = done;
+        return tabPrint(f, function(p) {
+          if (total > 50 * 1024 * 1024) showToast("Reading the open files, to know them again: " + Math.round((before + p * (f.fileRef ? f.fileRef.size : 0)) / total * 100) + "%");
+        }).then(function() { done = before + (f.fileRef ? f.fileRef.size : 0); });
+      });
+    }, Promise.resolve()).then(saveSessionNamed, saveSessionNamed);
   }
   function saveSessionNamed() {
     var s = sessionSnapshot();
@@ -2792,12 +2812,13 @@
   // Opens each tab of a session in turn (a file from disk may ask to be
   // read again), then puts back each one's view, filters and sort
   function openSession(s) {
-    var opened = [], missing = [], changed = [], notKept = [], tabs = (s && s.tabs) || [];
+    var opened = [], missing = [], changed = [], unchecked = [], notKept = [], tabs = (s && s.tabs) || [];
     var waitForTab = function(before) {
       return new Promise(function(resolve) {
         var t0 = Date.now();
         (function look() {
-          if (files.length > before) return resolve(files[files.length - 1]);
+          // the file's first tab (an AnnData file opens a second, its genes)
+          if (files.length > before) return resolve(files[before]);
           if (Date.now() - t0 > 120000) return resolve(null);
           setTimeout(look, 100);
         })();
@@ -2806,23 +2827,39 @@
     var next = function(k) {
       if (k >= tabs.length) return Promise.resolve();
       var tab = tabs[k], before = files.length;
+      if (tab.partOf) {
+        // opened with its file, above: given its view; when that file was
+        // not opened, it is named there
+        var from = opened.filter(function(o) { return o.tab.id === tab.partOf; })[0];
+        var part = from && files.filter(function(g) { return g && g._partOf === from.f && g.name === tab.name; })[0];
+        if (part) opened.push({ f: part, tab: tab });
+        return next(k + 1);
+      }
       if (tab.notKept || !tab.id) { notKept.push(tab.name); return next(k + 1); }
       return sessionEntry(tab).then(function(entry) {
-        if (!entry || (!entry.content && !entry.handle)) { missing.push(tab.name); return null; }
+        if (!entry || (!entry.content && !entry.handle)) {
+          missing.push(tab.name + (entry && entry.companions && entry.companions.length ? " (with " + entry.companions.join(", ") + ")" : ""));
+          return null;
+        }
         if (entry.content) { addFile(entry.name, entry.size, entry.content, false); return waitForTab(before); }
-        return diskHandles.reopen(entry.handle).then(function(file) {
-          diskHandles.note(file.name, entry.handle);
-          loadFiles([file]);
+        return reopenFiles(entry).then(function(list) {
+          loadFiles(list);
           return waitForTab(before);
         }, function() { missing.push(tab.name); return null; });
       }).then(function(f) {
         if (!f) return null;
-        return tailPrint(f).then(function() {
-          // Another file of the same name and size: not the session's
-          if (!samePrint(tab.print, tabPrint(f))) {
-            var at = files.indexOf(f);
-            if (at >= 0) closeTab(at);
-            changed.push(tab.name);
+        var big = f.fileRef && f.fileRef.size > 50 * 1024 * 1024;
+        if (big) { showLoadingOverlay(f.name, f.size); updateLoadingOverlay("Checking this is the file the session was saved with...", 5); }
+        return tabPrint(f, big ? function(p) { updateLoadingOverlay("Checking this is the file the session was saved with... " + Math.round(p * 100) + "%", 5 + Math.round(p * 90)); } : null).then(function(now) {
+          if (big) hideLoadingOverlay();
+          // Another file of the same name, or this one changed since: not
+          // the session's
+          if (!samePrint(tab.print, now)) {
+            files.filter(function(g) { return g && g._partOf === f; }).concat(f).forEach(function(g) {
+              var at = files.indexOf(g);
+              if (at >= 0) closeTab(at);
+            });
+            (tab.print ? changed : unchecked).push(tab.name);
             return null;
           }
           opened.push({ f: f, tab: tab });
@@ -2856,6 +2893,7 @@
       }
       var said = [];
       if (changed.length) said.push("Not opened, as the file of that name is not the one the session was saved with (its contents differ): " + changed.join(", ") + ".");
+      if (unchecked.length) said.push("Not opened, as the session was noted before BioPeek had read " + (unchecked.length === 1 ? "this file" : "these files") + " through, so cannot tell " + (unchecked.length === 1 ? "it is" : "they are") + " the same: " + unchecked.join(", ") + ". Open " + (unchecked.length === 1 ? "it" : "them") + " from the recent files.");
       if (missing.length) said.push("Not kept in this browser, so choose " + (missing.length === 1 ? "it" : "them") + " again: " + missing.join(", ") + ".");
       if (notKept.length) said.push("Made in the page, so not kept: " + notKept.join(", ") + ".");
       if (said.length) showToast((opened.length ? "Session opened: " + opened.length + (opened.length === 1 ? " file. " : " files. ") : "") + said.join(" "));
@@ -3209,8 +3247,12 @@
       delete entry.parsed.stats["Compressed size"];
     }
     entry.fileRef = file;
+    entry._gz = true; // its text comes through BioLang (openGzText), never from its bytes
     entry.size = file.size;
     entry.shared = Object.assign({ complete: whole }, file._piecesShared);
+    if (!whole && file._piecesLabel === "CRAM" && !entry.shared.crai) {
+      showToast(file.name + " was opened without its .crai index: the first reads are shown, and a region cannot be read. Open it together with " + file.name + ".crai for regions.");
+    }
     if (whole) { renderTabs(); updateToolbar(); renderView(); }
   }
 
@@ -3302,7 +3344,7 @@
       } else {
         var hint = document.createElement("span");
         hint.style.cssText = "font-size:12px;color:var(--vw-text-muted);";
-        hint.textContent = "Open the CRAM with its .crai index to read any region of it.";
+        hint.textContent = "No .crai index was opened with this CRAM, so only " + (f.truncated ? "the reads loaded" : "its reads in order") + " can be shown: open it together with " + f.name + ".crai (samtools index " + f.name + " makes one) to read any region of it.";
         row.appendChild(hint);
       }
       card.appendChild(row);
@@ -3377,7 +3419,7 @@
       var genesTab = { name: file.name + " genes", size: out.var.length, text: null, fileRef: null,
         rawPreview: out.var.slice(0, 500000),
         parsed: { format: "csv", label: label + " genes", columns: gCols, colTypes: gTypes, rows: gRows, stats: { "Genes": out.genes.toLocaleString("en-US") }, warnings: [], parseTime: "0.000" },
-        shared: { label: label, complete: true } };
+        shared: { label: label, complete: true }, _partOf: cellsTab };
       hideLoadingOverlay();
       openTab(cellsTab, null);
       openTab(genesTab, null);
@@ -3516,6 +3558,9 @@
         redrawBam(f);
         var again = document.querySelector(".vw-xlsx-sheet");
         if (again) again.focus();
+      }, function(err) {
+        pick.value = f.xlsx.sheet;
+        showFileError(f.name, "Could not read this sheet", String(err && err.message || err));
       });
     });
     label.appendChild(pick);
@@ -6746,7 +6791,8 @@
     // the per-column table (count, unique, min, max, median, stdev) is only
     // here, so it stays, along with any table already computed.
     // A CRAM opened with its .crai: any region of it
-    if (f.shared && f.shared.crai && !f.shared.region) container.appendChild(sharedPartialCard(f));
+    // A CRAM: any region of it through its .crai, or how to get one
+    if (f.shared && f.shared.label === "CRAM" && !f.shared.region) container.appendChild(sharedPartialCard(f));
     if (f.pq && f.truncated) {
       container.appendChild(parquetPartialCard(f));
     } else if (f.bam && f.truncated) {
@@ -6821,6 +6867,8 @@
               if (barEl) barEl.style.width = pct + "%";
             }, function(stats) {
               f._fullStats = stats;
+              // The figures now cover the whole record, not its loaded part
+              if (f.parsed._cutRecord && f.parsed.stats) delete f.parsed.stats["Cut record"];
               // Update summary cache with full stats
               updateSummaryCacheFromFullStats(f, stats);
               computeBtn.style.display = "none";
@@ -12779,6 +12827,18 @@
     });
   }
 
+  // A recent file from disk, with the files it opens with (a BAM's index; a
+  // CRAM's .crai and reference)
+  function reopenFiles(entry) {
+    return diskHandles.reopen(entry.handle).then(function(file) {
+      diskHandles.note(file.name, entry.handle);
+      var more = entry.companionHandles && entry.companionHandles.length ? entry.companionHandles : entry.indexHandle ? [entry.indexHandle] : [];
+      return Promise.all(more.map(function(h) {
+        return diskHandles.reopen(h).then(function(c) { diskHandles.note(c.name, h); return c; }, function() { return null; });
+      })).then(function(cs) { return [file].concat(cs.filter(Boolean)); });
+    });
+  }
+
   // A recent file that was not kept: from disk when BioPeek knows where it is
   // and may read it, otherwise the person chooses it again. The picker opens
   // from the click itself, as browsers want.
@@ -12791,15 +12851,7 @@
       choose(entry.size > HistoryDB.SESSION_LIMIT ? entry.name + " (" + formatBytes(entry.size) + ") is over the 5 MB BioPeek keeps in this browser." : entry.name + " is not kept in this browser.");
       return;
     }
-    diskHandles.reopen(entry.handle).then(function(file) {
-      diskHandles.note(file.name, entry.handle);
-      var list = [file];
-      if (!entry.indexHandle) return list;
-      return diskHandles.reopen(entry.indexHandle).then(function(index) {
-        diskHandles.note(index.name, entry.indexHandle);
-        return list.concat(index);
-      }, function() { return list; });
-    }).then(function(list) { loadFiles(list); }, function(err) {
+    reopenFiles(entry).then(function(list) { loadFiles(list); }, function(err) {
       if (err && err.message === "denied") showToast("BioPeek was not allowed to read " + entry.name + ". Choose it again, or allow reading it when asked.");
       else choose(entry.name + " is not where it was: it may have been moved, renamed or deleted.");
     });
@@ -13276,6 +13328,12 @@
         if (names.length && names.indexOf(place.name) === -1) { showToast("This file has no sequence named " + place.name); return; }
         // A BAM with its index: read that part of the file
         if (f.bam && f.bam.index) { showBamRegion(f, place); return; }
+        // A CRAM with its .crai: the same, through BioLang. Without one,
+        // only the reads loaded are searched, and the page says so
+        if (f.shared && f.shared.label === "CRAM") {
+          if (f.shared.crai) { showCramRegion(f, val.replace(/,/g, "")); return; }
+          if (f.truncated) showToast("Only the reads loaded were searched: " + f.name + " was opened without its .crai index. Open it together with " + f.name + ".crai to read any region.");
+        }
         // A bgzipped file with its tabix or CSI index: the same
         if (f.tabix) { showTabixRegion(f, place); return; }
         // A bigWig or bigBed: its own index

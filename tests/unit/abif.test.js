@@ -7,14 +7,15 @@ const assert = require("node:assert");
 const abif = require("../../src/abif.js");
 
 // An ABIF file: "ABIF", version 101, the root entry, then data and the
-// directory. entries: [name, number, type, size, Uint8Array of big-endian data]
+// directory. entries: [name, number, type, size, Uint8Array of big-endian data,
+// and optionally { n, length } to write other counts than the data's]
 function build(entries) {
   const data = [], dir = [];
   let at = 34;
-  for (const [name, num, type, size, bytes] of entries) {
+  for (const [name, num, type, size, bytes, over] of entries) {
     const e = new DataView(new ArrayBuffer(28));
     for (let i = 0; i < 4; i++) e.setUint8(i, name.charCodeAt(i));
-    e.setInt32(4, num); e.setInt16(8, type); e.setInt16(10, size); e.setInt32(12, bytes.length / size); e.setInt32(16, bytes.length);
+    e.setInt32(4, num); e.setInt16(8, type); e.setInt16(10, size); e.setInt32(12, over ? over.n : bytes.length / size); e.setInt32(16, over && over.length !== undefined ? over.length : bytes.length);
     if (bytes.length <= 4) bytes.forEach((b, i) => e.setUint8(20 + i, b));
     else { e.setInt32(20, at); data.push(bytes); at += bytes.length; }
     dir.push(new Uint8Array(e.buffer));
@@ -61,4 +62,28 @@ test("files that are not ABIF, or end too soon, are refused with a reason", () =
 test("Mott trimming keeps short reads whole and drops a read with no good base", () => {
   assert.deepEqual(abif.mottTrim([0, 0, 0]), [0, 3]);
   assert.deepEqual(abif.mottTrim(new Array(30).fill(0)), [0, 0]);
+});
+
+test("an entry whose count does not fit its length, or whose length is below zero, is skipped; the rest are read", () => {
+  const buf = build([
+    ["PBAS", 2, 2, 1, chars("ACGT")],
+    // 4 bytes kept in the entry, but a count of a billion 4-byte numbers
+    ["DATA", 9, 5, 4, Uint8Array.from([0, 0, 0, 7]), { n: 1e9 }],
+    ["DATA", 10, 4, 2, shorts([1, 2, 3, 4, 5]), { n: 5, length: -10 }],
+    ["DATA", 11, 4, 2, shorts([7, 8, 9])],
+  ]);
+  const t = abif.directory(buf);
+  assert.equal(t.PBAS2, "ACGT");
+  assert.equal(t.DATA9, undefined);
+  assert.equal(t.DATA10, undefined);
+  assert.deepEqual(Array.from(t.DATA11), [7, 8, 9]);
+});
+
+test("a read with no good base says so, and a quality below zero is written as 0", () => {
+  const r = abif.read(build([["PBAS", 2, 2, 1, chars("A".repeat(25))], ["PCON", 2, 2, 1, new Uint8Array(25)]]));
+  assert.deepEqual(r.trim, [0, 0]);
+  const s = abif.stats(r);
+  assert.equal(s["Trimmed length"], 0);
+  assert.equal(s["Trimmed from"], "none kept");
+  assert.equal(abif.fastq({ sequence: "AC", qualities: [-3, 50], trim: [0, 2] }, "r", false), "@r\nAC\n+\n!S\n");
 });

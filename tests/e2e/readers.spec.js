@@ -126,3 +126,79 @@ test('R files open as their tables, and what is not a table says what it is', as
   await expect(page.locator('.vw-tab', { hasText: 'objects.RData b' })).toBeVisible();
   await expect(page.getByText(/1 other object in objects.RData: a/)).toBeVisible();
 });
+
+test('a CRAM in a session is the CRAM with its index and reference, not the SAM shown for it', async ({ page }) => {
+  await open(page, 'v31.cram', 'v31.cram.crai', 'ref.fa', 'ref.fa.fai');
+  await expect(page.locator('#vw-format-chip')).toContainText('CRAM', { timeout: 30000 });
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search the table, or type a command' }).fill('save session');
+  await page.getByRole('option', { name: /Save this session/ }).click();
+  const ask = page.getByRole('dialog', { name: 'Save this session' });
+  await ask.getByLabel('Name').fill('a cram');
+  await ask.getByLabel('Name').press('Enter');
+  await expect(page.getByText('Session saved: a cram')).toBeVisible();
+  await page.locator('.vw-tab-close').first().click();
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'a cram', exact: true }).click();
+  // Given through a file input, there is no way back to the files on disk:
+  // they are named, and no SAM tab stands in for the CRAM
+  await expect(page.getByText(/choose it again: v31\.cram \(with v31\.cram\.crai, ref\.fa, ref\.fa\.fai\)/)).toBeVisible();
+  await expect(page.locator('.vw-tab')).toHaveCount(0);
+});
+
+// A file dropped from disk, as Chrome gives it: with a handle to open it from
+// again. The page's own private file system (OPFS) gives real handles.
+const dropFromDisk = (page, name, bytes) => page.evaluate(async ({ name, data }) => {
+  const dir = await navigator.storage.getDirectory();
+  const handle = await dir.getFileHandle(name, { create: true });
+  const w = await handle.createWritable();
+  await w.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+  await w.close();
+  const file = await handle.getFile();
+  const e = new Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(e, 'dataTransfer', { value: { files: [file], types: ['Files'], items: [{ kind: 'file', getAsFile: () => file, getAsFileSystemHandle: () => Promise.resolve(handle) }] } });
+  document.dispatchEvent(e);
+}, { name, data: Buffer.from(bytes).toString('base64') });
+
+const saveAndClose = async (page, name) => {
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search the table, or type a command' }).fill('save session');
+  await page.getByRole('option', { name: /Save this session/ }).click();
+  const ask = page.getByRole('dialog', { name: 'Save this session' });
+  await ask.getByLabel('Name').fill(name);
+  await ask.getByLabel('Name').press('Enter');
+  await expect(page.getByText('Session saved: ' + name)).toBeVisible();
+  while (await page.locator('.vw-tab').count()) await page.locator('.vw-tab-close').first().click();
+};
+
+test('an AnnData file in a session opens again with its genes tab, and not when it has changed', async ({ page }) => {
+  const h5ad = fs.readFileSync(path.join(FIX, 'tiny.h5ad'));
+  await dropFromDisk(page, 'tiny.h5ad', h5ad);
+  await expect(page.locator('.vw-tab')).toHaveCount(2, { timeout: 30000 });
+  await page.locator('.vw-tab').filter({ hasText: 'genes' }).click();
+  await page.locator('#vw-search').fill('RPL22');
+  await expect(page.locator('.vw-table tbody tr')).toHaveCount(1);
+  await saveAndClose(page, 'cells');
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'cells', exact: true }).click();
+  await expect(page.getByText(/Session opened: 2 files/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab')).toHaveCount(2);
+  await expect(page.locator('#vw-search')).toHaveValue('RPL22'); // the genes tab, as it was
+  await expect(page.locator('.vw-table tbody tr')).toHaveCount(1);
+  // The same name, other contents: neither tab opens
+  while (await page.locator('.vw-tab').count()) await page.locator('.vw-tab-close').first().click();
+  await page.evaluate(async () => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('tiny.h5ad');
+    const w = await h.createWritable({ keepExistingData: true });
+    await w.write({ type: 'write', position: 200, data: new Uint8Array([1, 2, 3, 4]) });
+    await w.close();
+  });
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'cells', exact: true }).click();
+  await expect(page.getByText(/its contents differ\): tiny\.h5ad/)).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.vw-tab')).toHaveCount(0);
+});
+
+test('a CRAM opened without its .crai says regions need it', async ({ page }) => {
+  await open(page, 'v31.cram', 'ref.fa', 'ref.fa.fai');
+  await expect(page.locator('#vw-format-chip')).toContainText('CRAM', { timeout: 30000 });
+  await page.locator('#vw-view-stats').click();
+  await expect(page.getByText(/No \.crai index was opened with this CRAM/)).toBeVisible();
+});

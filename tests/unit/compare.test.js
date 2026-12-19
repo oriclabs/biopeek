@@ -66,3 +66,19 @@ test("counted values on common bins, zero where a file has none", () => {
   assert.deepEqual(out.series[0].points, [[100, 75], [101, 0], [102, 25]]);
   assert.deepEqual(out.series[1].points, [[100, 0], [101, 100], [102, 0]]);
 });
+
+test("axis ticks end on ranges far below the numbers' precision", () => {
+  // 1e17 + 2 is 1e17: a step of 2 never moved on
+  const t = C.niceTicks(1e17, 1e17 + 16, 5);
+  assert.ok(t.length >= 1 && t.length <= 1001);
+  assert.deepEqual(C.niceTicks(0, 10, 5), [0, 2, 4, 6, 8, 10]);
+});
+
+test("the GC share of reads counts the reads that have one: a read of only N has none", () => {
+  const p = C.fastqProfile([["GGCC", "IIII"], ["AATT", "IIII"], ["NNNN", "IIII"], ["GCAT", "IIII"]]);
+  const at = (k) => p.gc[k][1];
+  assert.deepEqual([at(0), at(50), at(100)], [1 / 3 * 100, 1 / 3 * 100, 1 / 3 * 100]);
+  assert.equal(p.gcCounts.reduce((a, b) => a + b, 0), 3);
+  assert.equal(p.gcPercent, 50);
+});
+

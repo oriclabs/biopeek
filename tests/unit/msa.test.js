@@ -91,3 +91,39 @@ test("Clustal's strong and weak groups, as its documentation lists them", () => 
   assert.equal(col(["W", "D"]), " ");
   assert.equal(col(["S", "-"]), " ");
 });
+
+test("many sequences of other lengths are padded to the longest, without Math.max.apply's stack limit", () => {
+  const n = 200000, names = [], seqs = [];
+  for (let i = 0; i < n; i++) { names.push("s" + i); seqs.push(i === 12345 ? "ACGTACGT" : "AC-T"); }
+  const a = Msa.fromFasta(names, seqs);
+  assert.equal(a.width, 8);
+  assert.equal(a.seqs[0], "AC-T----");
+});
+
+test("Stockholm tags and names like built-ins (constructor, __proto__, toString) are kept as text", () => {
+  const a = Msa.parse(`# STOCKHOLM 1.0
+#=GF constructor first
+#=GF toString second
+#=GS __proto__ AC P1
+#=GS s1 constructor x
+#=GR toString SS <<>>
+#=GC __proto__ ..xx
+s1 ACGT
+toString AC-T
+//
+`);
+  assert.deepEqual(a.gf.constructor, ["first"]);
+  assert.deepEqual(a.gf.toString, ["second"]);
+  assert.deepEqual(a.gs.__proto__.AC, ["P1"]);
+  assert.deepEqual(a.gs.s1.constructor, ["x"]);
+  assert.equal(a.gr.toString.SS, "<<>>");
+  assert.equal(a.gc.__proto__, "..xx");
+  assert.deepEqual(Object.keys(a.gc), ["__proto__"]);
+});
+
+test("residues in a saved logo are written as XML text", () => {
+  assert.equal(Msa.xmlText("A"), "A");
+  assert.equal(Msa.xmlText("<"), "&lt;");
+  assert.equal(Msa.xmlText("&"), "&amp;");
+  assert.equal(Msa.xmlText("\x01"), "\ufffd");
+});

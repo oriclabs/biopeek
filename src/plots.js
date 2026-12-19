@@ -235,7 +235,11 @@
     if (!(hi > lo)) return [lo];
     var raw = (hi - lo) / (want || 5), mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
     var step = (f >= 5 ? 5 : f >= 2 ? 2 : 1) * mag, out = [];
-    for (var v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : v);
+    for (var v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) {
+      out.push(Math.abs(v) < step * 1e-9 ? 0 : v);
+      // a step too small to move v (a range far below v's precision) would never end
+      if (v + step === v || out.length > 1000) break;
+    }
     return out;
   }
   function tickText(v) {

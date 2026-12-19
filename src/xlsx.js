@@ -11,19 +11,60 @@
 
   function isZip(bytes) { return bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04; }
 
+  // A part of more XML than this is not read: JavaScript's strings stop at
+  // about 512 MB, and a sheet that big is better opened as CSV
+  var PART_MOST = 500 * 1048576;
+  // Excel's own limits: rows and columns (XFD)
+  var ROWS_MOST = 1048576, COLS_MOST = 16384;
+  // A table of more cells than this (rows by columns) is not made
+  var CELLS_MOST = 50000000;
+
   // ── ZIP ─────────────────────────────────────────────────────────
+
+  var damagedZip = function() { return new Error("A damaged ZIP central directory"); };
+  // A 64-bit little-endian number (exact up to 2^53)
+  function u64(dv, at) { return dv.getUint32(at, true) + dv.getUint32(at + 4, true) * 4294967296; }
 
   function entries(buf) {
     var u8 = new Uint8Array(buf), dv = new DataView(buf), end = -1;
     for (var i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { end = i; break; }
     if (end < 0) throw new Error("Not a ZIP file: no central directory");
     var count = dv.getUint16(end + 10, true), at = dv.getUint32(end + 16, true), out = new Map();
+    // ZIP64: a locator just before the end record points to a ZIP64 end
+    // record, which has the entry count and the directory's place in 8 bytes
+    if (end >= 20 && dv.getUint32(end - 20, true) === 0x07064b50) {
+      var e64 = u64(dv, end - 12);
+      if (e64 + 56 > end - 20 || dv.getUint32(e64, true) !== 0x06064b50) throw new Error("A damaged ZIP64 end record");
+      count = u64(dv, e64 + 32); at = u64(dv, e64 + 48);
+    }
+    // Each entry of the directory takes at least 46 bytes
+    if (count > (u8.length - at) / 46) throw damagedZip();
     for (var k = 0; k < count; k++) {
-      if (dv.getUint32(at, true) !== 0x02014b50) throw new Error("A damaged ZIP central directory");
+      if (at + 46 > u8.length || dv.getUint32(at, true) !== 0x02014b50) throw damagedZip();
       var method = dv.getUint16(at + 10, true), csize = dv.getUint32(at + 20, true), usize = dv.getUint32(at + 24, true);
       var nlen = dv.getUint16(at + 28, true), xlen = dv.getUint16(at + 30, true), clen = dv.getUint16(at + 32, true), local = dv.getUint32(at + 42, true);
+      if (at + 46 + nlen + xlen > u8.length) throw damagedZip();
       var name = new TextDecoder().decode(u8.subarray(at + 46, at + 46 + nlen));
-      if (csize === 0xFFFFFFFF || local === 0xFFFFFFFF) throw new Error("A ZIP64 workbook (over 4 GB) is not read; save it as CSV");
+      // ZIP64 sizes and places: 0xFFFFFFFF here, the 8-byte values in the
+      // extra field 0x0001, in this order, only those that are 0xFFFFFFFF
+      var big = 0xFFFFFFFF;
+      if (usize === big || csize === big || local === big) {
+        var x = at + 46 + nlen, xend = x + xlen, found = false;
+        while (x + 4 <= xend) {
+          var id = dv.getUint16(x, true), sz = dv.getUint16(x + 2, true), q = x + 4, qend = q + sz;
+          if (qend > xend) break;
+          if (id === 1) {
+            var take = function() { if (q + 8 > qend) throw damagedZip(); var v = u64(dv, q); q += 8; return v; };
+            if (usize === big) usize = take();
+            if (csize === big) csize = take();
+            if (local === big) local = take();
+            found = true;
+            break;
+          }
+          x = qend;
+        }
+        if (!found) throw damagedZip();
+      }
       out.set(name, { method: method, csize: csize, usize: usize, local: local });
       at += 46 + nlen + xlen + clen;
     }
@@ -35,21 +76,41 @@
     var e = zip.get(name);
     if (!e) return Promise.resolve(null);
     var dv = new DataView(zip.buf), at = e.local;
-    if (dv.getUint32(at, true) !== 0x04034b50) return Promise.reject(new Error("A damaged ZIP entry: " + name));
+    if (at + 30 > zip.buf.byteLength || dv.getUint32(at, true) !== 0x04034b50) return Promise.reject(new Error("A damaged ZIP entry: " + name));
     var start = at + 30 + dv.getUint16(at + 26, true) + dv.getUint16(at + 28, true);
+    if (start + e.csize > zip.buf.byteLength) return Promise.reject(new Error("A damaged ZIP entry (past the end of the file): " + name));
+    // The size it inflates to is taken from the directory, before inflating
+    if (e.usize > PART_MOST) return Promise.reject(new Error("The part " + name + " is " + Math.round(e.usize / 1048576) + " MB of XML, more than BioPeek reads (" + PART_MOST / 1048576 + " MB); save the sheet as CSV"));
     var data = new Uint8Array(zip.buf, start, e.csize);
     if (e.method === 0) return Promise.resolve(new TextDecoder().decode(data));
     if (e.method !== 8) return Promise.reject(new Error("A ZIP entry compressed with method " + e.method + ": " + name));
-    var stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-    return new Response(stream).arrayBuffer().then(function(b) { return new TextDecoder().decode(b); });
+    // Inflated a piece at a time, given up once past the size the ZIP gives
+    var reader = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+    var dec = new TextDecoder(), text = "", total = 0;
+    var pump = function() {
+      return reader.read().then(function(r) {
+        if (r.done) return text + dec.decode();
+        total += r.value.length;
+        if (total > e.usize) { reader.cancel(); throw new Error("A damaged ZIP entry (it inflates to more than the " + e.usize + " bytes it says): " + name); }
+        text += dec.decode(r.value, { stream: true });
+        return pump();
+      });
+    };
+    return pump();
   }
 
   // ── XML, as far as these parts need ─────────────────────────────
 
-  var ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+  // Entity names come from the file: no inherited keys ("&constructor;")
+  var ENT = Object.create(null);
+  ENT.amp = "&"; ENT.lt = "<"; ENT.gt = ">"; ENT.quot = '"'; ENT.apos = "'";
   function unescape(s) {
     return s.indexOf("&") === -1 ? s : s.replace(/&(#x[0-9a-fA-F]+|#\d+|\w+);/g, function(m, e) {
-      if (e.charAt(0) === "#") return String.fromCodePoint(e.charAt(1) === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+      if (e.charAt(0) === "#") {
+        // A character reference past Unicode is not XML: the replacement character
+        var cp = e.charAt(1) === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return cp <= 0x10FFFF ? String.fromCodePoint(cp) : "\uFFFD";
+      }
       return ENT[e] !== undefined ? ENT[e] : m;
     });
   }
@@ -58,9 +119,12 @@
     while ((m = re.exec(tag))) out[m[1].replace(/^\w+:/, function(p) { return p === "r:" ? "r:" : ""; })] = unescape(m[3] !== undefined ? m[3] : m[4]);
     return out;
   }
+  // Elements are matched with or without a namespace prefix (<x:row>, as
+  // some writers give them); comments are taken out first
+  function uncomment(xml) { return xml.indexOf("<!--") === -1 ? xml : xml.replace(/<!--[\s\S]*?-->/g, ""); }
   // The text of a string item: its <t> elements, not phonetic runs (<rPh>)
   function textOf(xml) {
-    var plain = xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, ""), out = "", re = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>|<t(?:\s[^>]*)?\/>/g, m;
+    var plain = xml.replace(/<(?:\w+:)?rPh\b[\s\S]*?<\/(?:\w+:)?rPh>/g, ""), out = "", re = /<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>|<(?:\w+:)?t(?:\s[^>]*)?\/>/g, m;
     while ((m = re.exec(plain))) out += m[1] ? unescape(m[1]) : "";
     // Excel writes characters XML cannot hold as _xHHHH_
     return out.replace(/_x([0-9A-Fa-f]{4})_/g, function(_, h) { return String.fromCharCode(parseInt(h, 16)); });
@@ -103,21 +167,26 @@
   }
 
   function sheetRows(xml, shared, dateStyle, d1904) {
-    var rows = [], rowRe = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g, m, next = 0;
-    var cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+    var rows = [], rowRe = /<(?:\w+:)?row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g, m, next = 0;
+    var cellRe = /<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g;
+    xml = uncomment(xml);
     while ((m = rowRe.exec(xml))) {
       var ra = attrs(m[1]), r = ra.r ? Number(ra.r) - 1 : next;
+      // Rows and columns within Excel's limits, so that one stray number
+      // cannot ask for millions of empty rows or columns
+      if (!(r >= 0 && r < ROWS_MOST && r === Math.floor(r))) throw new Error("This sheet has a row numbered " + (ra.r || r + 1) + ", not one of Excel's rows (1 to " + ROWS_MOST + ")");
       next = r + 1;
       if (!m[2]) continue;
       var row = rows[r] = [], c, col = 0;
       cellRe.lastIndex = 0;
       while ((c = cellRe.exec(m[2]))) {
         var a = attrs(c[1]), body = c[2] || "", idx = a.r ? colIndex(a.r) : col;
+        if (idx >= COLS_MOST) throw new Error("This sheet has a cell at " + (a.r || idx) + ", past Excel's last column (XFD)");
         col = idx + 1;
-        var v = /<v>([\s\S]*?)<\/v>/.exec(body), raw = v ? unescape(v[1]) : null, val;
+        var v = /<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/.exec(body), raw = v ? unescape(v[1]) : null, val;
         var t = a.t || "n";
         if (t === "s") val = raw === null ? "" : shared[Number(raw)];
-        else if (t === "inlineStr") val = textOf((/<is>([\s\S]*?)<\/is>/.exec(body) || [, ""])[1]);
+        else if (t === "inlineStr") val = textOf((/<(?:\w+:)?is(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?is>/.exec(body) || [, ""])[1]);
         else if (t === "str") val = raw === null ? "" : raw;
         else if (t === "b") val = raw === "1" ? "TRUE" : raw === null ? "" : "FALSE";
         else if (t === "e") val = raw === null ? "" : raw;
@@ -138,25 +207,27 @@
     var zip = entries(buf);
     return Promise.all([read(zip, "xl/workbook.xml"), read(zip, "xl/_rels/workbook.xml.rels"), read(zip, "xl/sharedStrings.xml"), read(zip, "xl/styles.xml")]).then(function(p) {
       if (!p[0]) throw new Error("No xl/workbook.xml: not an Excel workbook (.xlsx)");
-      var rels = {}, m, re = /<Relationship\b([^>]*)\/?>/g;
+      // Ids come from the file: no inherited keys
+      var rels = Object.create(null), m, re = /<(?:\w+:)?Relationship\b([^>]*)\/?>/g;
+      var book = uncomment(p[0]), strings = uncomment(p[2] || ""), styles = uncomment(p[3] || "");
       while ((m = re.exec(p[1] || ""))) { var ra = attrs(m[1]); rels[ra.Id] = ra.Target; }
       var sheets = [];
-      re = /<sheet\b([^>]*)\/?>/g;
-      while ((m = re.exec(p[0]))) {
+      re = /<(?:\w+:)?sheet\b([^>]*)\/?>/g;
+      while ((m = re.exec(book))) {
         var a = attrs(m[1]), target = rels[a["r:id"]] || "";
         target = target.charAt(0) === "/" ? target.slice(1) : "xl/" + target.replace(/^\.\//, "");
         sheets.push({ name: a.name, part: target, hidden: a.state === "hidden" || a.state === "veryHidden" });
       }
-      var d1904 = /<workbookPr\b[^>]*\bdate1904\s*=\s*"(1|true)"/i.test(p[0]);
+      var d1904 = /<(?:\w+:)?workbookPr\b[^>]*\bdate1904\s*=\s*"(1|true)"/i.test(book);
       var shared = [];
-      re = /<si>([\s\S]*?)<\/si>|<si\/>/g;
-      while ((m = re.exec(p[2] || ""))) shared.push(m[1] ? textOf(m[1]) : "");
+      re = /<(?:\w+:)?si>([\s\S]*?)<\/(?:\w+:)?si>|<(?:\w+:)?si\/>/g;
+      while ((m = re.exec(strings))) shared.push(m[1] ? textOf(m[1]) : "");
       var custom = {};
-      re = /<numFmt\b([^>]*)\/?>/g;
-      while ((m = re.exec(p[3] || ""))) { var na = attrs(m[1]); custom[na.numFmtId] = na.formatCode || ""; }
-      var dateStyle = [], xfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(p[3] || "");
+      re = /<(?:\w+:)?numFmt\b([^>]*)\/?>/g;
+      while ((m = re.exec(styles))) { var na = attrs(m[1]); custom[na.numFmtId] = na.formatCode || ""; }
+      var dateStyle = [], xfs = /<(?:\w+:)?cellXfs\b[^>]*>([\s\S]*?)<\/(?:\w+:)?cellXfs>/.exec(styles);
       if (xfs) {
-        re = /<xf\b([^>]*?)(?:\/>|>)/g;
+        re = /<(?:\w+:)?xf\b([^>]*?)(?:\/>|>)/g;
         while ((m = re.exec(xfs[1]))) {
           var id = Number(attrs(m[1]).numFmtId || 0);
           dateStyle.push(!!(DATE_IDS[id] || (custom[id] !== undefined && isDateCode(custom[id]))));
@@ -181,11 +252,15 @@
   // named by their letter, and repeated names get a number.
   function letters(i) { var s = ""; i++; while (i > 0) { var r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); } return s; }
   function table(rows) {
-    var width = 0, first = -1;
-    for (var i = 0; i < rows.length; i++) { var r = rows[i]; if (!r) continue; if (first === -1 && r.some(function(v) { return v !== undefined; })) first = i; width = Math.max(width, r.length); }
+    var width = 0, first = -1, filled = 0;
+    var some = function(r) { return r.some(function(v) { return v !== undefined; }); };
+    for (var i = 0; i < rows.length; i++) { var r = rows[i]; if (!r) continue; if (some(r)) { if (first === -1) first = i; filled++; } width = Math.max(width, r.length); }
     if (first === -1) return { columns: [], rows: [], headerRow: null };
+    // Every row is made as wide as the widest: not past a limit of cells
+    if (width * filled > CELLS_MOST) throw new Error("This sheet is " + width + " columns by " + filled + " rows, more cells than BioPeek shows (" + CELLS_MOST + "); save it as CSV");
     var head = rows[first], named = head.length > 0 && head.every(function(v) { return v === undefined || typeof v === "string"; }) && head.filter(function(v) { return v !== undefined; }).length >= Math.min(2, width);
-    var seen = {}, columns = [];
+    // Names come from the file: no inherited keys ("constructor")
+    var seen = Object.create(null), columns = [];
     for (var c = 0; c < width; c++) {
       var name = named && head[c] !== undefined ? String(head[c]).trim() || letters(c) : letters(c);
       var base = name, k = 2;
