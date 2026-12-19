@@ -33,6 +33,10 @@
   var Hits = window.BioPeekHits; // hits.js: PAF and BLAST tabular
   var Xlsx = window.BioPeekXlsx; // xlsx.js: Excel workbooks
   var Parquet = window.BioPeekParquet; // parquet.js (with zstd.js)
+  var Zstd = window.BioPeekZstd; // zstd.js: Zstandard
+  // .zst files are decompressed whole in the page: up to 200 MB of them,
+  // up to 1 GB once decompressed
+  var ZST_MOST = 200 * 1048576, ZST_OUT_MOST = 1024 * 1048576;
   var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
   var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
   var Scatter = window.BioPeekScatter; // scatter.js
@@ -307,7 +311,7 @@
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
     gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1, aln: 1, clustal: 1, clw: 1, sto: 1, sth: 1, stk: 1, stockholm: 1, afa: 1, afasta: 1, fas: 1, mfa: 1,
-    xlsx: 1, xlsm: 1, parquet: 1, pq: 1, paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
+    xlsx: 1, xlsm: 1, parquet: 1, pq: 1, zst: 1, paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
     nwk: 1, newick: 1, tree: 1, tre: 1, treefile: 1, nex: 1, nexus: 1, nxs: 1, contree: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
     pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
@@ -400,9 +404,9 @@
       return { ok: false, reason: "XZ compressed", hint: "Decompress first: unxz file.xz" };
     }
 
-    // Zstandard: "\x28\xB5\x2F\xFD"
+    // Zstandard: "\x28\xB5\x2F\xFD" (opened before this check, up to ZST_MOST)
     if (b[0] === 0x28 && b[1] === 0xB5 && b[2] === 0x2F && b[3] === 0xFD) {
-      return { ok: false, reason: "Zstandard compressed", hint: "Decompress first: unzstd file.zst" };
+      return { ok: false, reason: "Zstandard file too large to decompress here", hint: "BioPeek decompresses .zst files of up to 200 MB in the page. Decompress this one first: unzstd file.zst" };
     }
 
     // SFF: ".sff"
@@ -1626,6 +1630,10 @@
           openBbi(file);
           return;
         }
+        if (Zstd.isZstd(new Uint8Array(headerReader.result.slice(0, 4))) && file.size <= ZST_MOST) {
+          openZstd(file);
+          return;
+        }
         if (Parquet.isParquet(new Uint8Array(headerReader.result.slice(0, 4)))) {
           openParquet(file);
           return;
@@ -2749,6 +2757,24 @@
       parsed: f.parsed, text: info.text, name: f.displayName || f.name, state: (f._view3D = f._view3D || {}), row: start,
       inExtension: /^(chrome|moz)-extension:$/.test(location.protocol) || document.documentElement.hasAttribute("data-extension"),
       showRow: function(row) { openAtRow(activeTab, row); }, save: downloadBlob
+    });
+  }
+
+  // ── Zstandard (.zst) ───────────────────────────────────────────
+  // Decompressed whole, then opened as the file inside (its name without
+  // .zst), as any other file is.
+  function openZstd(file) {
+    updateLoadingOverlay("Decompressing...", 30);
+    file.arrayBuffer().then(function(buf) {
+      var out = Zstd.decompress(new Uint8Array(buf), undefined, ZST_OUT_MOST);
+      var inner = new File([out], file.name.replace(/\.zst$/i, "") || "decompressed", { lastModified: file.lastModified });
+      inner._fromZst = file.name;
+      hideLoadingOverlay();
+      loadFiles([inner]);
+    }).catch(function(e) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Could not decompress this Zstandard file", String(e && e.message || e) + "\n\nDecompress it locally instead: unzstd " + file.name);
+      settled(e);
     });
   }
 

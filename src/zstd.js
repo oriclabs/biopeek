@@ -243,8 +243,9 @@
   }
 
   // Frames in u8; size: the decompressed size when known (else from the
-  // frame headers)
-  function decompress(u8, size) {
+  // frame headers); most: a limit on the output
+  function decompress(u8, size, most) {
+    var tooBig = function() { throw new Error("More than " + Math.round(most / 1048576) + " MB once decompressed"); };
     var pos = 0, parts = [], total = 0;
     while (pos + 4 <= u8.length) {
       var magic = (u8[pos] | (u8[pos + 1] << 8) | (u8[pos + 2] << 16) | (u8[pos + 3] << 24)) >>> 0;
@@ -264,10 +265,12 @@
       if (fcsBytes) { fcs = 0; for (k = 0; k < fcsBytes; k++) fcs += u8[pos + k] * Math.pow(256, k); if (fcsBytes === 2) fcs += 256; }
       pos += fcsBytes;
       var cap = fcs >= 0 ? fcs : size !== undefined ? size - total : null;
+      if (most && cap !== null && total + cap > most) tooBig();
       var out = cap !== null ? new Uint8Array(cap) : null, o = 0, st = { rep: [1, 4, 8] }, last = 0;
       var grow = function(need) {
         // A size given: the frame must fit it (the blocks say if not)
         if (cap !== null || (out && o + need <= out.length)) return;
+        if (most && total + o + need > most) tooBig();
         var bigger = new Uint8Array(Math.max(o + need, out ? out.length * 2 : 1 << 16));
         if (out) bigger.set(out.subarray(0, o));
         out = bigger;
