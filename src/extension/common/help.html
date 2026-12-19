@@ -763,9 +763,14 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <h2 id="recent-changes">Recent Changes</h2>
 
 <details open>
-  <summary>Since v1.5.0</summary>
+  <summary>v1.6.0</summary>
   <div class="detail-body">
     <ul>
+      <li><strong>More file types</strong> &mdash; BCF, CRAM (with its .crai for any region), AnnData .h5ad, 10x Genomics .h5 and R's .rds and .RData, read with BioLang's own readers a piece at a time; Parquet, Excel workbooks, Zstandard, bigWig and bigBed, Sanger traces (ABIF), small molecules (SDF, MOL, MOL2), 10x count matrices, PAF and BLAST tables.</li>
+      <li><strong>Compare and overlap</strong> &mdash; Open files side by side with their figures in one table, and overlap two files as bedtools and bcftools isec do.</li>
+      <li><strong>Sessions</strong> &mdash; Save the open tabs by name, each with its view, filters and sort, and open them again; each file is checked (SHA-256) to be the one the session was saved with.</li>
+      <li><strong>Notebooks and reports</strong> &mdash; Export a BioLang notebook (.bln) or a stats report with the file's SHA-256; each figure says what it means and which tools it was checked against.</li>
+      <li><strong>Plots</strong> &mdash; Volcano, MA, Manhattan and QQ plots for results tables; box, violin, correlation and clustered heatmap charts for tables.</li>
       <li><strong>Full-file statistics redraw the charts</strong> &mdash; After <em>Compute Full-File Stats</em>, the charts and the variant counts come from the whole file, not the preview: counts by chromosome, type and position are exact, and distributions use 10,000 records sampled from the whole file. Each chart's title says which it shows.</li>
       <li><strong>Compressed files</strong> &mdash; <em>Compute Full-File Stats</em> on a .gz or .bgz file read its compressed bytes; it now reads the text, as the preview does.</li>
       <li><strong>Files too large to load whole</strong> &mdash; Over 450 MB, <em>Load All Records</em> used to run out of memory. It now reads the file a page at a time: buttons and <em>Go to record</em> move through every record, and <em>Find in the whole file</em> opens the records that contain the search as a table of their own. Sorting and filters cover the page shown.</li>

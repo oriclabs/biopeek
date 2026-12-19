@@ -12098,7 +12098,7 @@
   });
 
   // ── Version update banner ─────────────────────────────────────
-  var CURRENT_VERSION = "1.5.0";
+  var CURRENT_VERSION = "1.6.0";
   var lastSeenVersion = store.get("vw-last-version");
   var isReturningUser = store.get("vw-install-dismissed") || store.get("theme") || store.get("vw-row-detail");
   if (lastSeenVersion !== CURRENT_VERSION && isReturningUser) {

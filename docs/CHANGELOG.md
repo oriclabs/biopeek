@@ -1,6 +1,6 @@
 # BioPeek — Changelog
 
-## Unreleased
+## v1.6.0
 
 ### Added
 - **BCF, CRAM, AnnData, 10x .h5 and R files**, read with BioLang's own readers (its WebAssembly, in a worker, reading a file a piece at a time) instead of new JavaScript readers. A BCF opens as the VCF `bcftools view` prints for it (identical on 686,465 ClinVar records and 20,000 1000 Genomes records with 2,504 samples), and a CRAM as the SAM `samtools view` prints (identical, MD and NM included, on 24,329 reads; from the bases a CRAM carries when it has no reference), both as a large compressed VCF or SAM opens: the first records, the rest counted, whole-file figures (ClinVar's agree with bcftools stats), never all the text at once; any region of a CRAM through its .crai; an .h5ad or Cell Ranger .h5 as a row per cell with the 10x matrix view's counts, obs's columns and the UMAP for Scatter, and a tab of genes (agreeing with scanpy's calculate_qc_metrics); an .rds or .RData as its tables (5,581,677 cells of 13 real files agree with R).
