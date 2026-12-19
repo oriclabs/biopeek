@@ -34,6 +34,7 @@
   var Xlsx = window.BioPeekXlsx; // xlsx.js: Excel workbooks
   var Parquet = window.BioPeekParquet; // parquet.js (with zstd.js)
   var Zstd = window.BioPeekZstd; // zstd.js: Zstandard
+  var Mtx = window.BioPeekMtx; // mtx.js: 10x count matrices
   // .zst files are decompressed whole in the page: up to 200 MB of them,
   // up to 1 GB once decompressed
   var ZST_MOST = 200 * 1048576, ZST_OUT_MOST = 1024 * 1048576;
@@ -314,7 +315,7 @@
     xlsx: 1, xlsm: 1, parquet: 1, pq: 1, zst: 1, paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
     nwk: 1, newick: 1, tree: 1, tre: 1, treefile: 1, nex: 1, nexus: 1, nxs: 1, contree: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
-    pdb: 1, mol: 1, sdf: 1, sd: 1, mol2: 1, phr: 1, nhr: 1, qual: 1
+    pdb: 1, mol: 1, sdf: 1, sd: 1, mol2: 1, mtx: 1, phr: 1, nhr: 1, qual: 1
   };
 
 
@@ -1605,6 +1606,16 @@
       if (gz) gz._tabix = index; else attachTabixIndex(index);
     });
     toLoad = toLoad.filter(function(file) { return tabixIndexes.indexOf(file) === -1; });
+    // A count matrix opens with the barcodes and features dropped with it
+    var matrices = toLoad.filter(function(file) { return Mtx.isMatrixName(file.name); }), withMatrix = [];
+    matrices.forEach(function(mf) {
+      var one = matrices.length === 1, stem = mf.name.replace(/matrix\.mtx(\.gz)?$/i, "");
+      var pick = function(test) { return toLoad.filter(function(x) { return test(x.name) && (one || x.name.indexOf(stem) === 0); })[0] || null; };
+      var bc = pick(Mtx.isBarcodes), ft = pick(Mtx.isFeatures);
+      withMatrix.push(mf, bc, ft);
+      openMtx(mf, bc, ft);
+    });
+    toLoad = toLoad.filter(function(file) { return withMatrix.indexOf(file) === -1; });
     toLoad.forEach(function(file) {
       // Stage 0: Extension check for non-data text files
       var extCheck = checkExtension(file.name);
@@ -2758,6 +2769,49 @@
       inExtension: /^(chrome|moz)-extension:$/.test(location.protocol) || document.documentElement.hasAttribute("data-extension"),
       showRow: function(row) { openAtRow(activeTab, row); }, save: downloadBlob
     });
+  }
+
+  // ── 10x count matrices (Matrix Market) ─────────────────────────
+  // matrix.mtx(.gz), with barcodes.tsv and features.tsv when they come in
+  // the same drop: read a piece at a time, a row per cell.
+  async function smallText(file) {
+    if (!file) return null;
+    var buf = await file.arrayBuffer();
+    return isGzipped(buf) ? decompressGz(buf) : new TextDecoder().decode(buf);
+  }
+  async function openMtx(file, barcodesFile, featuresFile) {
+    showLoadingOverlay(file.name, file.size);
+    try {
+      var cells = barcodesFile ? Mtx.lines(await smallText(barcodesFile)) : null;
+      var genes = featuresFile ? Mtx.features(await smallText(featuresFile)) : null;
+      var r = Mtx.reader(Mtx.groupsOf(genes)), head = "", HEAD = 65536;
+      var take = function(text) { if (head.length < HEAD) head += text.slice(0, HEAD - head.length); r.push(text); };
+      var first = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+      if (first[0] === 0x1f && first[1] === 0x8b) {
+        var src = await openGzText(file), piece;
+        do {
+          piece = await src.next();
+          take(piece.text);
+          updateLoadingOverlay("Reading the matrix... " + Math.round(piece.frac * 100) + "%", 10 + Math.round(piece.frac * 85));
+        } while (!piece.done);
+      } else {
+        var reader = file.stream().pipeThrough(new TextDecoderStream()).getReader(), got;
+        while (!(got = await reader.read()).done) {
+          take(got.value);
+          updateLoadingOverlay("Reading the matrix... " + Math.round(r.progress() * 100) + "%", 10 + Math.round(r.progress() * 85));
+        }
+      }
+      var m = r.end(), s = Mtx.summarise(m, cells, genes);
+      var f = { name: file.name, size: file.size, text: null, fileRef: file, mtx: { top: s.top, cells: !!cells, genes: !!genes },
+        rawPreview: head + (head.length >= HEAD ? "\n…" : ""),
+        parsed: { format: "csv", label: "10x matrix", columns: s.columns, colTypes: s.colTypes, rows: s.rows, stats: s.stats, warnings: s.warnings, parseTime: "0.000" } };
+      hideLoadingOverlay();
+      openTab(f, null);
+    } catch (e) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Could not read this count matrix", String(e && e.message || e));
+      settled(e);
+    }
   }
 
   // ── Zstandard (.zst) ───────────────────────────────────────────
@@ -5536,6 +5590,11 @@
         { value: function(r) { return r[9] && r[9] !== "*" ? r[9].length : NaN; } });
       addChartCard(container, "Alignments along Chromosomes" + (samWhole ? exactly : firstOnly), samWhole ? svgPositionTrackFromBins(whole.positions, { chrom: 2, start: 3, end: 3, noun: "alignments" }) : svgPositionTrack(f.parsed.rows, { chrom: 2, start: 3, end: 3, oneBased: true, noun: "alignments" }), "full");
       if (f.bam) addBamCharts(container, f);
+    }
+
+    // 10x matrix: the genes with the most counts, as Scanpy's highest_expr_genes
+    if (f.mtx && f.mtx.top.length) {
+      addChartCard(container, "Genes with the most counts (% of all counts)", svgBarChart(f.mtx.top.map(function(g) { return { label: g.name, value: Number(g.share.toFixed(2)), color: "#7c3aed" }; }), { labelWidth: 110 }), 3);
     }
 
     // Small molecules: weights and sizes
