@@ -32,6 +32,7 @@
   var Tree = window.BioPeekTree; // tree.js: Newick and Nexus trees
   var Hits = window.BioPeekHits; // hits.js: PAF and BLAST tabular
   var Xlsx = window.BioPeekXlsx; // xlsx.js: Excel workbooks
+  var Parquet = window.BioPeekParquet; // parquet.js (with zstd.js)
   var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
   var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
   var Scatter = window.BioPeekScatter; // scatter.js
@@ -306,7 +307,7 @@
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
     gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1, aln: 1, clustal: 1, clw: 1, sto: 1, sth: 1, stk: 1, stockholm: 1, afa: 1, afasta: 1, fas: 1, mfa: 1,
-    xlsx: 1, xlsm: 1, paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
+    xlsx: 1, xlsm: 1, parquet: 1, pq: 1, paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
     nwk: 1, newick: 1, tree: 1, tre: 1, treefile: 1, nex: 1, nexus: 1, nxs: 1, contree: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
     pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
@@ -1625,6 +1626,10 @@
           openBbi(file);
           return;
         }
+        if (Parquet.isParquet(new Uint8Array(headerReader.result.slice(0, 4)))) {
+          openParquet(file);
+          return;
+        }
         if (isXlsxName(file.name) && Xlsx.isZip(new Uint8Array(headerReader.result.slice(0, 4)))) {
           openXlsx(file);
           return;
@@ -2745,6 +2750,77 @@
       inExtension: /^(chrome|moz)-extension:$/.test(location.protocol) || document.documentElement.hasAttribute("data-extension"),
       showRow: function(row) { openAtRow(activeTab, row); }, save: downloadBlob
     });
+  }
+
+  // ── Parquet ────────────────────────────────────────────────────
+  // parquet.js reads the footer, then whole row groups until about
+  // PQ_CELLS cells are loaded; the footer's figures cover the whole file.
+  var PQ_CELLS = 4000000;
+  function pqSource(file) {
+    return { size: file.size, read: function(at, len) { return file.slice(at, at + len).arrayBuffer().then(function(b) { return new Uint8Array(b); }); } };
+  }
+  function openParquet(file) {
+    updateLoadingOverlay("Reading the footer...", 20);
+    Parquet.open(pqSource(file)).then(function(pq) {
+      var f = { name: file.name, size: file.size, text: null, rawPreview: "", parsed: null, fileRef: file, pq: { reader: pq } };
+      var cols = Math.max(1, pq.leaves.length);
+      updateLoadingOverlay("Reading rows...", 50);
+      return setParquetRows(f, Math.max(1000, Math.floor(PQ_CELLS / cols))).then(function() { hideLoadingOverlay(); openTab(f, null); });
+    }).catch(function(e) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Could not read this Parquet file", String(e && e.message || e));
+      settled(e);
+    });
+  }
+  function setParquetRows(f, limit) {
+    var pq = f.pq.reader;
+    return Parquet.read(pq, { limit: limit }).then(function(got) {
+      var sum = Parquet.summary(pq), leafType = {};
+      pq.leaves.forEach(function(l, k) { leafType[l.name] = sum.types[k]; });
+      var types = got.leaves.map(function(l) {
+        var t = l.el.type, k = l.el.logical && l.el.logical.kind;
+        return !l.listed && (t === 1 || t === 2 || t === 4 || t === 5 || k === "DECIMAL" || k === "FLOAT16") && k !== "DATE" && k !== "TIME" && k !== "TIMESTAMP" ? "num" : "str";
+      });
+      // Numbers past 2^53 come as text; in a number column they stay text
+      var own = csvStatsOf(got.columns, types, got.rows), stats = Object.assign({}, sum.stats);
+      Object.keys(own).forEach(function(k) {
+        if (k === "Rows") { if (got.more) stats["Rows loaded"] = own[k]; }
+        else stats[k] = own[k];
+      });
+      var warnings = Object.keys(got.problems).map(function(name) {
+        return "Column " + name + " is " + got.problems[name] + (/^(a |the )/.test(got.problems[name]) ? ", which BioPeek does not show." : "-compressed, which this browser cannot decompress: its cells are left empty.");
+      });
+      f.pq.more = got.more;
+      f.truncated = got.more;
+      f.parsed = { format: "csv", label: "Parquet", columns: got.columns, colTypes: types, rows: got.rows, stats: stats, warnings: warnings, parseTime: "0.000" };
+      f.rawPreview = "Parquet schema (" + pq.rows.toLocaleString("en-US") + " rows in " + pq.groups.length.toLocaleString("en-US") + " row groups)\n\n" +
+        pq.leaves.map(function(l, k) { var n = sum.nulls[l.name]; return l.name + "\t" + sum.types[k] + (n ? "\t" + n.toLocaleString("en-US") + " empty" : "") + (l.unsupported ? "\t(not shown: " + l.unsupported + ")" : ""); }).join("\n") +
+        (Object.keys(pq.kv).length ? "\n\nKey-value metadata: " + Object.keys(pq.kv).join(", ") : "");
+    });
+  }
+  function parquetPartialCard(f) {
+    var pq = f.pq.reader, card = document.createElement("div"), msg = document.createElement("div"), label = document.createElement("div");
+    card.className = "vw-stat-card";
+    card.style.cssText = "border-color:var(--vw-amber);grid-column:1 / -1;";
+    label.className = "vw-stat-label";
+    label.style.color = "var(--vw-amber)";
+    label.textContent = "Partly loaded";
+    msg.style.cssText = "font-size:13px;color:var(--vw-text-dim);margin:6px 0";
+    msg.textContent = "The first " + f.parsed.rows.length.toLocaleString() + " of " + pq.rows.toLocaleString() + " rows are loaded. The figures marked whole file come from the file's footer; the rest cover the rows loaded.";
+    card.appendChild(label);
+    card.appendChild(msg);
+    if (pq.rows <= 3000000) {
+      var b = barButton("Load all " + pq.rows.toLocaleString() + " rows", "Read every row group into the table", function() {
+        showLoadingOverlay(f.name, f.size);
+        updateLoadingOverlay("Reading every row group...", 40);
+        setParquetRows(f, Infinity).then(function() { hideLoadingOverlay(); redrawBam(f); }, function(e) {
+          hideLoadingOverlay();
+          showFileError(f.name, "Could not read the rest of this file", String(e && e.message || e));
+        });
+      });
+      card.appendChild(b);
+    }
+    return card;
   }
 
   // ── Excel workbooks (.xlsx) ────────────────────────────────────
@@ -5458,7 +5534,9 @@
     // a preview keeps the card: the stats above then cover every record, but
     // the per-column table (count, unique, min, max, median, stdev) is only
     // here, so it stays, along with any table already computed.
-    if (f.bam && f.truncated) {
+    if (f.pq && f.truncated) {
+      container.appendChild(parquetPartialCard(f));
+    } else if (f.bam && f.truncated) {
       container.appendChild(bamPartialCard(f));
     } else if (f.truncated || f._loadedInFull) {
       var warn = document.createElement("div");
@@ -6600,9 +6678,11 @@
   // is loaded.
   var HEADER_FIGURES = { "Samples": 1, "Meta lines": 1, "Header lines": 1, "Columns": 1, "Comment lines": 1, "Entry": 1, "Method": 1,
     "Resolution": 1, "File size": 1, "Compressed size": 1, "Topology": 1, "Organism": 1 };
+  var FOOTER_FIGURES = { "Rows (whole file)": 1, "Row groups": 1, "Written by": 1, "Compression": 1, "Encodings": 1, "Column data": 1, "Columns with empty cells": 1 };
   function figureScope(f, key) {
     if (key === "Records loaded") return "";
     if (HEADER_FIGURES[key]) return "The whole file (from its header)";
+    if (f.pq && FOOTER_FIGURES[key]) return "The whole file (from its footer)";
     var b = f.bam, full = f._fullStats && f._fullStats.charts && f._fullStats.charts.cards;
     if (b && b.region) return "The region read through the index";
     if (b && b.counts && !b.counts.problem && /^(Alignments|Mapped|Unmapped|Map rate|Paired)$/.test(key)) return "The whole file: every read counted";
