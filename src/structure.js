@@ -126,12 +126,23 @@
         var cols = [];
         word = w.next();
         while (tag(word)) { cols.push(word.toLowerCase()); word = w.next(); }
-        var first = cols[0] || "", row = new Array(cols.length), i = 0;
-        var use = first.indexOf("_atom_site.") === 0 ? atomReader(cols, res, info) : WANTED.test(first) ? keep(cols) : null;
+        var first = cols[0] || "", row = new Array(cols.length), i = 0, values = 0;
+        var atoms = first.indexOf("_atom_site.") === 0;
+        var use = atoms ? atomReader(cols, res, info) : WANTED.test(first) ? keep(cols) : null;
         while (word !== null && cols.length && !tag(word) && !reserved(word)) {
           row[i++] = !w.quoted && (word === "." || word === "?") ? "" : word;
+          values++;
           if (i === cols.length) { if (use) use(row); i = 0; }
           word = w.next();
+        }
+        // Values that do not fill whole rows: a row is missing one (an empty
+        // value is written . or ?), so every row after it is read shifted.
+        if (i && (atoms || use)) {
+          var table = first.replace(/\..*$/, "");
+          (info.problems = info.problems || []).push("The " + (atoms ? "atom list" : "table") + " " + table + " has " + values.toLocaleString("en-US") +
+            " values for its " + cols.length + " columns, which do not fill whole rows: some rows are missing a value (an empty one is written . or ?), so the columns after it are shifted." +
+            (atoms ? " Fix the file to see its atoms as they are." : ""));
+          if (atoms) info.misaligned = true;
         }
       } else if (tag(word)) {
         var name = word.toLowerCase(), v = w.next();
@@ -223,7 +234,7 @@
     info.counts = counts;
     info.bRange = bAtoms ? [bMin, bMax] : null;
     info.anyIns = anyIns;
-    return { columns: columns, colTypes: types, rows: rows, label: info.format === "pdb" ? "PDB" : "mmCIF", stats: stats, structure: info };
+    return { columns: columns, colTypes: types, rows: rows, label: info.format === "pdb" ? "PDB" : "mmCIF", stats: stats, structure: info, warnings: (info.problems || []).slice() };
   }
 
   function parse(name, text) {
@@ -332,6 +343,12 @@
     }
     if (!info.atoms) {
       wrap.appendChild(el("div", "vw-3d-message", "This file has no atoms to draw."));
+      return view;
+    }
+    // 3Dmol reads the file itself and fails on shifted rows with a script
+    // error; the reason is in the file, so say that.
+    if (info.misaligned) {
+      wrap.appendChild(el("div", "vw-3d-message", "The 3D view is off for this file: its atom list does not line up, as some rows are missing a value. The warning for this file says which list; the table shows what could be read."));
       return view;
     }
 

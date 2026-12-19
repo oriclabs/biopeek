@@ -143,7 +143,8 @@
 
   // Stage 3: Post-parse validation — check if parsed result looks reasonable
   function validateParsed(result, name) {
-    var warnings = [];
+    // What the reader itself found wrong comes first.
+    var warnings = (result.warnings || []).slice();
 
     if (result.rows.length === 0) {
       warnings.push("No records parsed. The file may be empty or in an unexpected format.");

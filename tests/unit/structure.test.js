@@ -112,3 +112,43 @@ test("structures are known by their content", () => {
   assert.equal(core.detectFormat("x.txt", "data_set one\n1,2,3\n"), "txt");
   assert.equal(core.detectFormat("x.csv", "ATOM,b,c\n1,2,3\n"), "csv");
 });
+
+test("an atom list whose rows are missing a value says so, and has no 3D", () => {
+  const p = structure.parse("short.cif", `data_X
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM 1 N N ALA A 1 10.0 20.0 30.0
+ATOM 2 C CA ALA A 1 11.4 20.0 30.0
+ATOM 3 C C ALA A 1 11.8 21.4 30.0
+`);
+  assert.equal(p.structure.misaligned, true);
+  assert.equal(p.warnings.length, 1);
+  assert.match(p.warnings[0], /_atom_site has 30 values for its 11 columns, which do not fill whole rows/);
+});
+
+test("a well-formed file has no such warning", () => {
+  const p = structure.parse("ok.cif", `data_X
+loop_
+_atom_site.group_PDB
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM N ALA A 1 10.0 20.0 30.0
+`);
+  assert.equal(p.structure.misaligned, undefined);
+  assert.deepEqual(p.warnings, []);
+});
