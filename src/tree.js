@@ -288,16 +288,24 @@
     box.value = S.found || "";
     box.addEventListener("input", function() { S.found = box.value; draw(); });
     bar.appendChild(box);
-    btn("Save SVG", "Save the tree as SVG", function() {
+    // The tree on white, in print colours, as SVG or as a PNG
+    var treeCopy = function() {
       var svg = area.querySelector("svg");
-      if (!svg) return;
+      if (!svg) return null;
       var copy = svg.cloneNode(true);
       copy.setAttribute("xmlns", NS);
       var st = doc.createElementNS(NS, "style");
       st.textContent = "text{font-family:Helvetica,Arial,sans-serif;font-size:11px;fill:#222}.vw-tree-branches{stroke:#444;fill:none}.vw-tree-hit{stroke:#c2410c;fill:none;stroke-width:2.5}.vw-tree-support{fill:#666;font-size:9px}.vw-tree-found{fill:#c2410c;font-weight:bold}";
       copy.insertBefore(st, copy.firstChild);
-      o.save(new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml" }), (o.name || "tree").replace(/\.[^.]+$/, "") + ".svg");
-    });
+      return { text: new XMLSerializer().serializeToString(copy), w: Number(svg.getAttribute("width")) || svg.getBoundingClientRect().width, h: Number(svg.getAttribute("height")) || svg.getBoundingClientRect().height };
+    };
+    var base = function() { return (o.name || "tree").replace(/\.[^.]+$/, ""); };
+    var saveBtn = btn("Save \u25be", "Save the tree as SVG or as a PNG picture", function() {});
+    var Core = root.BioPeekCore;
+    if (Core) Core.saveMenu(saveBtn, [{ label: "SVG (to edit)", run: function() { var c = treeCopy(); if (c) o.save(new Blob([c.text], { type: "image/svg+xml" }), base() + ".svg"); } }].concat(Core.pngChoices(function(scale) {
+      var c = treeCopy();
+      if (c) Core.svgToPng(c.text, c.w, c.h, scale, "#ffffff", function(b) { if (b) o.save(b, base() + (scale > 2 ? "_large" : "") + ".png"); });
+    })));
     var status = el("div", "vw-tree-status");
     status.setAttribute("aria-live", "polite");
     wrap.appendChild(status);

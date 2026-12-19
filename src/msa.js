@@ -293,7 +293,8 @@
     goBox.type = "text"; goBox.placeholder = "Column or sequence name"; goBox.setAttribute("aria-label", "Go to a column or a sequence");
     goBox.addEventListener("keydown", function(e) { if (e.key === "Enter") goTo(goBox.value); });
     bar.appendChild(goBox);
-    btn("Save PNG", "Save what is in view as a picture", savePng);
+    var saveBtn = btn("Save \u25be", "Save what is in view as a picture", function() {});
+    if (root.BioPeekCore) root.BioPeekCore.saveMenu(saveBtn, root.BioPeekCore.pngChoices(savePng));
     btn("Logo SVG", "Save the sequence logo of the columns in view as SVG", saveLogo);
     var status = el("div", "vw-msa-status");
     status.setAttribute("aria-live", "polite");
@@ -361,13 +362,14 @@
     var raf = 0;
     function draw() { if (!raf) raf = root.requestAnimationFrame(function() { raf = 0; if (!dead) paint(canvas, view()); }); }
 
-    function paint(cv, V, forFile) {
-      dpr = root.devicePixelRatio || 1;
+    function paint(cv, V, forFile, scale) {
+      // a picture to save may be drawn larger than the screen's
+      var px = forFile && scale ? scale : (dpr = root.devicePixelRatio || 1);
       if (!forFile) { canvas.style.left = scroller.scrollLeft + "px"; canvas.style.top = scroller.scrollTop + "px"; canvas.style.width = V.w + "px"; canvas.style.height = V.h + "px"; }
-      cv.width = Math.round(V.w * dpr); cv.height = Math.round(V.h * dpr);
+      cv.width = Math.round(V.w * px); cv.height = Math.round(V.h * px);
       var g = cv.getContext("2d"), bg = v("bg", "#fff"), ink = v("text", "#222"), dim = v("text-dim", "#777"), line = v("border", "#ccc"), mono = v("mono", "monospace");
       var dark = doc.documentElement.classList.contains("dark");
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.setTransform(px, 0, 0, px, 0, 0);
       g.fillStyle = bg; g.fillRect(0, 0, V.w, V.h);
       var letters = V.cw >= 8, scheme = SCHEMES[S.scheme];
       // Sequences
@@ -500,10 +502,10 @@
       e.preventDefault();
     });
 
-    function savePng() {
+    function savePng(scale) {
       var cv = doc.createElement("canvas"), V = view();
-      paint(cv, V, true);
-      cv.toBlob(function(b) { o.save(b, (o.name || "alignment").replace(/\.[^.]+$/, "") + "_" + (V.c0 + 1) + "-" + V.c1 + ".png"); });
+      paint(cv, V, true, scale);
+      cv.toBlob(function(b) { o.save(b, (o.name || "alignment").replace(/\.[^.]+$/, "") + "_" + (V.c0 + 1) + "-" + V.c1 + (scale > 2 ? "_large" : "") + ".png"); });
     }
     function saveLogo() {
       var V = view(), c0 = V.c0, c1 = V.c1, w = 16, h = 80, pal = a.alphabet === "nucleotide" ? LOGO_NT : LOGO_AA, out = [];

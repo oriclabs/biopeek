@@ -249,7 +249,7 @@
   // xTicks: [[x, text]] (in place of numbers), name(point) -> text for the
   // hover, pick(point) for a click }. Returns the canvas.
   function draw(spec, width, height) {
-    var doc = root.document, canvas = doc.createElement("canvas"), dpr = root.devicePixelRatio || 1;
+    var doc = root.document, canvas = doc.createElement("canvas"), dpr = spec.dpr || root.devicePixelRatio || 1;
     var w = width || 560, h = height || 320, pad = { left: 56, right: 14, top: 14, bottom: 42 };
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);

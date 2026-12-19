@@ -323,7 +323,8 @@
           <li><strong>Correlation</strong> of the numeric columns (up to 40), Pearson or Spearman, each pair over the rows where both have a value, as pandas works it out. Point at a square for its value and how many rows it came from.</li>
           <li><strong>Clustered heatmap</strong>: rows with a value in every numeric column (the 1,000 that vary most, when there are more), optionally log2(x + 1) first, scaled to z-scores by column or by row, and clustered both ways by Euclidean distance, complete or average linkage, in the order seaborn's <code>clustermap</code> draws. Counts start with log2 and, for six columns or more of one kind, scaling by row. Click a row to open it.</li>
         </ul>
-        These cover up to 200,000 of the rows loaded, spread evenly. Every chart can be saved as a PNG. Export as JSON, TSV, or clipboard.</li>
+        These cover up to 200,000 of the rows loaded, spread evenly. Each chart's <strong>Save</strong> menu gives a PNG, a PNG twice as large for print, and SVG to edit (charts drawn on a canvas, such as the volcano plot, Tracks and the alignment, are drawn again at the larger size; they have no SVG). Export the figures as JSON, TSV, or to the clipboard.</li>
+      <li><strong>Save report</strong> (in Stats) &mdash; one HTML page for a lab notebook or a supplement: the file's name, size and SHA-256, every figure with what it means and the tools it agrees with, the charts as drawn (in light colours), the column table, and how much of the file they cover. It holds no records, and no script; it opens in any browser and prints.</li>
       <li><strong>Raw</strong> (<span class="kbd">3</span>) &mdash; Line-numbered text view with search highlighting</li>
       <li><strong>BioLang</strong> (<span class="kbd">4</span>) &mdash; WASM-powered console with file pre-loaded as a <code>data</code> Table variable</li>
       <li><strong>Tracks</strong> (<span class="kbd">5</span>), <strong>3D</strong> (<span class="kbd">6</span>), <strong>Scatter</strong> (<span class="kbd">7</span>) <strong>Trace</strong> (<span class="kbd">8</span>) and <strong>Align</strong> (<span class="kbd">0</span>) appear when the open file has positions, a structure, two columns of numbers, a Sanger trace or an alignment; <strong>Compare</strong> (<span class="kbd">9</span>) when two files or more are open. Each has its own part of this page, above.</li>
@@ -667,7 +668,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
         <tr><td><span class="kbd">F11</span></td><td>Fullscreen</td></tr>
         <tr class="cat-row"><td colspan="2">Search &amp; Filter</td></tr>
         <tr><td><span class="kbd">/</span></td><td>Focus search box</td></tr>
-        <tr><td><span class="kbd">Ctrl+K</span></td><td>Focus search box</td></tr>
+        <tr><td><span class="kbd">Ctrl+K</span></td><td>Commands: every action shown, by name. Type to narrow the list; the first entry searches the table for what you typed</td></tr>
         <tr><td><span class="kbd">Ctrl+Shift+F</span></td><td>Find column by name</td></tr>
         <tr><td><span class="kbd">Ctrl+Shift+G</span></td><td>Genomic coordinate navigation (chr1:12345)</td></tr>
         <tr><td><span class="kbd">Ctrl+E</span></td><td>Export current view</td></tr>

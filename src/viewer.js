@@ -5653,6 +5653,113 @@
     return stats;
   }
 
+  // ── Stats report: one HTML file with the figures and charts, no rows ──
+  // For a lab notebook or a supplement: the file's name, size and SHA-256,
+  // what each figure means and which tools it agrees with, the charts as
+  // drawn (in light colours), and what part of the file they cover.
+  function hashFile(f, progress) {
+    var src = f.fileRef;
+    if (!src || typeof src.slice !== "function") return Promise.resolve(null);
+    var h = core.sha256(), size = src.size, at = 0, piece = 8 * 1024 * 1024;
+    var step = function() {
+      if (at >= size) return Promise.resolve(h.hex());
+      return src.slice(at, at + piece).arrayBuffer().then(function(b) {
+        h.update(new Uint8Array(b));
+        at += b.byteLength;
+        if (progress) progress(at / size);
+        return step();
+      });
+    };
+    return step();
+  }
+
+  function statsReportHtml(f, sha, container) {
+    var esc = escapeHtml, stats = shownStats(f), fmt = f.bam ? "bam" : f.parsed.structure ? "structure" : f.parsed.format;
+    var when = new Date(), version = productVersion();
+    var scope = f._paged ? "The figures cover one page of the file, records " + (f._paged.start + 1).toLocaleString() + " to " + (f._paged.start + f.parsed.rows.length).toLocaleString() + "."
+      : f.truncated && !f._loadedInFull ? "Part of the file was read: the figures and charts cover the first " + f.parsed.rows.length.toLocaleString() + " records" + (f._fullStats ? ", except those marked as covering the whole file" : "") + "."
+      : "The whole file was read.";
+    var meta = [
+      ["File", esc(f.name)],
+      ["Size", esc(formatBytes(f.size)) + " (" + Number(f.size || 0).toLocaleString("en-US") + " bytes)"],
+      ["SHA-256", sha ? "<code>" + sha + "</code>" : "Not worked out: BioPeek did not have the file itself (it came from a link or an accession)"],
+      ["Format", esc(f.parsed.label || String(f.parsed.format || "").toUpperCase())],
+      ["Records read", esc(f.parsed.rows.length.toLocaleString("en-US"))],
+      ["Covers", esc(scope)],
+      ["Made", esc(when.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC"))],
+      ["By", "BioPeek " + esc(version) + " (" + esc(location.protocol === "chrome-extension:" || location.protocol === "moz-extension:" ? "browser extension" : "web app") + ")"]
+    ];
+    var figures = Object.keys(stats).map(function(k) {
+      var about = Metrics && Metrics.about(fmt, k);
+      return '<div><dt>' + esc(k) + '</dt><dd>' + esc(String(stats[k])) + '</dd>' +
+        (about ? '<p>' + esc(about.what) + (about.checked.length ? ' <span class="ok">Agrees with ' + esc(about.checked.join("; ")) + '.</span>' : '') + '</p>' : '') + '</div>';
+    }).join("");
+    // Charts in light colours: the page's own, for as long as they are copied
+    var root = document.documentElement, dark = root.classList.contains("dark"), charts = [], table = "";
+    if (dark) root.classList.remove("dark");
+    try {
+      container.querySelectorAll(".vw-stat-card").forEach(function(card) {
+        var label = card.querySelector(".vw-stat-label"), title = label ? label.textContent.trim() : "";
+        var svg = card.querySelector(":scope > svg"), canvas = card.querySelector(":scope > canvas");
+        var about = Metrics && Metrics.aboutChart(title), note = about ? '<p>' + esc(about.what) + '</p>' : "";
+        if (svg) {
+          var copy = svg.cloneNode(true);
+          inlineChartColors(svg, copy);
+          copy.setAttribute("xmlns", SVG_NS);
+          copy.setAttribute("style", "max-width:100%;height:auto");
+          // the page's click areas and their hints have no use on paper
+          copy.querySelectorAll('rect[fill="transparent"]').forEach(function(m) { m.remove(); });
+          copy.querySelectorAll("[tabindex],[role=button]").forEach(function(m) { m.removeAttribute("tabindex"); if (m.getAttribute("role") === "button") m.removeAttribute("role"); });
+          charts.push('<figure><figcaption>' + esc(title) + '</figcaption>' + new XMLSerializer().serializeToString(copy) + note + '</figure>');
+        } else if (canvas) {
+          var image = card._plot ? card._plot(2) : canvas;
+          charts.push('<figure><figcaption>' + esc(title) + '</figcaption><img alt="' + esc(title) + '" src="' + image.toDataURL("image/png") + '" width="' + (parseFloat(canvas.style.maxWidth) || canvas.width) + '">' + note + '</figure>');
+        }
+      });
+      var columns = container.querySelector(".vw-column-stats table, #vw-fullstats-results table");
+      if (columns) {
+        var t = columns.cloneNode(true);
+        t.querySelectorAll("[style]").forEach(function(x) { x.removeAttribute("style"); });
+        t.removeAttribute("style");
+        var head = columns.parentNode.firstChild;
+        table = '<h2>Columns</h2>' + (head && head !== columns ? '<p>' + esc(head.textContent) + '</p>' : '') + t.outerHTML;
+      }
+    } finally {
+      if (dark) root.classList.add("dark");
+    }
+    return '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+      '<meta name="generator" content="BioPeek ' + esc(version) + '">\n<title>' + esc(f.name) + ' \u2014 BioPeek report</title>\n<style>\n' +
+      'body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1f2328;background:#fff;max-width:1040px;margin:24px auto;padding:0 16px}\n' +
+      'h1{font-size:22px;margin:0 0 12px;word-break:break-all}h2{font-size:17px;margin:28px 0 10px;border-bottom:1px solid #d0d7de;padding-bottom:4px}\n' +
+      'table{border-collapse:collapse}td,th{padding:4px 10px;text-align:left;vertical-align:top;border-bottom:1px solid #eaeef2}th{color:#57606a;font-weight:600}\n' +
+      '.meta td:first-child{color:#57606a;white-space:nowrap}code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}\n' +
+      'dl.fig{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin:0}dl.fig div{border:1px solid #d0d7de;border-radius:6px;padding:8px 10px}\n' +
+      'dt{font-size:12px;color:#57606a}dd{margin:2px 0 0;font-size:17px;font-weight:600;word-break:break-word}dl.fig p,figure p{font-size:12px;color:#57606a;margin:6px 0 0}.ok{color:#1a7f37}\n' +
+      'figure{margin:0 0 16px;border:1px solid #d0d7de;border-radius:6px;padding:10px;break-inside:avoid}figcaption{font-weight:600;margin-bottom:6px}img{max-width:100%;height:auto}\n' +
+      'footer{margin-top:28px;font-size:12px;color:#57606a}@media print{body{margin:0}figure,dl.fig div{break-inside:avoid}}\n</style>\n</head>\n<body>\n' +
+      '<h1>' + esc(f.name) + '</h1>\n<table class="meta">' + meta.map(function(m) { return '<tr><td>' + m[0] + '</td><td>' + m[1] + '</td></tr>'; }).join("") + '</table>\n' +
+      (figures ? '<h2>Figures</h2>\n<dl class="fig">' + figures + '</dl>\n' : '') +
+      (charts.length ? '<h2>Charts</h2>\n' + charts.join("\n") + '\n' : '') + table +
+      '\n<footer>Made with BioPeek (https://peek.biolang.dev), which read the file in the browser. This report holds the file\u2019s figures and charts, not its records.</footer>\n</body>\n</html>\n';
+  }
+
+  function saveStatsReport(f, btn) {
+    var container = contentEl.querySelector(".vw-stats");
+    if (!container) return;
+    var label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Working\u2026";
+    hashFile(f, function(p) { btn.textContent = "SHA-256 " + Math.round(p * 100) + "%"; }).then(function(sha) {
+      var html = statsReportHtml(f, sha, container);
+      downloadBlob(new Blob([html], { type: "text/html" }), f.name.replace(/\.(gz|bgz|zst)$/i, "").replace(/\.[^.]+$/, "") + "_report.html");
+    }).catch(function(e) {
+      showToast("The report could not be made: " + (e && e.message || e));
+    }).then(function() {
+      btn.disabled = false;
+      btn.textContent = label;
+    });
+  }
+
   function downloadStats(f, format) {
     var stats = shownStats(f);
     var text = getStatsText(stats, format);
@@ -5803,6 +5910,12 @@
     var btnCopy = document.createElement("button");
     btnCopy.className = "vw-stats-btn"; btnCopy.textContent = "Copy";
     btnCopy.addEventListener("click", function() { copyStats(f, btnCopy); });
+    var btnReport = document.createElement("button");
+    btnReport.className = "vw-stats-btn";
+    btnReport.textContent = "Save report";
+    btnReport.title = "One HTML page with the file's SHA-256, these figures and charts, and what they cover; no records";
+    btnReport.addEventListener("click", function() { saveStatsReport(f, btnReport); });
+    bar.appendChild(btnReport);
     bar.appendChild(btnJson);
     bar.appendChild(btnTsv);
     bar.appendChild(btnCopy);
@@ -7017,15 +7130,17 @@
       svgNode.style.margin = "0 auto";
     }
     card.appendChild(svgNode);
-    // Individual chart save button
+    // Save: PNG at twice or four times the size, or SVG to edit
     var saveBtn = document.createElement("button");
+    saveBtn.type = "button";
     saveBtn.className = "vw-chart-save";
-    saveBtn.textContent = "Save PNG";
-    saveBtn.title = "Save this chart as PNG image";
-    saveBtn.addEventListener("click", function() {
+    saveBtn.textContent = "Save \u25be";
+    saveBtn.title = "Save this chart as a PNG picture or as SVG";
+    var chartName = title.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "").toLowerCase();
+    core.saveMenu(saveBtn, function() {
       var svg = card.querySelector("svg");
-      if (!svg) return;
-      saveSingleChartPng(svg, title.replace(/[^a-zA-Z0-9]+/g, "_").toLowerCase());
+      if (!svg) return [];
+      return core.pngChoices(function(scale) { saveSingleChartPng(svg, chartName, scale); }).concat([{ label: "SVG (to edit)", run: function() { saveChartSvg(svg, chartName); } }]);
     });
     card.appendChild(saveBtn);
     if (pick) pickable(svgNode, title, pick);
@@ -7090,36 +7205,38 @@
       var v = Plots.volcano(src, o);
       var labels = Plots.topRows(v.points, 10).map(function(d) { return { x: d.x, y: d.y, text: String(src.name(d.i) || "") }; });
       var pLabel = cols.adjusted ? "adjusted p" : "p";
-      addCanvasCard(container, "Volcano Plot" + scopeNote, Plots.draw({
+      addCanvasCard(container, "Volcano Plot" + scopeNote, {
         points: v.points, xLabel: "log2 fold change (" + columns[cols.lfc] + ")", yLabel: "\u2212log10 " + pLabel + " (" + columns[cols.p] + ")", yFromZero: true,
         hlines: [[-Math.log10(o.alpha), pLabel + " = " + o.alpha]], vlines: o.lfc > 0 ? [[-o.lfc], [o.lfc]] : [], labels: labels, name: name, pick: pick,
         summary: "Volcano plot: " + v.counts.up + " up, " + v.counts.down + " down, " + v.counts.ns + " not significant"
-      }, w, 340), [["Up", v.counts.up], ["Down", v.counts.down], ["Not significant", v.counts.ns], ["Left out (NA)", v.counts.missing]]);
+      }, w, 340, [["Up", v.counts.up], ["Down", v.counts.down], ["Not significant", v.counts.ns], ["Left out (NA)", v.counts.missing]]);
       if (cols.mean >= 0) {
         var m = Plots.ma(src, cols.meanLog, { alpha: o.alpha });
-        addCanvasCard(container, "MA Plot" + scopeNote, Plots.draw({
+        addCanvasCard(container, "MA Plot" + scopeNote, {
           points: m.points, xLabel: (cols.meanLog ? "" : "log10 ") + columns[cols.mean], yLabel: "log2 fold change", hlines: [[0, ""]], name: name, pick: pick,
           summary: "MA plot of " + m.points.length + " genes"
-        }, w, 300), [["Significant up", m.counts.up], ["Significant down", m.counts.down], ["Left out", m.counts.missing]]);
+        }, w, 300, [["Significant up", m.counts.up], ["Significant down", m.counts.down], ["Left out", m.counts.missing]]);
       }
     } else {
       var man = Plots.manhattan(src);
-      addCanvasCard(container, "Manhattan Plot" + scopeNote, Plots.draw({
+      addCanvasCard(container, "Manhattan Plot" + scopeNote, {
         points: man.points, xLabel: "Chromosome", yLabel: "\u2212log10 p", yFromZero: true, xMin: 0,
         xTicks: man.chroms.map(function(c) { return [(c.start + c.end) / 2, c.name.replace(/^chr/i, "")]; }),
         hlines: [[-Math.log10(5e-8), "5\u00d710\u207b\u2078"], [5, "10\u207b\u2075"]], name: name, pick: pick,
         summary: "Manhattan plot: " + man.genomeWide + " variants below 5e-8"
-      }, w, 320), [["p < 5\u00d710\u207b\u2078", man.genomeWide], ["p < 10\u207b\u2075", man.suggestive], ["Left out", man.missing]]);
+      }, w, 320, [["p < 5\u00d710\u207b\u2078", man.genomeWide], ["p < 10\u207b\u2075", man.suggestive], ["Left out", man.missing]]);
       var q = Plots.qq(src);
-      addCanvasCard(container, "QQ Plot" + scopeNote, Plots.draw({
+      addCanvasCard(container, "QQ Plot" + scopeNote, {
         points: q.points.map(function(d) { return { x: d.x, y: d.y, group: "one" }; }), xLabel: "Expected \u2212log10 p", yLabel: "Observed \u2212log10 p",
         yFromZero: true, xMin: 0, diagonal: true, summary: "QQ plot, lambda " + q.lambda.toFixed(3)
-      }, Math.min(w, 380), 320), [["\u03bb (genomic inflation)", Number.isFinite(q.lambda) ? q.lambda.toFixed(3) : "N/A"], ["p-values", q.n]]);
+      }, Math.min(w, 380), 320, [["\u03bb (genomic inflation)", Number.isFinite(q.lambda) ? q.lambda.toFixed(3) : "N/A"], ["p-values", q.n]]);
     }
   }
 
   // A canvas plot in a card, with its figures under it and a Save PNG
-  function addCanvasCard(container, title, canvas, figures) {
+  function addCanvasCard(container, title, spec, width, height, figures) {
+    var canvas = Plots.draw(spec, width, height);
+    var redraw = function(scale) { return Plots.draw(Object.assign({}, spec, { dpr: scale }), width, height); };
     var card = document.createElement("div");
     card.className = "vw-stat-card";
     card.style.gridColumn = "span 3";
@@ -7139,11 +7256,17 @@
     });
     card.appendChild(list);
     var save = document.createElement("button");
+    save.type = "button";
     save.className = "vw-chart-save";
-    save.textContent = "Save PNG";
-    save.addEventListener("click", function() {
-      canvas.toBlob(function(b) { if (b) downloadBlob(b, title.replace(/\s*\(.*$/, "").replace(/[^a-zA-Z0-9]+/g, "_").toLowerCase() + ".png"); });
-    });
+    save.textContent = "Save \u25be";
+    save.title = "Save this plot as a PNG picture";
+    // drawn again at the size asked for
+    card._plot = redraw;
+    core.saveMenu(save, core.pngChoices(function(scale) {
+      redraw(scale).toBlob(function(b) {
+        if (b) downloadBlob(b, title.replace(/\s*\(.*$/, "").replace(/[^a-zA-Z0-9]+/g, "_").toLowerCase() + (scale > 2 ? "_large" : "") + ".png");
+      });
+    }));
     card.appendChild(save);
     addAbout(card, Metrics && Metrics.aboutChart(title), (/\(([^()]*)\)\s*$/.exec(title) || [0, "The records loaded"])[1], true);
     container.appendChild(card);
@@ -7269,21 +7392,46 @@
   // Chart labels are coloured by the theme (fill: var(--vw-text...)); a saved
   // image has no stylesheet, so copy each label's colour as it is drawn now,
   // and paint the theme's background behind the chart.
+  // A chart's copy, saved on its own, has none of the page's CSS: colours and
+  // fonts given as the theme's variables are written in as they are now
   function inlineChartColors(original, clone) {
-    var src = original.querySelectorAll("text, tspan"), dst = clone.querySelectorAll("text, tspan");
+    var src = original.querySelectorAll("*"), dst = clone.querySelectorAll("*");
     for (var i = 0; i < src.length && i < dst.length; i++) {
-      dst[i].setAttribute("fill", getComputedStyle(src[i]).fill);
-      dst[i].removeAttribute("style");
+      var s = src[i], d = dst[i], cs = null, style = d.getAttribute("style") || "";
+      var text = s.tagName === "text" || s.tagName === "tspan";
+      ["fill", "stroke", "font-family"].forEach(function(a) {
+        var v = d.getAttribute(a);
+        if ((v && v.indexOf("var(") !== -1) || style.indexOf(a + ":") !== -1 && /var\(/.test(style) || (text && a === "fill")) {
+          cs = cs || getComputedStyle(s);
+          d.setAttribute(a, a === "font-family" ? cs.fontFamily : cs.getPropertyValue(a));
+        }
+      });
+      if (style.indexOf("var(") !== -1) {
+        style = style.replace(/(^|;)\s*[a-z-]+\s*:\s*[^;]*var\([^;]*/g, "$1").replace(/^;+|;+$/g, "").trim();
+        if (style) d.setAttribute("style", style); else d.removeAttribute("style");
+      }
     }
+  }
+  function saveChartSvg(svg, filename) {
+    var clone = svg.cloneNode(true);
+    inlineChartColors(svg, clone);
+    clone.setAttribute("xmlns", SVG_NS);
+    clone.removeAttribute("style");
+    var bg = document.createElementNS(SVG_NS, "rect");
+    bg.setAttribute("width", "100%");
+    bg.setAttribute("height", "100%");
+    bg.setAttribute("fill", chartBackground());
+    clone.insertBefore(bg, clone.firstChild);
+    downloadBlob(new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }), filename + ".svg");
   }
   function chartBackground() {
     return getComputedStyle(document.documentElement).getPropertyValue("--vw-panel").trim() || "#ffffff";
   }
 
-  function saveSingleChartPng(svg, filename) {
+  function saveSingleChartPng(svg, filename, scale) {
     var w = parseInt(svg.getAttribute("width")) || svg.getBoundingClientRect().width || 500;
     var h = parseInt(svg.getAttribute("height")) || svg.getBoundingClientRect().height || 200;
-    var scale = 2;
+    scale = scale || 2;
     var canvas = document.createElement("canvas");
     canvas.width = w * scale;
     canvas.height = h * scale;
@@ -7302,7 +7450,7 @@
       URL.revokeObjectURL(url);
       var a = document.createElement("a");
       a.href = canvas.toDataURL("image/png");
-      a.download = filename + ".png";
+      a.download = filename + (scale > 2 ? "_large" : "") + ".png";
       a.click();
     };
     img.src = url;
@@ -11423,14 +11571,152 @@
     }, 350);
   });
 
-  // Global Ctrl+K — Quick search (focus the search input)
+  // ── Command palette (Ctrl+K) ──────────────────────────────────
+  // What the toolbar offers now, by name, gathered when it opens from the
+  // buttons shown, so it never offers what this file cannot do. What is
+  // typed searches the table first.
+  function paletteCommands(query) {
+    var list = [], seen = {};
+    var add = function(label, hint, run) {
+      if (!label || seen[label]) return;
+      seen[label] = true;
+      list.push({ label: label, hint: hint || "", run: run });
+    };
+    var plain = function(b) {
+      var c = b.cloneNode(true);
+      c.querySelectorAll(".vw-vi-icon, .vw-vi-check, svg").forEach(function(x) { x.remove(); });
+      return (c.textContent || "").replace(/[\u25be\u25bc]/g, "").replace(/[\u2190-\u2bff]|[\ud83c-\udbff][\udc00-\udfff]/g, "").replace(/\s+/g, " ").trim();
+    };
+    var on = function(b) { return b && b.style.display !== "none" && !b.hidden && !b.disabled; };
+    var f = files[activeTab], search = document.getElementById("vw-search");
+    if (f && search && on(search)) {
+      add(query ? "Search the table for \u201c" + query + "\u201d" : "Search the table", "Ctrl+K, then type", function() {
+        if (currentView !== "table") { applyView("table"); renderView(); }
+        // On a phone the search box waits behind Find
+        var findBtn = document.getElementById("vw-find-btn");
+        if (search.offsetParent === null && findBtn && findBtn.offsetParent) findBtn.click();
+        search.focus();
+        if (query) { search.value = query; search.dispatchEvent(new Event("input", { bubbles: true })); }
+      });
+    }
+    if (f) {
+      document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { if (on(b)) add("Show " + plain(b), b.title, function() { b.click(); }); });
+      ["vw-biolang-btn", "vw-split-toggle", "vw-ncbi-toolbar-btn", "vw-browser-btn", "vw-diff-btn", "vw-merge-btn", "vw-screenshot-btn", "vw-share-btn"].forEach(function(id) {
+        var b = document.getElementById(id);
+        if (on(b)) add(b.title && b.title.length < 60 ? b.title : plain(b), b.title && b.title.length < 60 ? plain(b) || b.getAttribute("aria-label") : b.title, function() { b.click(); });
+      });
+      document.querySelectorAll("#vw-view-menu .vw-view-item").forEach(function(b) {
+        if (on(b) && plain(b)) add("Display: " + plain(b), b.title, function() { b.click(); });
+      });
+      var formats = [["csv", "CSV"], ["tsv", "TSV"]];
+      if (["bed", "vcf", "sam"].indexOf(f.parsed.format) !== -1) formats.push([f.parsed.format, f.parsed.format.toUpperCase()]);
+      formats.forEach(function(x) { add("Export as " + x[1], "The rows shown, with the table's filters", function() { exportData(x[0]); }); });
+      add("Close this tab", f.name, function() { closeTab(activeTab); });
+      if (files.filter(Boolean).length > 1) {
+        add("Next tab", "", function() { cycleTab(1); });
+        add("Previous tab", "", function() { cycleTab(-1); });
+      }
+    }
+    add("Open files\u2026", "From this computer", function() { var input = document.getElementById("vw-file-input"); if (input) input.click(); });
+    var theme = document.getElementById("vw-theme-toggle");
+    if (theme) add("Switch theme", "Light or dark", function() { theme.click(); });
+    add("Keyboard shortcuts", "?", showHelpOverlay);
+    add("User guide", "Opens in a new tab", function() { window.open(guideUrl(), "_blank", "noopener"); });
+    // Words typed narrow the list (the search entry stays first)
+    var words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return list;
+    var first = list.length && /^Search the table/.test(list[0].label) ? [list.shift()] : [];
+    return first.concat(list.map(function(c) {
+      var l = c.label.toLowerCase(), h = c.hint.toLowerCase(), score = 0;
+      for (var i = 0; i < words.length; i++) {
+        var w = words[i], at = l.indexOf(w);
+        if (at === 0 || l.indexOf(" " + w) !== -1) score += 3; else if (at !== -1) score += 2; else if (h.indexOf(w) !== -1) score += 1; else return null;
+      }
+      return { c: c, score: score };
+    }).filter(Boolean).sort(function(a, b) { return b.score - a.score; }).map(function(x) { return x.c; }));
+  }
+  function cycleTab(step) {
+    var open = [];
+    files.forEach(function(x, i) { if (x) open.push(i); });
+    var k = open.indexOf(activeTab);
+    if (open.length > 1) switchTab(open[(k + step + open.length) % open.length]);
+  }
+  function openPalette() {
+    var old = document.querySelector(".vw-palette");
+    if (old) { old.close(); return; }
+    var d = document.createElement("dialog");
+    d.className = "vw-palette";
+    d.setAttribute("aria-label", "Commands");
+    var input = document.createElement("input");
+    input.type = "text";
+    input.className = "vw-palette-input";
+    input.placeholder = files[activeTab] ? "Search the table, or type a command" : "Type a command";
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-expanded", "true");
+    input.setAttribute("aria-controls", "vw-palette-list");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-label", "Search the table, or type a command");
+    var ul = document.createElement("ul");
+    ul.id = "vw-palette-list";
+    ul.className = "vw-palette-list";
+    ul.setAttribute("role", "listbox");
+    ul.setAttribute("aria-label", "Commands");
+    d.appendChild(input);
+    d.appendChild(ul);
+    var shown = [], at = 0;
+    var mark = function(k) {
+      at = k;
+      Array.prototype.forEach.call(ul.children, function(li, i) { li.setAttribute("aria-selected", i === k ? "true" : "false"); });
+      var li = ul.children[k];
+      if (li && k >= 0) { input.setAttribute("aria-activedescendant", li.id); li.scrollIntoView({ block: "nearest" }); } else input.removeAttribute("aria-activedescendant");
+    };
+    var run = function(k) {
+      var c = shown[k];
+      if (!c) return;
+      d.close();
+      c.run();
+    };
+    var fill = function() {
+      shown = paletteCommands(input.value.trim());
+      ul.textContent = "";
+      shown.forEach(function(c, i) {
+        var li = document.createElement("li");
+        li.id = "vw-palette-" + i;
+        li.setAttribute("role", "option");
+        var name = document.createElement("span");
+        name.className = "vw-palette-name";
+        name.textContent = c.label;
+        li.appendChild(name);
+        if (c.hint) { var h = document.createElement("span"); h.className = "vw-palette-hint"; h.textContent = c.hint; li.appendChild(h); }
+        li.addEventListener("mousedown", function(e) { e.preventDefault(); });
+        li.addEventListener("click", function() { run(i); });
+        ul.appendChild(li);
+      });
+      if (!shown.length) { var none = document.createElement("li"); none.className = "vw-palette-none"; none.textContent = "No command has those words"; ul.appendChild(none); }
+      mark(shown.length ? 0 : -1);
+    };
+    input.addEventListener("input", fill);
+    input.addEventListener("keydown", function(e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (shown.length) mark((at + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length); }
+      else if (e.key === "PageUp") { e.preventDefault(); if (shown.length) mark(0); }
+      else if (e.key === "PageDown") { e.preventDefault(); if (shown.length) mark(shown.length - 1); }
+      else if (e.key === "Enter") { e.preventDefault(); run(at); }
+    });
+    d.addEventListener("click", function(e) { if (e.target === d) d.close(); });
+    d.addEventListener("close", function() { d.remove(); });
+    document.body.appendChild(d);
+    fill();
+    d.showModal();
+    input.focus();
+  }
+
+  // Global Ctrl+K — the command palette (its first entry searches)
   // Global Ctrl+Shift+G — Jump to coordinate (focus the coordinate input)
   // Global Ctrl+E — Export current view
   document.addEventListener("keydown", function(e) {
-    if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+    if ((e.ctrlKey || e.metaKey) && e.key === "k" && !e.shiftKey && !e.altKey) {
       e.preventDefault();
-      var searchInput = document.getElementById("vw-search");
-      if (searchInput) searchInput.focus();
+      openPalette();
     }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "G") {
       e.preventDefault();
@@ -12307,7 +12593,7 @@
       '<tr><td>Ctrl+T</td><td>Toggle transpose view</td></tr>' +
       '<tr><td>s</td><td>Show/hide the summary beside the table</td></tr>' +
       '<tr><td>Ctrl+Shift+F</td><td>Find column by name</td></tr>' +
-      '<tr><td>Ctrl+K</td><td>Focus search</td></tr>' +
+      '<tr><td>Ctrl+K</td><td>Commands, and search</td></tr>' +
       '<tr><td>Ctrl+Shift+G</td><td>Jump to coordinate</td></tr>' +
       '<tr><td>Ctrl+E</td><td>Export menu</td></tr>' +
       '<tr><td>Ctrl+Z</td><td>Undo last action</td></tr>' +
@@ -14832,8 +15118,7 @@
       if (isOpen("more") && !actions.contains(e.target)) open("more", false);
     });
     document.addEventListener("keydown", function(e) {
-      // Ctrl+K and Ctrl+E reach the search box and Export, so show them first
-      if ((e.ctrlKey || e.metaKey) && find.offsetParent && e.key === "k" && !isOpen("find")) open("find", true);
+      // Ctrl+E reaches Export, so show it first (Ctrl+K opens the commands)
       if ((e.ctrlKey || e.metaKey) && more.offsetParent && e.key === "e") open("more", true);
       if (e.key !== "Escape" || !isOpen("more")) return;
       e.stopPropagation();

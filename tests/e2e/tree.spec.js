@@ -17,7 +17,7 @@ test('a Newick tree: a row per node, its figures, and the Tree view', async ({ p
   await open(page, NWK);
   await expect(page.locator('.vw-table tbody tr')).toHaveCount(8);
   await page.locator('#vw-view-stats').click();
-  await expect(page.getByText('Support values')).toBeVisible();
+  await expect(page.getByText('Support values', { exact: true })).toBeVisible();
   await page.locator('#vw-view-tree').click();
   await expect(page.locator('.vw-tree-area svg .vw-tree-label')).toHaveCount(5);
   await expect(page.locator('.vw-tree-status')).toContainText('5 tips');

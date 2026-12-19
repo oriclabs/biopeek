@@ -109,7 +109,8 @@ test('signal, the picture, and files with no positions', async ({ page }) => {
   const rows = Array.from({ length: 40 }, (_, i) => `chr1\t${i * 10}\t${i * 10 + 10}\t${i - 20}`).join('\n');
   await openAll(page, [text('s.bedgraph', rows + '\n')]);
   await expect(info(page, 's.bedgraph')).toContainText('40 intervals, -20 to 19');
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save the tracks as a picture' }).click()]);
+  await page.getByRole('button', { name: 'Save the tracks as a picture' }).click();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'PNG', exact: true }).click()]);
   expect(download.suggestedFilename()).toMatch(/^chr1.*\.png$/);
   expect(fs.readFileSync(await download.path()).subarray(1, 4).toString()).toBe('PNG');
   await loadFixture(page, 'sample.csv');

@@ -349,7 +349,8 @@
     bar.appendChild(downLabel);
     button("Select what is in view", "Select the points shown now, without the mouse", function() { var v = dataView(); select(inBox(P, v[0], v[1], Math.min(v[2], v[3]), Math.max(v[2], v[3]))); });
     button("Reset view", "Show every point", function() { S.view = null; redraw(); });
-    button("Save PNG", "Save the plot, with its axes and legend, as a picture", savePng);
+    var saveBtn = button("Save \u25be", "Save the plot, with its axes and legend, as a picture", function() {});
+    if (root.BioPeekCore) root.BioPeekCore.saveMenu(saveBtn, root.BioPeekCore.pngChoices(savePng));
     // On a phone everything after the columns waits behind Options
     Array.from(bar.children).slice(Array.from(bar.children).indexOf(modes.move)).forEach(function(c) { c.classList.add("vw-extra"); });
     var options = el("button", "vw-tbtn vw-phone-btn", "Options");
@@ -692,8 +693,8 @@
     });
 
     // ── Picture ──
-    function savePng() {
-      var b = plotBox(), dpr = Math.max(2, window.devicePixelRatio || 1), css = getComputedStyle(document.documentElement), color = function(n) { return css.getPropertyValue("--vw-" + n).trim(); };
+    function savePng(scale) {
+      var b = plotBox(), dpr = scale || Math.max(2, window.devicePixelRatio || 1), css = getComputedStyle(document.documentElement), color = function(n) { return css.getPropertyValue("--vw-" + n).trim(); };
       var list = how && how.list ? how.list.filter(function(x, i) { return !hidden.has(i); }).slice(0, 40) : [], lw = how ? 190 : 0;
       var w = plot.clientWidth + lw, h = Math.max(plot.clientHeight, 40 + list.length * 18), out = document.createElement("canvas");
       out.width = Math.round(w * dpr);
@@ -730,7 +731,7 @@
         });
       }
       redraw();
-      out.toBlob(function(blob) { o.save(blob, o.name.replace(/\.[^.]+$/, "") + "_scatter.png"); });
+      out.toBlob(function(blob) { o.save(blob, o.name.replace(/\.[^.]+$/, "") + "_scatter" + (scale > 2 ? "_large" : "") + ".png"); });
     }
 
     var sizes = new ResizeObserver(redraw), theme = new MutationObserver(redraw);

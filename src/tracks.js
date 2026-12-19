@@ -521,7 +521,8 @@
       showHidden.textContent = "Show hidden (" + n + ")";
       showHidden.hidden = !n;
     }
-    button("Save PNG", "Save the tracks as a picture", savePng);
+    var saveBtn = button("Save \u25be", "Save the tracks as a picture", function() {});
+    if (core && core.saveMenu) core.saveMenu(saveBtn, core.pngChoices(savePng));
     wrap.appendChild(bar);
     var notice = el("div", "vw-tk-notice");
     notice.setAttribute("role", "status");
@@ -688,7 +689,7 @@
     var labelW = 170;
     function canvasWidth() { labelW = ruler.node.firstChild.offsetWidth; return Math.max(100, area.clientWidth - labelW - 2); }
     function sizeCanvas(r, h) {
-      var w = canvasWidth(), dpr = window.devicePixelRatio || 1;
+      var w = canvasWidth(), dpr = saveScale || window.devicePixelRatio || 1;
       if (r.w !== w || r.h !== h || r.dpr !== dpr) {
         r.canvas.width = Math.round(w * dpr);
         r.canvas.height = Math.round(h * dpr);
@@ -1165,7 +1166,11 @@
     select.addEventListener("change", function() { go(select.value, 0, lengthOf(select.value)); });
 
     // ── Picture ──
-    function savePng() {
+    // Drawn again at the scale asked for, then back at the screen's
+    var saveScale = 0;
+    function savePng(scale) {
+      saveScale = scale || 0;
+      if (saveScale) draw();
       var all = [ruler].concat(refRow.node.hidden ? [] : [refRow], rows.filter(function(r) { return !r.node.hidden; })), dpr = ruler.dpr, h = 0, C = colours();
       all.forEach(function(r) { h += Math.max(r.h, r.track ? 50 : 0) + 8; });
       var out = document.createElement("canvas");
@@ -1189,7 +1194,8 @@
         g.drawImage(r.canvas, labelW, y, r.w, r.h);
         y += Math.max(r.h, r.track ? 50 : 0) + 8;
       });
-      out.toBlob(function(b) { o.save(b, placeText(S.seq, S.start, S.end).replace(/[^\w.-]+/g, "_") + ".png"); });
+      out.toBlob(function(b) { o.save(b, placeText(S.seq, S.start, S.end).replace(/[^\w.-]+/g, "_") + (scale > 2 ? "_large" : "") + ".png"); });
+      if (saveScale) { saveScale = 0; draw(); }
     }
     function fit(g, s) { while (s.length > 3 && g.measureText(s).width > labelW - 20) s = s.slice(0, -2) + "…"; return s; }
 
