@@ -62,10 +62,27 @@ test('a CRAM without the reference it needs says to open it with one', async ({ 
   await expect(page.getByText(/together with the FASTA it was written against/)).toBeVisible();
 });
 
-test('a CRAM that carries its bases opens alone', async ({ page }) => {
+test('a CRAM that carries its bases opens alone, with MD and NM from them', async ({ page }) => {
   await open(page, 'embedded.cram');
   await expect(page.locator('#vw-format-chip')).toContainText('CRAM', { timeout: 30000 });
   await expect(page.locator('.vw-table tbody tr')).not.toHaveCount(0);
+  await expect(page.locator('.vw-table')).toContainText('MD:Z:');
+  await expect(page.locator('.vw-table')).toContainText('NM:i:');
+});
+
+test('a CRAM opened with its .crai reads one region on its own', async ({ page }) => {
+  await open(page, 'v31.cram', 'v31.cram.crai', 'ref.fa', 'ref.fa.fai');
+  await expect(page.locator('#vw-format-chip')).toContainText('CRAM', { timeout: 30000 });
+  const all = await page.locator('.vw-table tbody tr').count();
+  await page.locator('#vw-view-stats').click();
+  await page.locator('.vw-shared-region').fill('chr1:1000-2000');
+  await page.getByRole('button', { name: 'Read this region' }).click();
+  await expect(page.getByText(/of chr1:1000-2000/)).toBeVisible({ timeout: 30000 });
+  await page.locator('#vw-view-table').click();
+  await expect(page.locator('.vw-table tbody tr').first()).toBeVisible();
+  const some = await page.locator('.vw-table tbody tr').count();
+  expect(some).toBeGreaterThan(0);
+  expect(some).toBeLessThan(all);
 });
 
 test('an AnnData file opens as its cells, with counts, obs and the UMAP, and its genes', async ({ page }) => {

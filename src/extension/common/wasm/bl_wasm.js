@@ -591,6 +591,108 @@ export function memory_ran_out() {
 }
 
 /**
+ * Close a stream.
+ * @param {number} id
+ */
+export function pieces_close(id) {
+    wasm.pieces_close(id);
+}
+
+/**
+ * Where an open stream is, as JSON: {records, done, bytes} (records given,
+ * whether the last has been, and the bytes of the file read so far).
+ * @param {number} id
+ * @returns {string}
+ */
+export function pieces_info(id) {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.pieces_info(id);
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * The next piece of an open stream: whole records, about `chars`
+ * characters (the header comes first); "" once done. An error says why the
+ * file could not be read further.
+ * @param {number} id
+ * @param {number} chars
+ * @returns {string}
+ */
+export function pieces_next(id, chars) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ret = wasm.pieces_next(id, chars);
+        var ptr1 = ret[0];
+        var len1 = ret[1];
+        if (ret[3]) {
+            ptr1 = 0; len1 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred2_0 = ptr1;
+        deferred2_1 = len1;
+        return getStringFromWasm0(ptr1, len1);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * Open a BCF (`kind` "bcf") as VCF text, or a CRAM ("cram") as SAM text, to
+ * read a piece at a time with `pieces_next`, as a large VCF or SAM is read:
+ * the header and the first records to show, then the rest for whole-file
+ * figures, never all of it at once. `reference` and `region` as cram_to_sam.
+ * Returns the stream's number; close it with `pieces_close`.
+ * @param {string} kind
+ * @param {string} path
+ * @param {string} reference
+ * @param {string} region
+ * @returns {number}
+ */
+export function pieces_open(kind, path, reference, region) {
+    let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+    try {
+        ptr0 = passStringToWasm0(kind, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+        ptr2 = passStringToWasm0(reference, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len2 = WASM_VECTOR_LEN;
+        ptr3 = passStringToWasm0(region, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len3 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+        if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.pieces_open(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] >>> 0;
+}
+
+/**
+ * From now on, a BCF stream's records end after INFO (no FORMAT or
+ * samples, as `bcftools view -G`), or have them again; for a program that
+ * counts records or reads only the first eight columns. No change to a CRAM.
+ * @param {number} id
+ * @param {boolean} on
+ */
+export function pieces_sites_only(id, on) {
+    wasm.pieces_sites_only(id, on);
+}
+
+/**
  * Make a file's bytes readable at `path` by read_sav, read_dta, read_excel,
  * excel_sheets and read_pzfx, replacing any file registered there. Files
  * are shared by every session in this module.

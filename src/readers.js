@@ -49,6 +49,35 @@
     });
   }
 
+  // A BCF as VCF text or a CRAM as SAM text, piece by piece, as BioPeek
+  // reads a large compressed file: { next() -> { text, done, frac }, cancel }.
+  // args: name, and for a CRAM reference and region; size is the file's, for
+  // how far through it each piece is.
+  var PIECE = 4 * 1024 * 1024;
+  // sitesOnly(): from then on a BCF's records end after INFO (as bcftools
+  // view -G), for counting and whole-file figures, which read only the first
+  // eight columns: no genotypes are written for them.
+  function pieces(kind, files, args, size) {
+    var id = null, closed = false, sites = false;
+    var opened = ask("pieces_open", files, Object.assign({ kind: kind }, args)).then(function(n) { id = n; return n; });
+    function close() {
+      if (closed) return;
+      closed = true;
+      opened.then(function(n) { return ask("pieces_close", null, { id: n }); }).catch(function() {});
+    }
+    return {
+      next: function() {
+        if (closed) return Promise.resolve({ text: "", done: true, frac: 1 });
+        return opened.then(function(n) { return ask("pieces_next", null, { id: n, chars: PIECE, sites: sites }); }).then(function(r) {
+          if (r.done) close();
+          return { text: r.text, done: r.done, frac: r.done ? 1 : Math.min(1, r.bytes / Math.max(1, size)), records: r.records };
+        }, function(e) { close(); throw e; });
+      },
+      cancel: close,
+      sitesOnly: kind === "bcf" ? function() { sites = true; } : null
+    };
+  }
+
   var HDF5 = [0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a];
 
   function startsWith(b, bytes) {
@@ -84,5 +113,5 @@
     return { crai: crai, fasta: fasta, fai: fai };
   }
 
-  root.BioPeekReaders = { kindOf: kindOf, ask: ask, cramCompanions: cramCompanions };
+  root.BioPeekReaders = { kindOf: kindOf, ask: ask, pieces: pieces, cramCompanions: cramCompanions };
 })(typeof window !== "undefined" ? window : this);

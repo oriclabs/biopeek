@@ -12,6 +12,12 @@ import init, * as bl from "./wasm/bl_wasm.js";
 self.window = self;
 var files = {};
 var reader = new FileReaderSync();
+// The files an open stream reads (pieces_open), by stream; they stay given
+// until it is closed.
+var streams = {};
+function held(name) {
+  return Object.keys(streams).some(function(id) { return streams[id].indexOf(name) !== -1; });
+}
 
 self.__blFetch = {
   sync: function() { return "ERROR:BioPeek's readers do not fetch from the network"; },
@@ -54,15 +60,24 @@ function quoted(name) {
 }
 
 var ops = {
-  // A BCF as VCF text: the whole file when its text fits in `budget`
-  // characters, else as many records as fit (estimated from the first 1000).
-  bcf: function(a) {
-    var first = JSON.parse(bl.bcf_to_vcf(a.name, 1000));
-    if (!first.ok || first.complete) return first;
-    var header = first.text.indexOf("\n#CHROM");
-    var perRecord = (first.text.length - header) / Math.max(1, first.records);
-    var most = Math.max(1000, Math.min(a.most, Math.floor((a.budget - header) / perRecord)));
-    return JSON.parse(bl.bcf_to_vcf(a.name, most));
+  // A BCF as VCF text or a CRAM as SAM text, a piece at a time: open, then
+  // next until done, then close. Only the piece asked for is ever held.
+  pieces_open: function(a, given) {
+    var id = bl.pieces_open(a.kind, a.name, a.reference || "", a.region || "");
+    streams[id] = Object.keys(given || {});
+    return id;
+  },
+  pieces_next: function(a) {
+    if (a.sites) bl.pieces_sites_only(a.id, true);
+    var text = bl.pieces_next(a.id, a.chars);
+    var info = JSON.parse(bl.pieces_info(a.id));
+    return { text: text, records: info.records, done: info.done, bytes: info.bytes };
+  },
+  pieces_close: function(a) {
+    bl.pieces_close(a.id);
+    delete streams[a.id];
+    Object.keys(files).forEach(function(n) { if (!held(n)) delete files[n]; });
+    return true;
   },
   // A CRAM as SAM text: the first `most` reads, or those of `region`
   cram: function(a) {
@@ -161,14 +176,14 @@ self.onmessage = function(e) {
   var m = e.data;
   ready.then(function() {
     Object.keys(m.files || {}).forEach(function(n) { files[n] = m.files[n]; });
-    var out = ops[m.op](m.args || {});
+    var out = ops[m.op](m.args || {}, m.files);
     self.postMessage({ id: m.id, ok: true, out: out });
   }).catch(function(err) {
     self.postMessage({ id: m.id, ok: false, error: String(err && err.message || err) });
   }).finally(function() {
     // The files are needed only for this request; the reference stays
     // while its CRAM's tab is open (the page sends it again for a region)
-    Object.keys(m.files || {}).forEach(function(n) { delete files[n]; });
-    bl.clear_files && bl.clear_files();
+    Object.keys(m.files || {}).forEach(function(n) { if (!held(n)) delete files[n]; });
+    if (!Object.keys(streams).length) bl.clear_files && bl.clear_files();
   });
 };

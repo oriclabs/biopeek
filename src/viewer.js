@@ -1391,6 +1391,7 @@
   // next() gives { text, done, frac } and frac is how far into the
   // compressed file it has read. Nothing but the current piece is kept.
   async function openGzText(file) {
+    if (file._pieces) return file._pieces();
     var first = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
     if (BamReader.isBgzf(first)) {
       // bgzip writes many gzip blocks one after another, read one by one
@@ -1430,28 +1431,36 @@
     var name = stripGzExtension(file.name);
     var fail = function(err) {
       hideLoadingOverlay();
+      if (file._pieces) { file._piecesFail(err); settled("could not read " + file.name); return; }
       showFileError(file.name, "Decompression failed", "Could not decompress this gzip file in the browser.\n\nError: " + (err && err.message || err) + "\n\nTry decompressing locally:\n  gunzip " + file.name);
       settled("could not decompress " + file.name);
     };
     var src;
     try { src = await openGzText(file); } catch (e) { fail(e); return; }
-    updateLoadingOverlay("Decompressing...", 20);
+    var reading = file._pieces ? "Reading with BioLang..." : "Decompressing...";
+    updateLoadingOverlay(reading, 20);
     var text = "", piece = null;
     try {
       while (text.length < STREAM_PREVIEW_BYTES) {
         piece = await src.next();
         text += piece.text;
-        updateLoadingOverlay("Decompressing... " + Math.round(text.length / 1024 / 1024) + " MB", 20 + Math.round(Math.min(1, text.length / STREAM_PREVIEW_BYTES) * 50));
+        updateLoadingOverlay(reading + " " + Math.round(text.length / 1024 / 1024) + " MB", 20 + Math.round(Math.min(1, text.length / STREAM_PREVIEW_BYTES) * 50));
         if (piece.done) break;
       }
     } catch (e) { fail(e); return; }
     if (piece && piece.done) {
       updateLoadingOverlay("Parsing data...", 75);
-      setTimeout(function() { addFile(name, text.length, text, false, null); hideLoadingOverlay(); }, 10);
+      setTimeout(function() {
+        var before = files.length;
+        addFile(name, text.length, text, false, null);
+        if (file._pieces && files.length > before) piecesEntry(files[files.length - 1], file, true);
+        hideLoadingOverlay();
+      }, 10);
       return;
     }
     var fmt = detectFormatFromName(name) || detectFormat(name, text);
     var cut = core.wholeRecordsEnd(text, fmt);
+    if (file._pieces) cut = text.length; // BioLang's pieces end with whole records
     var preview = text.slice(0, cut);
     var counter = core.recordCounter(fmt);
     counter.add(text);
@@ -1470,7 +1479,9 @@
       _scan: { state: "counting", frac: 0, cancel: src.cancel }
     };
     preview = null;
+    if (file._pieces) piecesEntry(entry, file, false);
     files.push(entry);
+    noteInHistory(entry, null);
     if (file._tabix) readTabixIndex(entry, file._tabix).then(function() { if (files[activeTab] === entry) updateToolbar(); },
       function(err) { showFileError(file._tabix.name, "Could not use this index", String(err && err.message || err)); });
     dropZone.style.display = "none";
@@ -1482,7 +1493,9 @@
     renderView();
     updateFooter(entry);
     settled(null);
-    // The rest of the file: counted, not kept
+    // The rest of the file: counted, not kept (a BCF's genotypes are not
+    // even written: counting needs the lines, not their samples)
+    if (src.sitesOnly) src.sitesOnly();
     var last = 0;
     try {
       while (entry._scan.state === "counting") {
@@ -1734,6 +1747,7 @@
                     _previewLines: parsed.rows.length,
                     _totalLines: countData.totalRecords
                   });
+                  noteInHistory(files[files.length - 1], null);
                   dropZone.style.display = "none";
                   workspace.classList.add("active");
                   activeTab = files.length - 1;
@@ -2070,7 +2084,7 @@
   // An index opened on its own: for the open .gz tab of that name, or the
   // only one that is partly loaded.
   function attachTabixIndex(indexFile) {
-    var open = files.filter(function(f) { return f._gz && f.fileRef; });
+    var open = files.filter(function(f) { return f._gz && f.fileRef && !f.fileRef._pieces; });
     var f = open.filter(function(g) { return isTabixIndexOf(indexFile.name, g.fileRef.name); })[0] ||
       (files[activeTab] && files[activeTab]._gz && !files[activeTab].tabix ? files[activeTab] : open.length === 1 ? open[0] : null);
     if (!f) {
@@ -2389,7 +2403,25 @@
     switchTab(files.length - 1);
     settled(null);
 
-    // Record in history DB
+    noteInHistory(file, text);
+
+    // Show validation warnings if any
+    if (parsed.warnings && parsed.warnings.length > 0) {
+      showFileWarning(name, parsed.warnings);
+    }
+
+    // Show validation panel for format-specific issues
+    var lastFile = files[files.length - 1];
+    if (lastFile) {
+      var vIssues = validateFile(lastFile);
+      if (vIssues.length > 0) showValidationPanel(lastFile);
+    }
+  }
+
+  // A tab in the recent files: its text when small, else the way back to
+  // the file on disk where the browser gives one; sessions find it there.
+  function noteInHistory(file, text) {
+    var name = file.name, size = file.size, parsed = file.parsed;
     var entryId = name + "_" + Date.now();
     file._historyId = entryId;
     var histStats = {};
@@ -2419,18 +2451,6 @@
       });
     }).catch(function() {});
     store.set("vw-last-session", entryId);
-
-    // Show validation warnings if any
-    if (parsed.warnings && parsed.warnings.length > 0) {
-      showFileWarning(name, parsed.warnings);
-    }
-
-    // Show validation panel for format-specific issues
-    var lastFile = files[files.length - 1];
-    if (lastFile) {
-      var vIssues = validateFile(lastFile);
-      if (vIssues.length > 0) showValidationPanel(lastFile);
-    }
   }
 
   function showFileWarning(name, warnings) {
@@ -2654,18 +2674,64 @@
     currentPage = s.page || 0;
   }
 
+  // What a tab's file is, to know it again when a session opens it: a hash
+  // of its first 64 KB of text, of all of it when it is held, and of its
+  // last 64 KB (of the file on disk, or of the text). Two files of one name
+  // and size are told apart by these, not taken for each other.
+  function hashText(s) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+    return (h >>> 0).toString(16) + ":" + s.length;
+  }
+  function hashBytes(b) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193); }
+    return (h >>> 0).toString(16) + ":" + b.length;
+  }
+  var PRINT_PART = 65536;
+  function tabPrint(f) {
+    if (f._print && f._print.of === f.text) return f._print.value;
+    var text = f.text || f.rawPreview || "";
+    var value = { head: hashText(text.slice(0, PRINT_PART)), whole: f.text ? hashText(f.text) : null, tail: f._tailPrint || null };
+    f._print = { of: f.text, value: value };
+    return value;
+  }
+  // The last 64 KB, read from the file when there is one (kept on the tab)
+  function tailPrint(f) {
+    if (f._tailPrint !== undefined) return Promise.resolve(f._tailPrint);
+    var done = function(v) { f._tailPrint = v; if (f._print) f._print.value.tail = v; return v; };
+    if (f.fileRef && f.fileRef.slice && f.fileRef.size) {
+      return f.fileRef.slice(Math.max(0, f.fileRef.size - PRINT_PART)).arrayBuffer()
+        .then(function(b) { return done("b" + hashBytes(new Uint8Array(b))); }, function() { return done(null); });
+    }
+    return Promise.resolve(done(f.text ? "t" + hashText(f.text.slice(-PRINT_PART)) : null));
+  }
+  // Whether a tab opened for a session is the file the session was saved
+  // with: each part both have must agree
+  function samePrint(saved, now) {
+    if (!saved) return true;
+    if (saved.head !== now.head) return false;
+    if (saved.whole && now.whole && saved.whole !== now.whole) return false;
+    if (saved.tail && now.tail && saved.tail.charAt(0) === now.tail.charAt(0) && saved.tail !== now.tail) return false;
+    return true;
+  }
+
   // Every open tab: the recent-files entry that holds it (its text, or the
   // way back to it on disk), its view, filters, sort, hidden columns and
-  // the 3D, Tracks and Scatter settings
+  // the 3D, Tracks and Scatter settings. A tab with no such entry (a search
+  // result, a copy) is listed too, so opening the session says it is not
+  // kept rather than leaving it out without a word.
   function sessionSnapshot() {
     var tabs = [];
     files.forEach(function(f, i) {
-      if (!f || !f._historyId) return;
+      if (!f) return;
+      if (!f._historyId) { tabs.push({ id: null, name: f.displayName || f.name, size: f.size || 0, notKept: true }); tailPrint(f); return; }
+      tailPrint(f);
       var active = i === activeTab;
       var sort = active ? { col: sortCol, asc: sortAsc, sortCols: sortCols.slice() } : tabSortState[i] || null;
       var plain = function(o) { try { return o ? JSON.parse(JSON.stringify(o)) : null; } catch (e) { return null; } };
       tabs.push({
-        id: f._historyId, name: f.name, size: f.size, view: active ? currentView : f.view || "table",
+        id: f._historyId, name: f.name, size: f.size, print: tabPrint(f), view: active ? currentView : f.view || "table",
         state: active ? captureViewState() : f._viewState || null, sort: sort,
         hidden: hiddenCols[i] ? Array.from(hiddenCols[i]) : [],
         settings: { view3D: plain(f._view3D), scatter: plain(f._viewScatter), align: plain(f._align), tree: plain(f._tree) },
@@ -2679,7 +2745,7 @@
     clearTimeout(sessionTimer);
     sessionTimer = setTimeout(function() {
       var s = sessionSnapshot();
-      if (s.tabs.length) store.set("vw-session", JSON.stringify(s));
+      if (s.tabs.some(function(t) { return !t.notKept; })) store.set("vw-session", JSON.stringify(s));
       else store.remove("vw-session");
     }, 800);
   }
@@ -2687,9 +2753,15 @@
     try { return JSON.parse(store.get("vw-sessions") || "{}") || {}; } catch (e) { return {}; }
   }
   function saveSessionAs() {
+    // The ends of the files first, so each tab is known again by them
+    Promise.all(files.map(function(f) { return f ? tailPrint(f) : null; })).then(saveSessionNamed, saveSessionNamed);
+  }
+  function saveSessionNamed() {
     var s = sessionSnapshot();
-    if (!s.tabs.length) { showToast("No open file to keep in a session"); return; }
-    askUser({ title: "Save this session", label: "Name", placeholder: "e.g. trio variants", hint: "Keeps the " + s.tabs.length + (s.tabs.length === 1 ? " open file" : " open files") + ", each with its view, filters, sort and hidden columns. The files themselves stay where they are: text files up to 5 MB are kept in this browser, larger ones open from disk again where the browser allows.", ok: "Save" }, function(name) {
+    if (!s.tabs.some(function(t) { return !t.notKept; })) { showToast("No open file to keep in a session"); return; }
+    var lost = s.tabs.filter(function(t) { return t.notKept; }).map(function(t) { return t.name; });
+    askUser({ title: "Save this session", label: "Name", placeholder: "e.g. trio variants", hint: "Keeps the " + s.tabs.length + (s.tabs.length === 1 ? " open file" : " open files") + ", each with its view, filters, sort and hidden columns. The files themselves stay where they are: text files up to 5 MB are kept in this browser, larger ones open from disk again where the browser allows." +
+      (lost.length ? " Not kept, as they are made in this page rather than read from a file: " + lost.join(", ") + "." : ""), ok: "Save" }, function(name) {
       name = String(name || "").trim();
       if (!name) return;
       var all = savedSessions();
@@ -2707,7 +2779,8 @@
   }
 
   // The recent-files entry of a tab: by its id, or (when that entry was
-  // replaced by a later opening of the same file) by name and size
+  // replaced by a later opening of the same file) by name and size. Either
+  // may now hold another file of that name; openSession checks what opens.
   function sessionEntry(tab) {
     return HistoryDB.getById(tab.id).then(function(entry) {
       if (entry) return entry;
@@ -2719,7 +2792,7 @@
   // Opens each tab of a session in turn (a file from disk may ask to be
   // read again), then puts back each one's view, filters and sort
   function openSession(s) {
-    var opened = [], missing = [], tabs = (s && s.tabs) || [];
+    var opened = [], missing = [], changed = [], notKept = [], tabs = (s && s.tabs) || [];
     var waitForTab = function(before) {
       return new Promise(function(resolve) {
         var t0 = Date.now();
@@ -2733,6 +2806,7 @@
     var next = function(k) {
       if (k >= tabs.length) return Promise.resolve();
       var tab = tabs[k], before = files.length;
+      if (tab.notKept || !tab.id) { notKept.push(tab.name); return next(k + 1); }
       return sessionEntry(tab).then(function(entry) {
         if (!entry || (!entry.content && !entry.handle)) { missing.push(tab.name); return null; }
         if (entry.content) { addFile(entry.name, entry.size, entry.content, false); return waitForTab(before); }
@@ -2742,7 +2816,18 @@
           return waitForTab(before);
         }, function() { missing.push(tab.name); return null; });
       }).then(function(f) {
-        if (f) opened.push({ f: f, tab: tab });
+        if (!f) return null;
+        return tailPrint(f).then(function() {
+          // Another file of the same name and size: not the session's
+          if (!samePrint(tab.print, tabPrint(f))) {
+            var at = files.indexOf(f);
+            if (at >= 0) closeTab(at);
+            changed.push(tab.name);
+            return null;
+          }
+          opened.push({ f: f, tab: tab });
+        });
+      }).then(function() {
         return next(k + 1);
       });
     };
@@ -2769,7 +2854,11 @@
         activeTab = -1;
         switchTab(activeIdx >= 0 ? activeIdx : files.indexOf(opened[0].f));
       }
-      if (missing.length) showToast("Not kept in this browser, so choose " + (missing.length === 1 ? "it" : "them") + " again: " + missing.join(", "));
+      var said = [];
+      if (changed.length) said.push("Not opened, as the file of that name is not the one the session was saved with (its contents differ): " + changed.join(", ") + ".");
+      if (missing.length) said.push("Not kept in this browser, so choose " + (missing.length === 1 ? "it" : "them") + " again: " + missing.join(", ") + ".");
+      if (notKept.length) said.push("Made in the page, so not kept: " + notKept.join(", ") + ".");
+      if (said.length) showToast((opened.length ? "Session opened: " + opened.length + (opened.length === 1 ? " file. " : " files. ") : "") + said.join(" "));
       else if (opened.length) showToast("Session opened: " + opened.length + (opened.length === 1 ? " file" : " files"));
     });
   }
@@ -3086,10 +3175,9 @@
   // BCF as VCF and CRAM as SAM text, which BioPeek's VCF and SAM views
   // show as they show those files; AnnData and 10x .h5 as a cells table and
   // a genes table; R's .rds and .RData as their tables. A BCF or CRAM is
-  // read a piece at a time: the first records whose text fits in
-  // SHARED_TEXT characters (a BCF) or the first CRAM_FIRST_READS reads.
-  var SHARED_TEXT = 150 * 1000 * 1000;
-  var CRAM_FIRST_READS = 100000;
+  // read a piece at a time (openPieces); a region of a CRAM gives at most
+  // CRAM_REGION_READS reads.
+  var CRAM_REGION_READS = 1000000;
 
   function sharedFailed(file, what, err, hint) {
     hideLoadingOverlay();
@@ -3097,28 +3185,45 @@
     showFileError(file.name, "Could not read this " + what, message + (hint ? "\n\n" + hint : ""));
   }
 
-  // A tab for VCF or SAM text that BioLang made from a BCF or CRAM.
-  function openSharedText(file, res, label, extra) {
-    var parsed = parseFile(file.name, res.text);
-    validateParsed(parsed, file.name);
-    parsed.label = label;
-    parsed.warnings = (parsed.warnings || []).slice();
-    if (res.problem) parsed.warnings.unshift("BioLang stopped reading at damage in the file, after record " + res.records.toLocaleString() + ": " + res.problem);
-    var f = { name: file.name, size: file.size, text: res.complete && res.text.length <= 10 * 1024 * 1024 ? res.text : null,
-      rawPreview: res.text.substring(0, 500000), parsed: parsed, truncated: !res.complete, fileRef: file,
-      shared: Object.assign({ label: label, records: res.records, complete: res.complete, problem: res.problem }, extra || {}) };
-    hideLoadingOverlay();
-    openTab(f, f.text);
-    return f;
+  // A BCF or CRAM opens as a large compressed VCF or SAM does
+  // (loadGzStreaming): BioLang gives its text a piece at a time, the first
+  // pieces are shown, the rest are counted, and Compute Full-File Stats and
+  // Load All Records read it again from the start. Its text is never held
+  // whole unless Load All Records asks for it.
+  function openPieces(file, kind, with_, label, failed) {
+    var given = kind === "cram" ? cramFiles(file, with_) : {};
+    if (kind !== "cram") given[file.name] = file;
+    var args = { name: file.name, reference: with_ && with_.fasta ? with_.fasta.name : "" };
+    file._pieces = function() { return Readers.pieces(kind, given, args, file.size); };
+    file._piecesLabel = label;
+    file._piecesFail = failed;
+    file._piecesShared = { label: label, crai: with_ && with_.crai || null, fasta: with_ && with_.fasta || null, fai: with_ && with_.fai || null, region: null };
+    loadGzStreaming(file);
+  }
+
+  // The tab of a BCF or CRAM: its label, and what reading a region needs.
+  function piecesEntry(entry, file, whole) {
+    entry.parsed.label = file._piecesLabel;
+    if (entry.parsed.stats && entry.parsed.stats["Compressed size"]) {
+      entry.parsed.stats["File size"] = entry.parsed.stats["Compressed size"];
+      delete entry.parsed.stats["Compressed size"];
+    }
+    entry.fileRef = file;
+    entry.size = file.size;
+    entry.shared = Object.assign({ complete: whole }, file._piecesShared);
+    if (whole) { renderTabs(); updateToolbar(); renderView(); }
+  }
+
+  // All the text of a compressed file, or of a BCF or CRAM through BioLang.
+  async function allTextOf(file) {
+    if (!file._pieces) return decompressGz(await file.arrayBuffer());
+    var src = file._pieces(), out = [], piece;
+    do { piece = await src.next(); out.push(piece.text); } while (!piece.done);
+    return out.join("");
   }
 
   function openBcf(file) {
-    updateLoadingOverlay("Reading the BCF with BioLang...", 30);
-    var files = {}; files[file.name] = file;
-    Readers.ask("bcf", files, { name: file.name, most: 1000000, budget: SHARED_TEXT }).then(function(res) {
-      if (!res.ok) throw new Error(res.error);
-      openSharedText(file, res, "BCF");
-    }).catch(function(e) {
+    openPieces(file, "bcf", null, "BCF", function(e) {
       sharedFailed(file, "BCF file", e, "To read it another way: bcftools view " + file.name + " > " + file.name.replace(/\.bcf$/i, "") + ".vcf");
     });
   }
@@ -3133,11 +3238,7 @@
 
   function openCram(file, with_) {
     with_ = with_ || {};
-    updateLoadingOverlay("Reading the CRAM with BioLang..." + (with_.fasta ? " (reference " + with_.fasta.name + ")" : ""), 30);
-    Readers.ask("cram", cramFiles(file, with_), { name: file.name, reference: with_.fasta ? with_.fasta.name : "", most: CRAM_FIRST_READS }).then(function(res) {
-      if (!res.ok) throw new Error(res.error);
-      openSharedText(file, res, "CRAM", { crai: with_.crai || null, fasta: with_.fasta || null, fai: with_.fai || null, region: null });
-    }).catch(function(e) {
+    openPieces(file, "cram", with_, "CRAM", function(e) {
       var needs = /reference/i.test(String(e && e.message || e));
       sharedFailed(file, "CRAM file", e, needs
         ? "Open the CRAM together with the FASTA it was written against and that FASTA's .fai index (samtools faidx genome.fa makes one): select all three, or drop them at once."
@@ -3150,7 +3251,7 @@
     var s = f.shared;
     showLoadingOverlay(f.name, f.size);
     updateLoadingOverlay("Reading " + region + " with BioLang...", 30);
-    Readers.ask("cram", cramFiles(f.fileRef, s), { name: f.name, reference: s.fasta ? s.fasta.name : "", region: region, most: CRAM_FIRST_READS }).then(function(res) {
+    Readers.ask("cram", cramFiles(f.fileRef, s), { name: f.name, reference: s.fasta ? s.fasta.name : "", region: region, most: CRAM_REGION_READS }).then(function(res) {
       if (!res.ok) throw new Error(res.error);
       var parsed = parseFile(f.name, res.text);
       validateParsed(parsed, f.name);
@@ -3174,11 +3275,11 @@
     card.style.cssText = "border-color:var(--vw-amber);grid-column:1 / -1;";
     var noun = s.label === "CRAM" ? "reads" : "records";
     var what = s.region ? "The " + s.records.toLocaleString() + " " + noun + " of " + s.region + (s.complete ? "" : " that were read first")
-      : "The first " + s.records.toLocaleString() + " " + noun + " of the " + s.label + " file";
-    card.innerHTML = '<div class="vw-stat-label" style="color:var(--vw-amber)">' + (s.region ? "One region" : "Partly loaded") + '</div>' +
+      : (f.truncated ? "The first " : "All ") + f.parsed.rows.length.toLocaleString() + " " + noun + " of the " + s.label + " file";
+    card.innerHTML = '<div class="vw-stat-label" style="color:var(--vw-amber)">' + (s.region ? "One region" : "Regions of this CRAM") + '</div>' +
       '<div style="font-size:13px;color:var(--vw-text-dim);margin:6px 0">' + escapeHtml(what + ", read with BioLang" +
-      (s.label === "BCF" ? " (as the VCF lines bcftools view prints): the figures and charts above cover these. bcftools view -r chr:start-end gives another part as VCF." :
-        ": the figures and charts above cover these.")) + '</div>';
+      (s.label === "BCF" ? " (as the VCF lines bcftools view prints)" : " (as the SAM lines samtools view prints)") +
+      ": the figures and charts above cover these." + (s.label === "CRAM" ? " A region of it can be read on its own." : "")) + '</div>';
     if (s.label === "CRAM") {
       var row = document.createElement("div");
       row.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;";
@@ -3730,9 +3831,10 @@
         if (entry._gz) {
           // All of it, as asked: decompressed whole, then parsed
           if (entry._scan && entry._scan.cancel) { entry._scan.state = "stopped"; entry._scan.cancel(); }
-          entry.fileRef.arrayBuffer().then(decompressGz).then(function(text) {
+          allTextOf(entry.fileRef).then(function(text) {
             if (activeTab !== idx) { hideLoadingOverlay(); return; }
             var fullParsed = parseFile(entry.name, text);
+            if (entry.fileRef._pieces) fullParsed.label = entry.fileRef._piecesLabel;
             validateParsed(fullParsed, entry.name);
             entry.parsed = fullParsed;
             entry.truncated = false;
@@ -6643,11 +6745,13 @@
     // a preview keeps the card: the stats above then cover every record, but
     // the per-column table (count, unique, min, max, median, stdev) is only
     // here, so it stays, along with any table already computed.
+    // A CRAM opened with its .crai: any region of it
+    if (f.shared && f.shared.crai && !f.shared.region) container.appendChild(sharedPartialCard(f));
     if (f.pq && f.truncated) {
       container.appendChild(parquetPartialCard(f));
     } else if (f.bam && f.truncated) {
       container.appendChild(bamPartialCard(f));
-    } else if (f.shared && f.truncated) {
+    } else if (f.shared && f.shared.region) {
       container.appendChild(sharedPartialCard(f));
     } else if (f.truncated || f._loadedInFull) {
       var warn = document.createElement("div");
@@ -7160,7 +7264,13 @@
   // A compressed file is read through its decompressor, a plain one in
   // slices decoded as one stream, so no character is split between pieces.
   async function fileTextPieces(f, chunk) {
-    if (f._gz) return openGzText(f.fileRef);
+    if (f._gz) {
+      // Whole-file figures of a VCF read its first eight columns
+      // (VCF_SITE): a BCF's genotypes are not written for them
+      var gz = await openGzText(f.fileRef);
+      if (gz.sitesOnly && f.parsed.format === "vcf") gz.sitesOnly();
+      return gz;
+    }
     var file = f.fileRef, pos = 0, dec = new TextDecoder();
     return {
       next: async function() {
@@ -15352,15 +15462,15 @@
       var lens = rows.map(function(r) { return r[1]; });
       var totalBases = lens.reduce(function(a, b) { return a + b; }, 0);
 
-      // Compute GC content
+      // GC content of every read loaded: G and C of the A, C, G and T, as
+      // FastQC's %GC counts (N is not a base of either kind)
       var gcSum = 0, gcTotal = 0;
-      var sampleN = Math.min(rows.length, 5000);
-      for (var i = 0; i < sampleN; i++) {
+      for (var i = 0; i < rows.length; i++) {
         var seq = String(rows[i][3] || "");
         for (var j = 0; j < seq.length; j++) {
-          var ch = seq.charAt(j).toUpperCase();
-          if (ch === "G" || ch === "C") { gcSum++; gcTotal++; }
-          else if (ch === "A" || ch === "T" || ch === "U" || ch === "N") { gcTotal++; }
+          var ch = seq.charCodeAt(j) | 32; // lower case
+          if (ch === 103 || ch === 99) { gcSum++; gcTotal++; }
+          else if (ch === 97 || ch === 116) gcTotal++;
         }
       }
       var gcPct = gcTotal > 0 ? (gcSum / gcTotal * 100).toFixed(1) : "N/A";
@@ -15368,9 +15478,9 @@
       // Per base (the usual Q20 / Q30) and per read (mean quality)
       var q30Pct = quality.q30Bases.replace("%", "");
 
-      // Median quality
-      var sortedQ = quals.slice().sort(function(a, b) { return a - b; });
-      var medianQ = sortedQ.length > 0 ? sortedQ[Math.floor(sortedQ.length / 2)].toFixed(1) : "0";
+      // Median of the reads' mean qualities (the mean of the middle two when
+      // there is an even number of reads)
+      var medianQ = median(quals).toFixed(1);
 
       // N50 read length
       var sortedLens = lens.slice().sort(function(a, b) { return b - a; });
@@ -15426,6 +15536,7 @@
         '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">Reads with mean Q30+</td><td style="text-align:right;font-family:var(--vw-mono)">' + quality.q30Reads + '</td></tr>' +
         '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">GC content</td><td style="text-align:right;font-family:var(--vw-mono)">' + gcPct + '%</td></tr>' +
         '</table>' +
+        (f.truncated || f.parsed._streaming ? '<div style="margin-top:6px;font-size:11px;color:var(--vw-text-muted)">These figures cover the ' + rows.length.toLocaleString() + ' reads loaded, not the whole file.</div>' : '') +
         '<div style="margin-top:10px;font-size:12px;font-weight:600;color:var(--vw-text-dim)">Read Length Distribution</div>' +
         histSvg +
         '<button id="vw-fastq-qc-close" style="position:absolute;top:8px;right:10px;background:none;border:none;color:var(--vw-text-dim);cursor:pointer;font-size:16px">&times;</button>';

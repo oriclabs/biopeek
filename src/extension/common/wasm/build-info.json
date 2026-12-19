@@ -7,5 +7,5 @@
   ],
   "profile": "wasm-small",
   "description": "The core language with bl-bio's file readers (BAM, CRAM, BCF, bigWig...), read_h5ad, read_10x_h5, read_rds and read_rdata, and bcf_to_vcf: for BioPeek, which loads it only to open those files",
-  "builtAt": "2026-12-19T18:57:57.838Z"
+  "builtAt": "2026-12-19T21:18:49.948Z"
 }

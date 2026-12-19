@@ -2,6 +2,7 @@
 // tabs can be saved as a session and opened again, each as it was.
 const { test, expect } = require('@playwright/test');
 const { openViewer, loadFixture } = require('./helpers');
+const zlib = require('node:zlib');
 
 const rows = (page) => page.locator('.vw-table tbody tr');
 const tab = (page, name) => page.locator('.vw-tab').filter({ hasText: name });
@@ -67,4 +68,48 @@ test('after a reload, the last session can be opened again', async ({ page }) =>
   await tab(page, 'sample.vcf').click();
   await expect(page.locator('#vw-search')).toHaveValue('chr2');
   await expect(rows(page)).toHaveCount(2);
+});
+
+async function saveSession(page, name) {
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('save session');
+  await page.getByRole('option', { name: /Save this session/ }).click();
+  const ask = page.getByRole('dialog', { name: 'Save this session' });
+  await ask.getByLabel('Name').fill(name);
+  await ask.getByLabel('Name').press('Enter');
+  await expect(page.getByText('Session saved: ' + name)).toBeVisible();
+}
+const closeAll = async (page) => { while (await page.locator('.vw-tab').count()) await page.locator('.vw-tab-close').first().click(); };
+const give = (page, name, text) => page.locator('#vw-file-input').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
+
+test('a session does not open another file that has its name and size', async ({ page }) => {
+  await give(page, 'reads.csv', 'id,value\n1,first\n');
+  await expect(rows(page)).toHaveCount(1);
+  await saveSession(page, 'the first');
+  await closeAll(page);
+  // Same name, same size, other contents: it takes the first one's place
+  // in the recent files
+  await give(page, 'reads.csv', 'id,value\n2,other\n');
+  await expect(rows(page).first()).toContainText('other');
+  await closeAll(page);
+  await page.locator('#vw-sessions-panel').getByRole('button', { name: 'the first', exact: true }).click();
+  await expect(page.getByText(/its contents differ.*reads\.csv/)).toBeVisible();
+  await expect(page.locator('.vw-tab')).toHaveCount(0);
+});
+
+test('a large file shown in part is kept in a session, or named when it cannot be', async ({ page }) => {
+  const lines = ['##fileformat=VCFv4.2', '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO'];
+  for (let i = 1; i <= 400000; i++) lines.push('chr1\t' + i * 10 + '\trs' + i + '\tA\tG\t50\tPASS\tDP=' + (i % 90));
+  await page.locator('#vw-file-input').setInputFiles({ name: 'big.vcf.gz', mimeType: 'application/gzip', buffer: zlib.gzipSync(lines.join('\n') + '\n') });
+  await expect(page.locator('#vw-format-chip')).toContainText('VCF', { timeout: 30000 });
+  await expect(page.getByText(/total records \(preview mode\)/)).toBeVisible(); // only a part of it is loaded
+  await loadFixture(page, 'sample.bed');
+  await saveSession(page, 'with a large one');
+  await closeAll(page);
+  const panel = page.locator('#vw-sessions-panel');
+  await expect(panel).toContainText('2 files');
+  await panel.getByRole('button', { name: 'with a large one', exact: true }).click();
+  // A file given this way has no way back to it on disk: it is named
+  await expect(page.getByText(/choose it again: big\.vcf/)).toBeVisible();
+  await expect(page.locator('.vw-tab')).toHaveCount(1);
 });
