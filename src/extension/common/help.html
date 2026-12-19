@@ -70,6 +70,7 @@
   <a href="#plots">Volcano and Manhattan plots</a>
   <a href="#traces">Sanger traces</a>
   <a href="#align">Alignments</a>
+  <a href="#trees">Trees</a>
   <a href="#compare">Compare files</a>
   <a href="#annotations">Variant annotations</a>
   <a href="#views">Views</a>
@@ -105,6 +106,7 @@
         <tr><td><code>BAM</code></td><td>.bam, with or without its .bai index</td><td>The name, or BAM's own marker inside the file</td></tr>
         <tr><td><code>bigWig</code>, <code>bigBed</code></td><td>.bw, .bigWig, .bb, .bigBed</td><td>Their own marker at the start of the file</td></tr>
         <tr><td><code>Clustal</code>, <code>Stockholm</code></td><td>.aln, .clustal, .sto, .sth, .stockholm</td><td>A CLUSTAL (or MUSCLE or Kalign) first line, or <code># STOCKHOLM</code>; a row per sequence, and the Align view</td></tr>
+        <tr><td><code>Newick</code>, <code>Nexus</code></td><td>.nwk, .newick, .tree, .tre, .treefile, .nex, .nexus</td><td>Brackets ending in <code>;</code>, or <code>#NEXUS</code> with a TREES block; a row per node, and the Tree view</td></tr>
         <tr><td><code>GenBank / EMBL</code></td><td>.gb, .gbk, .gbff, .embl</td><td>A LOCUS line (GenBank) or ID line (EMBL); a row per feature, with a feature map in Stats</td></tr>
         <tr><td><code>PDB / mmCIF</code></td><td>.pdb, .ent, .cif, .mmcif</td><td>ATOM and HETATM lines, or a <code>data_</code> block with atoms</td></tr>
         <tr><td><code>CSV/TSV</code></td><td>.csv, .tsv</td><td>Comma or tab delimited</td></tr>
@@ -242,6 +244,23 @@
       <li><strong>Export</strong> saves the alignment as aligned FASTA, gaps kept; <strong>Save PNG</strong> saves what is in view.</li>
     </ul>
     <p>The figures agree with Biopython's reading of the same files, and the conservation marks with the line Clustal itself wrote.</p>
+  </div>
+</details>
+
+<!-- ════════════════════════════════════════════════════ -->
+<h2 id="trees">Trees</h2>
+
+<details open>
+  <summary>Newick and Nexus trees in the Tree view</summary>
+  <div class="detail-body">
+    <p>A Newick file, or a Nexus file with a TREES block (its TRANSLATE table is used), has a <strong>Tree</strong> view. The table has a row per node: tip or inner, name, branch length, distance from the root, support, the tips below it and its parent. Stats gives the counts, the total branch length, the root-to-tip distances (without the branch above the root) and the support values. A number in an inner node's label is its support value, as Biopython reads it; any other label, such as GTDB's <code>100.0:g__Methanosarcina</code>, is its name.</p>
+    <ul>
+      <li><strong>Phylogram</strong> draws branch lengths to scale, with a scale bar; <strong>Cladogram</strong> lines the tips up. <strong>Ladderize</strong> orders each node's children, smaller first.</li>
+      <li><strong>Support</strong> shows support values and inner node names. <strong>Closer</strong> and <strong>Wider</strong> change the room between tips.</li>
+      <li><strong>Find names</strong> marks matching tips, and inner nodes with their whole clade, with the path to the root.</li>
+      <li>Click a node for its details; double-click to see its row. A file with several trees has a list to choose one. <strong>Save SVG</strong> saves the drawing; Export saves the trees as Newick.</li>
+    </ul>
+    <p>The figures agree with Biopython's Bio.Phylo on the same files.</p>
   </div>
 </details>
 
@@ -575,6 +594,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
         <tr><td><span class="btn">3D</span></td><td>A PDB or mmCIF structure (<span class="kbd">6</span>)</td></tr>
         <tr><td><span class="btn">Scatter</span></td><td>Two columns of numbers as points (<span class="kbd">7</span>)</td></tr>
         <tr><td><span class="btn">Trace</span></td><td>A Sanger read's chromatogram (<span class="kbd">8</span>)</td></tr>
+        <tr><td><span class="btn">Tree</span></td><td>A Newick or Nexus tree as a phylogram or cladogram</td></tr>
         <tr><td><span class="btn">Align</span></td><td>A multiple sequence alignment, coloured, with conservation and a logo (<span class="kbd">0</span>)</td></tr>
         <tr><td><span class="btn">Compare</span></td><td>Open files side by side (<span class="kbd">9</span>)</td></tr>
         <tr><td><span class="btn">Summary</span></td><td>Show the summary beside the table (<span class="kbd">S</span>)</td></tr>

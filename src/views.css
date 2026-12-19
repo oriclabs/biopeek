@@ -51,6 +51,24 @@ html.dark .vw-tk-bar { color-scheme: dark; }
 .vw-msa-scroll:focus-visible { outline: 2px solid var(--vw-accent); outline-offset: -2px; }
 .vw-msa-sizer { position: relative; }
 .vw-msa-canvas { position: absolute; left: 0; top: 0; display: block; }
+
+/* Trees */
+.vw-tree { display: flex; flex-direction: column; height: 100%; min-height: 360px; }
+.vw-tree-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--vw-border); }
+.vw-tree-select, .vw-tree-find { font: inherit; font-size: 12px; background: var(--vw-tab-bg); color: var(--vw-text); border: 1px solid var(--vw-border); border-radius: 5px; padding: 3px 6px; }
+.vw-tree-find { width: 170px; }
+.vw-tree-toggle[aria-pressed="true"] { border-color: var(--vw-accent); color: var(--vw-accent); box-shadow: inset 0 0 0 1px var(--vw-accent); }
+.vw-tree-status { padding: 4px 14px; font-size: 12px; color: var(--vw-text-dim); border-bottom: 1px solid var(--vw-border); min-height: 18px; overflow-wrap: anywhere; }
+.vw-tree-area { flex: 1 1 auto; overflow: auto; padding: 4px 8px; min-height: 300px; }
+.vw-tree-area:focus-visible { outline: 2px solid var(--vw-accent); outline-offset: -2px; }
+.vw-tree-area svg { display: block; }
+.vw-tree-branches { stroke: var(--vw-text-dim); stroke-width: 1.2; fill: none; }
+.vw-tree-hit { stroke: var(--vw-amber); stroke-width: 2.5; fill: none; }
+.vw-tree-label { fill: var(--vw-text); font-size: 11px; font-family: var(--vw-sans); cursor: pointer; }
+.vw-tree-found { fill: var(--vw-amber); font-weight: 700; }
+.vw-tree-support { fill: var(--vw-text-dim); font-size: 9px; font-family: var(--vw-sans); }
+.vw-tree-support.vw-tree-found { fill: var(--vw-amber); font-weight: 700; }
+.vw-tree-scale { fill: var(--vw-text-dim); font-size: 10px; font-family: var(--vw-sans); }
 .vw-tk-canvas { display: block; cursor: grab; touch-action: pan-y; }
 .vw-tk-drag .vw-tk-canvas { cursor: grabbing !important; }
 .vw-tk-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 28px; padding: 4px 14px; border-bottom: 1px solid var(--vw-border); background: var(--vw-tab-bg); color: var(--vw-text-dim); font-size: 13px; }

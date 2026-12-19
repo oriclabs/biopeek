@@ -20,6 +20,7 @@ const SHELL = [
   "abif.js?v=__BIOPEEK_BUILD__",
   "trace.js?v=__BIOPEEK_BUILD__",
   "msa.js?v=__BIOPEEK_BUILD__",
+  "tree.js?v=__BIOPEEK_BUILD__",
   "tabix.js?v=__BIOPEEK_BUILD__",
   "compare.js?v=__BIOPEEK_BUILD__",
   "intersect.js?v=__BIOPEEK_BUILD__",

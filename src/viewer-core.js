@@ -37,11 +37,13 @@
     genbank: { icon: "📜", color: "#4ade80" },
     structure: { icon: "🧊", color: "#2dd4bf" },
     alignment: { icon: "🧩", color: "#f472b6" },
+    tree: { icon: "🌳", color: "#86efac" },
     txt:   { icon: "📄", color: "#94a3b8" }
   };
 
   // Stage 2: Content-based format detection (text files)
   var ALIGNMENT_EXTS = { aln: 1, clustal: 1, clw: 1, clustalw: 1, sto: 1, sth: 1, stk: 1, stockholm: 1 };
+  var TREE_EXTS = { nwk: 1, newick: 1, tree: 1, tre: 1, treefile: 1, nex: 1, nexus: 1, nxs: 1, contree: 1 };
   function detectFormatFromName(name) {
     // calls.vcf.gz and calls.vcf.bgz are both a VCF
     var ext = (name.replace(/\.(gz|bgz)$/i, "").match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
@@ -56,6 +58,7 @@
     if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") return "genbank";
     if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif") return "structure";
     if (ALIGNMENT_EXTS[ext]) return "alignment";
+    if (TREE_EXTS[ext]) return "tree";
     return null;
   }
 
@@ -107,6 +110,7 @@
     if (ext === "gb" || ext === "gbk" || ext === "gbff" || ext === "genbank" || ext === "embl") ext = "genbank";
     if (ext === "pdb" || ext === "ent" || ext === "cif" || ext === "mmcif") ext = "structure";
     if (ALIGNMENT_EXTS[ext]) ext = "alignment";
+    if (TREE_EXTS[ext]) ext = "tree";
 
     // Content sniff first (overrides wrong extensions)
     var head = text.substring(0, 2000);
@@ -123,6 +127,9 @@
     if (head.indexOf("##gff-version") !== -1) return "gff";
     // Clustal (and MUSCLE's and Kalign's Clustal output) and Stockholm
     if (/^\s*(CLUSTAL|MUSCLE \(|PROBCONS|Kalign \(.*Clustal|# STOCKHOLM)/i.test(head)) return "alignment";
+    // Nexus with a TREES block; Newick: brackets, ending in ";"
+    if (/^\s*#NEXUS/i.test(head)) return /begin\s+trees\s*;/i.test(text) ? "tree" : "txt";
+    if (/^\s*\(/.test(head) && head.split("\n")[0].indexOf("\t") === -1 && /\)[^()]*;\s*$/.test(text.slice(-4000))) return "tree";
 
     // FASTA: starts with >
     if (firstLine.charAt(0) === ">" && /^>[^\t]+/.test(firstLine)) return "fasta";

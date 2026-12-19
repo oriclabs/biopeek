@@ -29,6 +29,7 @@
   var Bbi = window.BioPeekBbi; // bbi.js: bigWig and bigBed
   var Trace = window.BioPeekTrace; // trace.js: their chromatogram
   var Msa = window.BioPeekMsa; // msa.js: multiple sequence alignments
+  var Tree = window.BioPeekTree; // tree.js: Newick and Nexus trees
   var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
   var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
   var Scatter = window.BioPeekScatter; // scatter.js
@@ -303,6 +304,7 @@
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
     gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1, aln: 1, clustal: 1, clw: 1, sto: 1, sth: 1, stk: 1, stockholm: 1, afa: 1, afasta: 1, fas: 1, mfa: 1,
+    nwk: 1, newick: 1, tree: 1, tre: 1, treefile: 1, nex: 1, nexus: 1, nxs: 1, contree: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
     pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
   };
@@ -1277,6 +1279,7 @@
       case "genbank": result = parseGenbank(text); break;
       case "structure": result = Structure.parse(name, text); break;
       case "alignment": result = Msa.table(Msa.parse(text)); break;
+      case "tree": result = Tree.table(Tree.parse(text)); break;
       default:
         // Auto-detect delimiter for plain text files
         var body = text.substring(core.tablePreamble(text));
@@ -2647,6 +2650,7 @@
     document.getElementById("vw-view-scatter").style.display = hasScatter(f) ? "" : "none";
     document.getElementById("vw-view-trace").style.display = f.parsed.abif ? "" : "none";
     document.getElementById("vw-view-align").style.display = alignmentOf(f) ? "" : "none";
+    document.getElementById("vw-view-tree").style.display = f.parsed.tree ? "" : "none";
     document.getElementById("vw-view-compare").style.display = files.length >= 2 ? "" : "none";
 
     // Show diff button when 2+ same-format files are open
@@ -2874,7 +2878,7 @@
   function applyView(v) {
     currentView = v;
     document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.toggle("active", b.getAttribute("data-view") === v); });
-    searchInput.style.display = ["console", "tracks", "structure", "scatter", "trace", "compare", "align"].indexOf(v) !== -1 ? "none" : "";
+    searchInput.style.display = ["console", "tracks", "structure", "scatter", "trace", "compare", "align", "tree"].indexOf(v) !== -1 ? "none" : "";
   }
   function syncModeButtons() {
     var tb = document.getElementById("vw-transpose-btn");
@@ -3147,6 +3151,10 @@
         case "structure": renderStructureView(f); break;
         case "scatter": renderScatterView(f); break;
         case "trace": renderTraceView(f); break;
+        case "tree":
+          if (f.parsed.tree) liveView = Tree.mount(contentEl, { tree: f.parsed.tree, name: f.displayName || f.name, state: (f._tree = f._tree || {}), save: downloadBlob, showRow: function(row) { openAtRow(activeTab, row); } });
+          else { applyView("table"); renderTableView(f); }
+          break;
         case "align":
           if (alignmentOf(f)) renderAlignView(f);
           else { applyView("table"); renderTableView(f); }
@@ -8945,6 +8953,8 @@
     } else if (targetFormat === "tsv") {
       lines.push(cols.join("\t"));
       rows.forEach(function(r) { lines.push(r.join("\t")); });
+    } else if (targetFormat === "newick" && f.parsed.format === "tree") {
+      f.parsed.tree.trees.forEach(function(t) { lines.push(Tree.newick(t)); });
     } else if (targetFormat === "fasta" && f.parsed.format === "alignment") {
       // The aligned sequences, gaps kept: aligned FASTA
       f.parsed.msa.names.forEach(function(n, i) {
@@ -10405,7 +10415,7 @@
   });
 
   // View mode buttons (with transition animation - Feature 9)
-  ["table", "stats", "raw", "console", "tracks", "structure", "scatter", "trace", "compare", "align"].forEach(function(v) {
+  ["table", "stats", "raw", "console", "tracks", "structure", "scatter", "trace", "compare", "align", "tree"].forEach(function(v) {
     document.getElementById("vw-view-" + v).addEventListener("click", function() {
       if (currentView === v && !diffMode) return;
       applyView(v);
@@ -10800,6 +10810,7 @@
     if (f.parsed.format === "genbank" && (f.parsed.records || []).some(function(r) { return r.sequence; })) formats.push({ label: "Sequence as FASTA", fmt: "convert:fasta" });
     if (f.parsed.format === "genbank") formats.push({ label: "Features as GFF3", fmt: "convert:gff" });
     if (f.parsed.format === "alignment") formats.push({ label: "Alignment as FASTA (gaps kept)", fmt: "convert:fasta" });
+    if (f.parsed.format === "tree") formats.push({ label: "Trees as Newick", fmt: "convert:newick" });
 
     formats.forEach(function(item) {
       var btn = document.createElement("div");
@@ -10814,7 +10825,7 @@
           var target = item.fmt.split(":")[1];
           var converted = convertFormat(f, target);
           if (converted) {
-            var ext = target === "fasta-rc" ? ".rc.fa" : target === "fasta" ? ".fa" : target === "gff" ? ".gff3" : "." + target;
+            var ext = target === "fasta-rc" ? ".rc.fa" : target === "fasta" ? ".fa" : target === "gff" ? ".gff3" : target === "newick" ? ".nwk" : "." + target;
             var blob = new Blob([converted], { type: "text/plain" });
             var url = URL.createObjectURL(blob);
             var a = document.createElement("a");
