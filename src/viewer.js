@@ -5761,6 +5761,38 @@
     });
   }
 
+  // A BioLang notebook for the open file: the records shown, BioPeek's
+  // figures, and cells that summarise and chart them
+  function saveNotebook(f) {
+    var view = describeView(f);
+    if (!core.notebookFromView(view, { made: "", version: "", bytes: 0, size: "", shown: 0, total: 0 })) {
+      showToast("BioLang has no reader for " + (f.parsed.label || f.parsed.format) + " files, so no notebook can read this one");
+      return;
+    }
+    var fmt = f.bam ? "bam" : f.parsed.format, stats = shownStats(f);
+    var figures = Object.keys(stats).map(function(k) { var a = Metrics && Metrics.about(fmt, k); return [k, typeof stats[k] === "number" ? stats[k].toLocaleString("en-US") : String(stats[k]), a ? a.what : ""]; });
+    var groupCol = -1;
+    if (f.parsed.format === "csv" || f.parsed.format === "tsv") {
+      var sample = f.parsed.rows.slice(0, 5000);
+      for (var ci = 0; ci < f.parsed.columns.length && groupCol < 0; ci++) {
+        if (f.parsed.colTypes[ci] === "num") continue;
+        var seen = new Set();
+        for (var i = 0; i < sample.length && seen.size <= 30; i++) seen.add(String(sample[i][ci]));
+        if (seen.size >= 2 && seen.size <= 30 && seen.size < sample.length) groupCol = ci;
+      }
+    }
+    var whole = f.fileRef ? hashFile(f) : Promise.resolve(f.text && !f.truncated ? core.sha256().update(new TextEncoder().encode(f.text)).hex() : null);
+    whole.then(function(sha) {
+      var text = core.notebookFromView(view, {
+        sha256: sha, bytes: f.fileRef ? f.fileRef.size : f.size, size: formatBytes(f.size), version: productVersion(), made: new Date().toISOString(),
+        shown: getFilteredRows(f).length, total: f.parsed.rows.length, figures: figures, groupCol: groupCol,
+        partial: !!((f.truncated && !f._loadedInFull) || f._paged || f.parsed._streaming), protein: f.parsed.seqType === "protein", warnings: f.parsed.warnings || []
+      });
+      downloadBlob(new Blob([text], { type: "text/markdown" }), f.name.replace(/\.(gz|bgz|zst)$/i, "").replace(/\.[^.]+$/, "") + ".bln");
+      showToast("Notebook saved: open it with bl notebook, or in BioLang Studio");
+    }).catch(function(e) { showToast("The notebook could not be made: " + (e && e.message || e)); });
+  }
+
   function downloadStats(f, format) {
     var stats = shownStats(f);
     var text = getStatsText(stats, format);
@@ -11757,6 +11789,7 @@
       var formats = [["csv", "CSV"], ["tsv", "TSV"]];
       if (["bed", "vcf", "sam"].indexOf(f.parsed.format) !== -1) formats.push([f.parsed.format, f.parsed.format.toUpperCase()]);
       formats.forEach(function(x) { add("Export as " + x[1], "The rows shown, with the table's filters", function() { exportData(x[0]); }); });
+      if (["vcf", "csv", "tsv", "fasta", "fastq", "bed", "gff", "sam"].indexOf(f.parsed.format) !== -1 && !f.bam) add("Save as a BioLang notebook (.bln)", "Reads the file, gives the records shown, works out and charts the figures again", function() { saveNotebook(f); });
       add("Close this tab", f.name, function() { closeTab(activeTab); });
       if (files.filter(Boolean).length > 1) {
         add("Next tab", "", function() { cycleTab(1); });
@@ -13395,6 +13428,18 @@
               node.remove();
             });
             node.appendChild(xlsxItem);
+            var nbItem = document.createElement("div");
+            nbItem.style.cssText = htmlItem.style.cssText;
+            nbItem.textContent = "BioLang notebook (.bln)";
+            nbItem.title = "A notebook that reads this file, gives the records shown, and works out and charts the figures again";
+            nbItem.addEventListener("mouseenter", function() { nbItem.style.background = "var(--vw-row-hover)"; });
+            nbItem.addEventListener("mouseleave", function() { nbItem.style.background = ""; });
+            nbItem.addEventListener("click", function() {
+              var f = files[activeTab];
+              if (f) saveNotebook(f);
+              node.remove();
+            });
+            node.appendChild(nbItem);
             // Placed again: these two items arrive after the menu was placed.
             var exportBtn = document.getElementById("vw-export-btn");
             if (exportBtn) placePopup(node, exportBtn.getBoundingClientRect());

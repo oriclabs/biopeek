@@ -1666,6 +1666,102 @@
     return { code: lines.join("\n"), notes: notes };
   }
 
+  // ── A BioLang notebook (.bln, version 1) for the open file ─────
+  // What each format's numbers and groups are, read from BioLang's records
+  var NB_NUMBERS = {
+    vcf: [["QUAL", "r.qual"]],
+    gff: [["length", 'r["end"] - r.start + 1']],
+    sam: [["MAPQ", "r.mapq"]],
+    bed: [["length", 'r["end"] - r.start']],
+    fasta: [["length", "r.length"], ["GC %", "gc_content(r.seq) * 100"]],
+    fastq: [["length", "r.length"], ["mean quality", "mean_phred(r.quality)"]]
+  };
+  var NB_GROUPS = { vcf: ["CHROM", "r.chrom"], gff: ["type", 'r["type"]'], sam: ["RNAME", "r.rname"], bed: ["chrom", "r.chrom"] };
+  function nbScalar(v) {
+    v = String(v);
+    return /^[A-Za-z0-9][A-Za-z0-9 ._()+-]*$/.test(v) && !/: |\s#/.test(v) && v.trim() === v ? v : JSON.stringify(v);
+  }
+  // Plain ```bl cells, which BioLang 1.9 runs too (it shows a cell with
+  // {attributes} as text); the first line says what the cell is
+  function nbCell(what, code) {
+    return "```bl\n" + (what ? "# " + what + "\n" : "") + code + "\n```";
+  }
+  // view: describeView's; info: { sha256, bytes, size, version, made (ISO),
+  // shown (records the table shows), total (records read), partial (true
+  // when BioPeek read only the start of the file), protein, warnings,
+  // figures: [[label, value, what]], groupCol (a CSV/TSV column to count
+  // by, or -1) }
+  function notebookFromView(view, info) {
+    var made = bioLangFromView(view);
+    if (!made.code) return null;
+    var lines = made.code.split("\n");
+    if (lines[lines.length - 1] === "data") lines.pop();
+    var filtered = info.shown !== info.total, n = function(x) { return Number(x).toLocaleString("en-US"); };
+    var out = [
+      "---",
+      "bln: 1",
+      "title: " + nbScalar(view.file + ", as BioPeek showed it"),
+      "date: " + info.made.slice(0, 10),
+      'biolang: ">=1.9"'
+    ];
+    // Only key: value lines, which BioLang 1.9 reads too (an inputs: list
+    // would need a url for input() to fetch; the file is local)
+    out.push("---", "", "# " + view.file, "");
+    out.push("BioPeek " + info.version + " made this notebook from `" + view.file + "` (" + info.size + (info.bytes >= 1024 ? ", " + n(info.bytes) + " bytes" : "") + (info.sha256 ? ", SHA-256 `" + info.sha256 + "`" : "") + ") on " + info.made.replace("T", " ").replace(/\.\d+Z$/, " UTC") + ". " +
+      "The code reads the file by its name, so keep the notebook in the folder that holds it; `sha256sum` (or `Get-FileHash` on Windows) on the file should give the same SHA-256.", "");
+    out.push("## The records", "");
+    var exact = !made.notes.length;
+    if (info.partial) out.push("BioPeek read the first " + n(info.total) + " records of the file (it reads a large file in part) and the table showed " + (filtered ? n(info.shown) + " of them" : "them all") +
+      ". This cell reads the whole file" + (filtered ? (exact ? ", with the same filters, search and order." : "; it cannot give the same ones: " + made.notes.join("; ") + ".") : "."), "");
+    else out.push(filtered ? "The table showed " + info.shown.toLocaleString("en-US") + " of " + info.total.toLocaleString("en-US") + " records, with its filters, search and order. " +
+        (exact ? "This cell gives the same ones, in the same order." : "This cell cannot give exactly the same ones: " + made.notes.join("; ") + ".") :
+      "The table showed all " + info.total.toLocaleString("en-US") + " records" + (view.sort && view.sort.length ? ", sorted. " + (exact ? "This cell gives them in the same order." : "This cell cannot give the same order: " + made.notes.join("; ") + ".") : "."), "");
+    if (info.warnings && info.warnings.length) {
+      out.push("BioPeek warned about this file; BioLang may refuse to read it until it is mended:", "");
+      info.warnings.forEach(function(w) { out.push("- " + String(w).replace(/\r?\n/g, " ")); });
+      out.push("");
+    }
+    out.push(nbCell("", lines.join("\n") + '\nprintln(f"{len(data)} records")'), "");
+    if (info.figures && info.figures.length) {
+      out.push("## BioPeek's figures", "", (filtered ? "For all the records BioPeek read, not only those shown. " : "") + "The cells below work some of them out again.", "");
+      out.push("| Figure | Value | What it is |", "|---|---|---|");
+      var cell = function(s) { return String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " "); };
+      info.figures.forEach(function(fg) { out.push("| " + cell(fg[0]) + " | " + cell(fg[1]) + " | " + cell(fg[2] || "") + " |"); });
+      out.push("");
+    }
+    var hidden = view.hidden || [], numbers = [], group = null;
+    if (view.format === "csv" || view.format === "tsv") {
+      view.columns.forEach(function(c, ci) {
+        if (numbers.length < 4 && view.colTypes[ci] === "num" && hidden.indexOf(ci) < 0) numbers.push([c, "number(" + blField(c) + ")"]);
+      });
+      if (info.groupCol >= 0 && hidden.indexOf(info.groupCol) < 0) group = [view.columns[info.groupCol], blField(view.columns[info.groupCol])];
+    } else if (!(hidden.length && view.format !== "vcf")) {
+      numbers = (NB_NUMBERS[view.format] || []).filter(function(x) { return !(info.protein && /gc_content/.test(x[1])); });
+      group = NB_GROUPS[view.format] || null;
+    }
+    if (numbers.length) {
+      out.push("## Numbers", "");
+      if (view.format === "csv" || view.format === "tsv") {
+        out.push("A column BioPeek counts as numbers may hold some text (such as X and Y among chromosome numbers); BioLang then reads it all as text. `number` reads a value as BioPeek does: a number, or text that is one.", "");
+        out.push(nbCell("number: a value as BioPeek reads it", "fn number(v) { if is_num(v) { v } else { try { float(v) } catch e { nil } } }"), "");
+      }
+      numbers.forEach(function(n) {
+        out.push(nbCell("Summary of " + n[0], "data |> map(|r| " + n[1] + ") |> filter(|v| is_num(v)) |> summary()"), "");
+      });
+    }
+    if (numbers.length || group) {
+      out.push("## Charts", "");
+      numbers.forEach(function(n) {
+        out.push(nbCell("Histogram of " + n[0], "histogram(data |> map(|r| " + n[1] + ") |> filter(|v| is_num(v)), {title: " + blString(n[0]) + "})"), "");
+      });
+      if (group) {
+        out.push(nbCell("Records by " + group[0], "let counts = to_table(data |> map(|r| {key: str(" + group[1] + ")}) |> count_by(\"key\"))\n" +
+          "plot(counts, {type: \"bar\", x: \"key\", y: \"count\", title: " + blString("Records by " + group[0]) + "})"), "");
+      }
+    }
+    return out.join("\n");
+  }
+
   // ── Genome browser links ───────────────────────────────────────
   // Each assembly with its UCSC database and the Ensembl site and species
   // that show the same assembly. Ensembl's main site shows only the newest
@@ -1821,6 +1917,7 @@
     blString: blString,
     uniqueNames: uniqueNames,
     consoleSnippets: consoleSnippets,
+    notebookFromView: notebookFromView,
     firstRowIsData: firstRowIsData,
     distinctCounter: distinctCounter,
     vcfVariantStats: vcfVariantStats,
