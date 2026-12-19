@@ -228,3 +228,25 @@ test("one model of an mmCIF NMR entry, for the 3D view", () => {
   // a file with one model keeps all its atoms
   assert.equal(structure.parseCif(structure.cifModel(text("1CRN.cif"), 1)).structure.atoms, structure.parseCif(text("1CRN.cif")).structure.atoms);
 });
+
+test("backbone angles, contacts and pockets: 1CRN as Biopython gives them", () => {
+  // Biopython 1.87: PPBuilder phi/psi, CA pairs under 8 Å (whole files are
+  // compared in scripts/check-structure-geometry.mjs)
+  const info = structure.parse("1CRN.pdb", fs.readFileSync(path.join(__dirname, "..", "fixtures", "structures", "1CRN.pdb"), "utf8")).structure;
+  const angles = structure.phiPsi(info);
+  assert.equal(angles.length, 46);
+  assert.equal(angles[0].phi, null);
+  assert.ok(Math.abs(angles[0].psi - 147.66003) < 0.01);
+  assert.ok(Math.abs(angles[20].phi - -52.67475) < 0.01 && Math.abs(angles[20].psi - 136.34422) < 0.01);
+  assert.equal(angles[45].psi, null);
+  assert.equal(structure.contacts(info, 8).pairs.length / 2, 203);
+  assert.equal(structure.letterOf(info.residues[0]), "T");
+  // A ligand put 3 Å from THR 21's CA has that residue in its pocket
+  const ca = info.residues[20].ax.slice(3, 6);
+  const lig = (n, dx) => "HETATM" + String(400 + n).padStart(5) + "  C" + n + "  LIG A 101    " + [ca[0] + dx, ca[1], ca[2]].map((v) => v.toFixed(3).padStart(8)).join("") + "  1.00 10.00           C";
+  const text = fs.readFileSync(path.join(__dirname, "..", "fixtures", "structures", "1CRN.pdb"), "utf8").replace(/^END\s*$/m, lig(1, 3) + "\n" + lig(2, 4.4) + "\nEND");
+  const withLig = structure.parse("x.pdb", text).structure, at = withLig.residues.findIndex((r) => r.name === "LIG");
+  const near = structure.pocket(withLig, at, 5).map((i) => withLig.residues[i].num);
+  assert.ok(near.includes(21), near.join(","));
+  assert.ok(!near.includes(1));
+});

@@ -23,7 +23,8 @@
       var key = model + "|" + chain + "|" + num + "|" + ins + "|" + name;
       r = this.byKey.get(key);
       if (!r) {
-        r = { model: model, chain: chain, num: num, ins: ins, name: name, het: het, atoms: 0, b: 0, bs: 0, occ: Infinity, sx: 0, sy: 0, sz: 0, at: null, names: 0, ss: "" };
+        r = { model: model, chain: chain, num: num, ins: ins, name: name, het: het, atoms: 0, b: 0, bs: 0, occ: Infinity, sx: 0, sy: 0, sz: 0, at: null, names: 0, ss: "",
+          an: [], ax: [], ao: [] };
         this.byKey.set(key, r);
         this.list.push(r);
       }
@@ -35,6 +36,11 @@
     if (isFinite(b)) { r.b += b; r.bs++; }
     if (isFinite(occ) && occ < r.occ) r.occ = occ;
     r.sx += x; r.sy += y; r.sz += z;
+    // Each atom once: of its alternate places, the one most occupied (the
+    // first of equals), as Biopython chooses
+    var k = r.an.indexOf(atom), o = isFinite(occ) ? occ : 1;
+    if (k === -1) { r.an.push(atom); r.ax.push(x, y, z); r.ao.push(o); }
+    else if (o > r.ao[k]) { r.ax[3 * k] = x; r.ax[3 * k + 1] = y; r.ax[3 * k + 2] = z; r.ao[k] = o; }
     // The residue's place: its alpha carbon, or C1' of a nucleotide
     if (atom === "CA") { r.names |= 1; if (!r.at) r.at = [x, y, z]; }
     else if (atom === "C1'" || atom === "C1*") { r.names |= 8; if (!r.at) r.at = [x, y, z]; }
@@ -317,6 +323,7 @@
     info.counts = counts;
     info.bRange = bAtoms ? [bMin, bMax] : null;
     info.anyIns = anyIns;
+    info.residues = list;
     return { columns: columns, colTypes: types, rows: rows, label: info.format === "pdb" ? "PDB" : "mmCIF", stats: stats, structure: info, warnings: (info.problems || []).slice() };
   }
 
@@ -365,7 +372,85 @@
       legend: info.chains.slice(0, 20).map(function(c) { return [chains[c.id], "Chain " + (c.id || "(no name)")]; }).concat(info.chains.length > 20 ? [["", "and " + (info.chains.length - 20) + " more"]] : []) };
   }
 
-  var api = { parse: parse, parsePdb: parsePdb, parseCif: parseCif, cifModel: cifModel, colouring: colouring, plddtColour: plddtColour, ramp: ramp };
+  // One letter for a residue of the sequence strip
+  var ONE = { ALA: "A", ARG: "R", ASN: "N", ASP: "D", CYS: "C", GLN: "Q", GLU: "E", GLY: "G", HIS: "H", ILE: "I", LEU: "L", LYS: "K", MET: "M", PHE: "F", PRO: "P", SER: "S", THR: "T", TRP: "W", TYR: "Y", VAL: "V",
+    SEC: "U", PYL: "O", MSE: "M", ASX: "B", GLX: "Z", UNK: "X", A: "A", C: "C", G: "G", U: "U", T: "T", I: "I", DA: "A", DC: "C", DG: "G", DT: "T", DU: "U", DI: "I", N: "N", DN: "N" };
+  function letterOf(r) { return ONE[r.name] || (r.type === "protein" ? "X" : r.type === "DNA" || r.type === "RNA" ? "N" : ""); }
+
+  // ── Geometry: backbone angles, contacts, pockets ────────────────
+
+  function atomOf(r, name) { var k = r.an.indexOf(name); return k === -1 ? null : [r.ax[3 * k], r.ax[3 * k + 1], r.ax[3 * k + 2]]; }
+  function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
+  function dihedral(p0, p1, p2, p3) {
+    var b0 = [p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2]], b1 = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]], b2 = [p3[0] - p2[0], p3[1] - p2[1], p3[2] - p2[2]];
+    var n1 = Math.hypot(b1[0], b1[1], b1[2]);
+    b1 = [b1[0] / n1, b1[1] / n1, b1[2] / n1];
+    var dot = function(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    var v = [b0[0] - dot(b0, b1) * b1[0], b0[1] - dot(b0, b1) * b1[1], b0[2] - dot(b0, b1) * b1[2]];
+    var w = [b2[0] - dot(b2, b1) * b1[0], b2[1] - dot(b2, b1) * b1[1], b2[2] - dot(b2, b1) * b1[2]];
+    var x = dot(v, w), cr = [b1[1] * v[2] - b1[2] * v[1], b1[2] * v[0] - b1[0] * v[2], b1[0] * v[1] - b1[1] * v[0]];
+    return Math.atan2(dot(cr, w), x) * 180 / Math.PI;
+  }
+  // phi and psi of each amino acid of a model, as Biopython's polypeptide
+  // builder gives them: residues follow on when the C of one is within
+  // 1.8 Å of the N of the next. [{ i (residue), phi, psi }] (null at ends)
+  function phiPsi(info, model) {
+    var list = info.residues, out = [], prev = null;
+    model = model === undefined ? info.models[0] : model;
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (r.model !== model || r.type !== "protein") { prev = null; continue; }
+      var n = atomOf(r, "N"), ca = atomOf(r, "CA"), c = atomOf(r, "C");
+      if (!n || !ca || !c) { prev = null; continue; }
+      var linked = prev && prev.r.chain === r.chain && dist(prev.c, n) <= 1.8;
+      var cur = { i: i, phi: linked ? dihedral(prev.c, n, ca, c) : null, psi: null, n: n, ca: ca, c: c, r: r };
+      if (linked) prev.psi = dihedral(prev.n, prev.ca, prev.c, n);
+      out.push(cur);
+      prev = cur;
+    }
+    // A residue joined to neither neighbour has no angles, and is no peptide
+    return out.filter(function(x) { return x.phi !== null || x.psi !== null; }).map(function(x) { return { i: x.i, phi: x.phi, psi: x.psi }; });
+  }
+  // Pairs of polymer residues of a model whose alpha carbons (C1' for
+  // nucleotides) are within `cutoff` Å: { order (residue indices), pairs }
+  function contacts(info, cutoff, model) {
+    model = model === undefined ? info.models[0] : model;
+    var order = [], pts = [];
+    info.residues.forEach(function(r, i) {
+      if (r.model !== model || (r.type !== "protein" && r.type !== "DNA" && r.type !== "RNA")) return;
+      var p = atomOf(r, "CA") || atomOf(r, "C1'") || atomOf(r, "C1*");
+      if (p) { order.push(i); pts.push(p); }
+    });
+    var grid = new Map(), key = function(a, b, c) { return a + "," + b + "," + c; }, cell = function(v) { return Math.floor(v / cutoff); };
+    pts.forEach(function(p, k) { var g = key(cell(p[0]), cell(p[1]), cell(p[2])); var a = grid.get(g); if (a) a.push(k); else grid.set(g, [k]); });
+    var pairs = [];
+    pts.forEach(function(p, k) {
+      var cx = cell(p[0]), cy = cell(p[1]), cz = cell(p[2]);
+      for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) for (var dz = -1; dz <= 1; dz++) {
+        var a = grid.get(key(cx + dx, cy + dy, cz + dz));
+        if (a) for (var m = 0; m < a.length; m++) if (a[m] > k && dist(p, pts[a[m]]) < cutoff) pairs.push(k, a[m]);
+      }
+    });
+    return { order: order, pairs: pairs };
+  }
+  // Residues of the same model with an atom within `cutoff` Å of an atom of
+  // residue `at` (waters left out): their indices, in file order
+  function pocket(info, at, cutoff) {
+    var lig = info.residues[at], near = [];
+    info.residues.forEach(function(r, i) {
+      if (i === at || r.model !== lig.model || r.type === "water") return;
+      for (var a = 0; a < r.an.length; a++) {
+        var p = [r.ax[3 * a], r.ax[3 * a + 1], r.ax[3 * a + 2]];
+        for (var b = 0; b < lig.an.length; b++) {
+          if (dist(p, [lig.ax[3 * b], lig.ax[3 * b + 1], lig.ax[3 * b + 2]]) <= cutoff) { near.push(i); return; }
+        }
+      }
+    });
+    return near;
+  }
+
+  var api = { parse: parse, parsePdb: parsePdb, parseCif: parseCif, cifModel: cifModel, colouring: colouring, plddtColour: plddtColour, ramp: ramp,
+    phiPsi: phiPsi, contacts: contacts, pocket: pocket, dihedral: dihedral, letterOf: letterOf };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
   root.BioPeekStructure = api;
 
@@ -686,7 +771,7 @@
       bar.appendChild(b);
       return b;
     }
-    if (info.models.length > 1) choice("Model", info.models.map(function(m) { return [String(m), m + " of " + info.models.length]; }), String(S.model), function(v) { S.model = Number(v); S.chosen = null; addModel(false); });
+    if (info.models.length > 1) choice("Model", info.models.map(function(m) { return [String(m), m + " of " + info.models.length]; }), String(S.model), function(v) { S.model = Number(v); S.chosen = null; S.pocket = null; if (pocketPick) pocketPick.value = ""; buildStrip(); addModel(false); });
     choice("Show as", [["cartoon", "Cartoon"], ["stick", "Sticks"], ["sphere", "Spheres"], ["surface", "Surface"]], S.shape, function(v) { S.shape = v; style(); });
     choice("Colour by", [["chain", "Chain"], ["residue", "Residue kind"], ["bfactor", info.predicted ? "pLDDT, as a range" : "B-factor"], ["plddt", info.predicted ? "pLDDT bands" : "B-factor as pLDDT bands"]], S.colour, function(v) { S.colour = v; style(); });
     if (info.counts.water) {
@@ -698,6 +783,55 @@
       water.appendChild(document.createTextNode(" Water"));
       bar.appendChild(water);
     }
+    // Ligands and ions, chains: shown or not
+    S.hiddenChains = S.hiddenChains || {};
+    if (S.ligands === undefined) S.ligands = true;
+    if (info.counts.ligand + info.counts.ion) {
+      var ligLabel = el("label", "vw-3d-choice"), ligTick = el("input");
+      ligTick.type = "checkbox";
+      ligTick.checked = S.ligands;
+      ligTick.addEventListener("change", function() { S.ligands = ligTick.checked; style(); });
+      ligLabel.appendChild(ligTick);
+      ligLabel.appendChild(document.createTextNode(" Ligands"));
+      bar.appendChild(ligLabel);
+    }
+    if (info.chains.length > 1) {
+      var chainsBox = el("details", "vw-3d-chains"), sum = el("summary", "vw-tbtn", "Chains");
+      chainsBox.appendChild(sum);
+      var list = el("div", "vw-3d-chainlist");
+      info.chains.forEach(function(c) {
+        var l = el("label", "vw-3d-choice"), t = el("input");
+        t.type = "checkbox";
+        t.checked = !S.hiddenChains[c.id];
+        t.addEventListener("change", function() { if (t.checked) delete S.hiddenChains[c.id]; else S.hiddenChains[c.id] = true; style(); });
+        l.appendChild(t);
+        l.appendChild(document.createTextNode(" " + (c.id || "(no name)")));
+        list.appendChild(l);
+      });
+      chainsBox.appendChild(list);
+      bar.appendChild(chainsBox);
+      // A click elsewhere in the view, or Escape, closes the list
+      wrap.addEventListener("pointerdown", function(e) { if (chainsBox.open && !chainsBox.contains(e.target)) chainsBox.open = false; });
+      chainsBox.addEventListener("keydown", function(e) { if (e.key === "Escape" && chainsBox.open) { chainsBox.open = false; sum.focus(); e.stopPropagation(); } });
+    }
+    // The pocket around a ligand: residues within 5 Å
+    var ligands = [];
+    info.residues.forEach(function(r, i) { if (r.type === "ligand") ligands.push(i); });
+    var pocketPick = null;
+    if (ligands.length) {
+      pocketPick = choice("Pocket", [["", "None"]].concat(ligands.filter(function(i) { return info.residues[i].model === S.model; }).slice(0, 500).map(function(i) {
+        var r = info.residues[i];
+        return [String(i), r.name + " " + r.num + (r.ins || "") + (r.chain ? " " + r.chain : "")];
+      })), S.pocket === null || S.pocket === undefined ? "" : String(S.pocket), function(v) { showPocket(v === "" ? null : Number(v)); });
+    }
+    var measureBtn = button("Measure", "Click two atoms for their distance, three for an angle", function() {
+      S.measuring = !S.measuring;
+      measureBtn.setAttribute("aria-pressed", S.measuring ? "true" : "false");
+      if (!S.measuring && measure) measure.clear();
+      detail.textContent = S.measuring ? "Click two atoms for their distance, or three for the angle at the middle one." : "";
+    });
+    measureBtn.classList.add("vw-tk-toggle");
+    measureBtn.setAttribute("aria-pressed", S.measuring ? "true" : "false");
     var find = el("input", "vw-tk-go vw-3d-find");
     find.type = "text";
     find.placeholder = "Residue, such as A:45";
@@ -725,6 +859,57 @@
     var detail = el("div", "vw-tk-detail");
     detail.setAttribute("aria-live", "polite");
     wrap.appendChild(detail);
+    // The sequence, a letter per residue; ligands by name
+    var strip = el("div", "vw-3d-seq");
+    strip.tabIndex = 0;
+    strip.setAttribute("role", "listbox");
+    strip.setAttribute("aria-label", "Sequence: click a residue, or use the arrow keys, to go to it");
+    wrap.appendChild(strip);
+    var stripAt = new Map(), stripOrder = [];
+    function buildStrip() {
+      strip.textContent = "";
+      stripAt.clear();
+      stripOrder = [];
+      var chain = null, shown = 0;
+      info.residues.forEach(function(r, i) {
+        if (r.model !== S.model || r.type === "water" || r.type === "ion" || shown > 30000) return;
+        var letter = letterOf(r);
+        if (!letter && r.type !== "ligand") return;
+        if (r.chain !== chain) { chain = r.chain; strip.appendChild(el("span", "vw-3d-seq-chain", (chain || "\u2013") + ":")); }
+        var s = el("span", r.type === "ligand" ? "vw-3d-seq-lig" : "vw-3d-seq-res", r.type === "ligand" ? r.name : letter);
+        s.dataset.row = i;
+        s.title = r.name + " " + r.num + (r.ins || "") + (r.chain ? ", chain " + r.chain : "");
+        s.setAttribute("role", "option");
+        strip.appendChild(s);
+        stripAt.set(i, s);
+        stripOrder.push(i);
+        shown++;
+      });
+      strip.hidden = !stripOrder.length;
+    }
+    function markStrip(i) {
+      var was = strip.querySelector(".vw-3d-seq-on");
+      if (was) { was.classList.remove("vw-3d-seq-on"); was.removeAttribute("aria-selected"); }
+      var s = stripAt.get(i);
+      if (!s) return;
+      s.classList.add("vw-3d-seq-on");
+      s.setAttribute("aria-selected", "true");
+      strip.setAttribute("aria-activedescendant", "");
+      var left = s.offsetLeft - strip.clientWidth / 2;
+      strip.scrollLeft = Math.max(0, left);
+    }
+    strip.addEventListener("click", function(e) {
+      var s = e.target.closest && e.target.closest("[data-row]");
+      if (s) choose(Number(s.dataset.row), true);
+    });
+    strip.addEventListener("keydown", function(e) {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+      e.preventDefault();
+      var at = stripOrder.indexOf(S.chosen), k = e.key === "Home" ? 0 : e.key === "End" ? stripOrder.length - 1 : at === -1 ? 0 : at + (e.key === "ArrowRight" ? 1 : -1);
+      k = Math.max(0, Math.min(stripOrder.length - 1, k));
+      if (stripOrder.length) choose(stripOrder[k], true);
+    });
+    buildStrip();
     var stage = el("div", "vw-3d-stage");
     stage.tabIndex = 0;
     stage.setAttribute("role", "img");
@@ -746,6 +931,7 @@
     }
     function choose(i, move) {
       S.chosen = i;
+      markStrip(i);
       detail.textContent = "";
       detail.appendChild(el("span", "", rowText(i)));
       var b = el("button", "vw-tbtn", "Show in table");
@@ -755,6 +941,25 @@
       if (!viewer) return;
       style();
       if (move) viewer.zoomTo(Object.assign(selectionOf(i), { byres: true, expand: 8 }), 400);
+    }
+    var pocketSet = null;
+    function showPocket(i) {
+      S.pocket = i;
+      pocketSet = null;
+      if (i === null) { detail.textContent = ""; style(); if (viewer) { viewer.zoomTo(); viewer.render(); } return; }
+      var near = pocket(info, i, 5), r = info.residues[i];
+      pocketSet = new Set(near);
+      var names = near.map(function(j) { var x = info.residues[j]; return x.name + " " + x.num + (x.ins || "") + (x.chain && x.chain !== r.chain ? " " + x.chain : ""); });
+      detail.textContent = "";
+      detail.appendChild(el("span", "", near.length + " residue" + (near.length === 1 ? "" : "s") + " within 5 Å of " + r.name + " " + r.num + (r.chain ? " (chain " + r.chain + ")" : "") + ": " + names.join(", ") + "."));
+      var b = el("button", "vw-tbtn", "Show ligand in table");
+      b.type = "button";
+      b.addEventListener("click", function() { o.showRow(i); });
+      detail.appendChild(b);
+      if (!viewer) return;
+      style();
+      var all = new Set(near.concat([i]));
+      viewer.zoomTo({ predicate: function(atom) { return all.has(rowAt(atom)); } }, 500);
     }
     function selectionOf(i) {
       var r = o.parsed.rows[i], s = { resi: r[cNum], resn: r[cName], chain: r[cChain] || [" ", ""] };
@@ -770,8 +975,14 @@
       return ins && rowOf.has(k + "|" + ins) ? rowOf.get(k + "|" + ins) : rowOf.get(k);
     }
     function ofType(list) {
-      return { predicate: function(atom) { var i = rowAt(atom); return i !== undefined && list.indexOf(o.parsed.rows[i][cType]) !== -1; } };
+      return { predicate: function(atom) {
+        var i = rowAt(atom);
+        if (i === undefined || list.indexOf(o.parsed.rows[i][cType]) === -1) return false;
+        if (S.hiddenChains[String(atom.chain || "").trim()]) return false;
+        return S.ligands || (list.indexOf("ligand") === -1 && list.indexOf("ion") === -1) || ["ligand", "ion"].indexOf(o.parsed.rows[i][cType]) === -1;
+      } };
     }
+    var measure = null;
     var POLYMER = ofType(["protein", "DNA", "RNA"]), waters = ofType(["water"]), other = ofType(["ligand", "ion"]);
     var dry = ofType(["protein", "DNA", "RNA", "ligand", "ion"]);
     var sets = null; // each model's atoms, when there are several
@@ -786,6 +997,7 @@
         viewer.addModel().addAtoms(sets[info.models.indexOf(S.model)]);
       } else viewer.addModel(o.text, info.format, { doAssembly: false, keepH: true });
       viewer.setClickable({}, true, function(atom) {
+        if (S.measuring && measure) { measure.pick(atom); return; }
         var i = rowAt(atom);
         if (i !== undefined) choose(i, false);
       });
@@ -802,7 +1014,8 @@
       if (S.shape === "stick") viewer.setStyle(dry, { stick: Object.assign({ radius: 0.15 }, paint) });
       else if (S.shape === "sphere") viewer.setStyle(dry, { sphere: Object.assign({}, paint) });
       else {
-        viewer.setStyle(POLYMER, { cartoon: Object.assign({ arrows: true }, paint) });
+        // Around a pocket the cartoon is see-through, so the pocket shows
+        viewer.setStyle(POLYMER, { cartoon: Object.assign({ arrows: true, opacity: S.pocket !== null && S.pocket !== undefined ? 0.3 : 1 }, paint) });
         viewer.setStyle(other, { stick: Object.assign({ radius: 0.2 }, paint), sphere: Object.assign({ scale: 0.25 }, paint) });
       }
       if (S.water) viewer.setStyle(waters, { sphere: { scale: 0.2, color: "#56b4e9" } });
@@ -811,6 +1024,12 @@
         Promise.resolve(viewer.addSurface(GL.SurfaceType.MS, Object.assign({ opacity: 0.85 }, paint), info.counts.protein + info.counts.DNA + info.counts.RNA ? POLYMER : dry))
           .then(function() { if (!dead && job === surface) note(""); }, function(e) { if (!dead && job === surface) note("The surface could not be drawn: " + (e && e.message || e)); });
       } else note("");
+      if (S.pocket !== null && S.pocket !== undefined && pocketSet) {
+        var inPocket = { predicate: function(atom) { var i = rowAt(atom); return i !== undefined && pocketSet.has(i) && !S.hiddenChains[String(atom.chain || "").trim()]; } };
+        var theLigand = { predicate: function(atom) { return rowAt(atom) === S.pocket; } };
+        viewer.addStyle(inPocket, { stick: Object.assign({ radius: 0.17 }, paint) });
+        viewer.setStyle(theLigand, { stick: { radius: 0.24, colorscheme: dark() ? "Jmol" : "default" }, sphere: { scale: 0.28, colorscheme: dark() ? "Jmol" : "default" } });
+      }
       if (S.chosen !== null && S.chosen !== undefined) viewer.addStyle(selectionOf(S.chosen), { stick: { radius: 0.25, color: dark() ? "#ffffff" : "#111111" } });
       legend.textContent = "";
       c.legend.forEach(function(l) {
@@ -833,7 +1052,9 @@
       stage.insertBefore(holder, message);
       viewer = createViewer(lib, holder);
       if (!viewer) throw new Error("WebGL did not start");
+      measure = measurer(function() { return viewer; }, function(a) { return String(a.resn).trim() + " " + a.resi + (String(a.chain || "").trim() ? " " + String(a.chain).trim() : "") + " " + a.atom; }, function(t) { detail.textContent = t; });
       addModel(false);
+      if (S.pocket !== null && S.pocket !== undefined) showPocket(S.pocket);
       if (S.view) { viewer.setView(S.view); viewer.render(); }
       viewer.setViewChangeCallback(function(v) { S.view = v; });
       viewer.render();

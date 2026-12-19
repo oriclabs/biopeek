@@ -352,3 +352,18 @@ th.vw-sample-col { font-style: italic; }
 
 /* Small molecules: the molecule's number */
 .vw-3d-mol { width: 6em; flex: none; }
+
+/* 3D: the sequence strip, chains to show, pockets */
+.vw-3d-seq { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 0; padding: 4px 10px; border-bottom: 1px solid var(--vw-border); background: var(--vw-tab-bg); font-family: var(--vw-mono); font-size: 12px; line-height: 20px; white-space: nowrap; scrollbar-width: thin; }
+.vw-3d-seq:focus-visible { outline: 2px solid var(--vw-accent); outline-offset: -2px; }
+.vw-3d-seq-res, .vw-3d-seq-lig { cursor: pointer; padding: 0 1px; border-radius: 2px; color: var(--vw-text); }
+.vw-3d-seq-res:hover, .vw-3d-seq-lig:hover { background: var(--vw-row-hover); }
+.vw-3d-seq-lig { margin: 0 4px; padding: 0 4px; border: 1px solid var(--vw-border); font-size: 11px; }
+.vw-3d-seq-chain { color: var(--vw-text-dim); margin: 0 4px 0 10px; font-weight: 600; }
+.vw-3d-seq-chain:first-child { margin-left: 0; }
+.vw-3d-seq-on { background: var(--vw-accent); color: var(--vw-bg); }
+.vw-3d-seq-on:hover { background: var(--vw-accent); }
+.vw-3d-chains { position: relative; }
+.vw-3d-chains > summary { list-style: none; cursor: pointer; }
+.vw-3d-chains > summary::-webkit-details-marker { display: none; }
+.vw-3d-chainlist { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; display: grid; grid-template-columns: repeat(4, auto); gap: 4px 12px; padding: 8px 10px; max-height: 260px; overflow: auto; background: var(--vw-bg); border: 1px solid var(--vw-border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); }

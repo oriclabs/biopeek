@@ -178,10 +178,15 @@
       <li><strong>Show as</strong> cartoon, sticks, spheres or surface. A surface of a large structure can take a while.</li>
       <li><strong>Colour by</strong> chain, kind of residue, B-factor, or AlphaFold's pLDDT bands. Some prediction tools do not say that the B-factor column holds pLDDT; choose the bands yourself for those.</li>
       <li>Click a residue, or type one such as <code>B:92</code>, to see what it is. <strong>Show in table</strong> opens its row.</li>
+      <li>The <strong>sequence</strong> above the picture has a letter per residue and each ligand by name. Click one, or use <span class="kbd">&larr;</span> and <span class="kbd">&rarr;</span> in it, to go there; the residue you pick in the picture is marked in it.</li>
+      <li><strong>Ligands</strong> and <strong>Chains</strong> show or hide ligands and ions, and each chain.</li>
+      <li><strong>Pocket</strong> picks a ligand and names the residues with an atom within 5 &Aring; of it (waters left out), drawn as sticks with the cartoon see-through. These are the residues Biopython's <code>NeighborSearch</code> finds.</li>
+      <li><strong>Measure</strong>: click two atoms for their distance, three for the angle at the middle one. Sticks or spheres make atoms easier to hit.</li>
       <li>With several models (NMR), choose which to draw.</li>
     </ul>
+    <p>Stats has a <strong>Ramachandran plot</strong> (the backbone angles &phi; and &psi; of each amino acid, glycine and proline apart; click a point for its row) and a <strong>contact map</strong> (residue pairs whose C&alpha;, or C1&prime; for nucleotides, are within 8 &Aring;, with lines between chains). Residues follow on when one's C is within 1.8 &Aring; of the next one's N, as in Biopython's polypeptide builder; for an atom in alternate places, the most occupied is used.</p>
     <p><strong>Small molecules</strong> (SDF, MOL and MOL2 files) open with a row per molecule: its name, formula, molecular weight, heavy atoms, atoms and bonds as the file has them, net charge, Lipinski's N+O and NH+OH counts, whether the coordinates are 2D or 3D, and an SDF's data fields. Hydrogens a molfile leaves out are counted by the usual valence of each atom, shifted by its charge, as RDKit counts them, so the formula and weight are the whole molecule's. In 3D, one molecule is drawn at a time (<strong>&#9664;</strong> and <strong>&#9654;</strong>, or <span class="kbd">Page Up</span> and <span class="kbd">Page Down</span>), as sticks, ball and stick, spheres or lines, with or without hydrogens.</p>
-    <p><strong>Measure</strong> (for small molecules) shows the distance between two atoms you click, and the angle at the middle one of three.</p>
+    <p><strong>Measure</strong> works for small molecules in the same way.</p>
     <p>The picture shows the atoms in the file, which for a crystal may be a part of the working molecule. The extension leaves the 3D part out to stay small: its 3D button opens the web app, where you choose the file again. The file is not uploaded in either. The 3D view uses <a href="https://3dmol.org">3Dmol.js</a> (BSD-3-Clause).</p>
   </div>
 </details>

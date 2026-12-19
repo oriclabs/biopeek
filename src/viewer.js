@@ -4588,6 +4588,89 @@
     return el;
   }
 
+  // Ramachandran plot: phi across, psi up, each from -180 to 180 degrees;
+  // glycine and proline apart, as their regions differ. Click a point for
+  // its residue's row.
+  function svgRamachandran(points, info) {
+    var w = Math.min(chartWidth(420), 420), pad = { top: 10, right: 12, bottom: 36, left: 44 }, side = w - pad.left - pad.right, h = side + pad.top + pad.bottom;
+    var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, role: "img", "aria-label": "Ramachandran plot of " + points.length + " amino acids" });
+    var X = function(phi) { return pad.left + (phi + 180) / 360 * side; }, Y = function(psi) { return pad.top + (180 - psi) / 360 * side; };
+    svg.appendChild(svgEl("rect", { x: pad.left, y: pad.top, width: side, height: side, fill: "none", stroke: "var(--vw-border)" }));
+    [-180, -90, 0, 90, 180].forEach(function(v) {
+      if (v > -180 && v < 180) {
+        svg.appendChild(svgEl("line", { x1: X(v), x2: X(v), y1: pad.top, y2: pad.top + side, stroke: "var(--vw-border)", "stroke-dasharray": v ? "2,3" : "" }));
+        svg.appendChild(svgEl("line", { x1: pad.left, x2: pad.left + side, y1: Y(v), y2: Y(v), stroke: "var(--vw-border)", "stroke-dasharray": v ? "2,3" : "" }));
+      }
+      var tx = svgEl("text", { x: X(v), y: pad.top + side + 13, "text-anchor": "middle", "font-size": 9, style: "fill: var(--vw-text-dim)", "font-family": "var(--vw-mono)" });
+      tx.textContent = v;
+      svg.appendChild(tx);
+      var ty = svgEl("text", { x: pad.left - 5, y: Y(v) + 3, "text-anchor": "end", "font-size": 9, style: "fill: var(--vw-text-dim)", "font-family": "var(--vw-mono)" });
+      ty.textContent = v;
+      svg.appendChild(ty);
+    });
+    var lx = svgEl("text", { x: pad.left + side / 2, y: h - 6, "text-anchor": "middle", "font-size": 11, style: "fill: var(--vw-text-dim)" });
+    lx.textContent = "\u03c6 (degrees)";
+    svg.appendChild(lx);
+    var ly = svgEl("text", { x: 11, y: pad.top + side / 2, "text-anchor": "middle", "font-size": 11, style: "fill: var(--vw-text-dim)", transform: "rotate(-90 11 " + (pad.top + side / 2) + ")" });
+    ly.textContent = "\u03c8 (degrees)";
+    svg.appendChild(ly);
+    var KIND = [["Other amino acids", "#0072b2"], ["Glycine", "#e69f00"], ["Proline", "#009e73"]];
+    var big = points.length > 3000, r = big ? 1.3 : 2.2;
+    points.forEach(function(p) {
+      var res = info.residues[p.i], k = res.name === "GLY" ? 1 : res.name === "PRO" ? 2 : 0;
+      var c = svgEl("circle", { cx: X(p.phi).toFixed(1), cy: Y(p.psi).toFixed(1), r: r, fill: KIND[k][1], "fill-opacity": big ? 0.6 : 0.85, "data-row": p.i, style: "cursor:pointer" });
+      if (!big) c.innerHTML = "<title>" + escapeHtml(res.name + " " + res.num + (res.ins || "") + (res.chain ? " " + res.chain : "") + ": \u03c6 " + p.phi.toFixed(1) + ", \u03c8 " + p.psi.toFixed(1)) + "</title>";
+      svg.appendChild(c);
+    });
+    // The key, at the top left of the plot
+    KIND.forEach(function(kd, i) {
+      svg.appendChild(svgEl("circle", { cx: pad.left + 10, cy: pad.top + 10 + i * 13, r: 3.5, fill: kd[1] }));
+      var t = svgEl("text", { x: pad.left + 18, y: pad.top + 13 + i * 13, "font-size": 10, style: "fill: var(--vw-text)" });
+      t.textContent = kd[0];
+      svg.appendChild(t);
+    });
+    svg.addEventListener("click", function(e) { var row = e.target.getAttribute && e.target.getAttribute("data-row"); if (row !== null && row !== undefined && row !== "") openAtRow(activeTab, Number(row)); });
+    return svg;
+  }
+
+  // Contact map: a dot where two residues' alpha carbons (C1' for
+  // nucleotides) are within 8 Å; lines between chains. Drawn on a canvas,
+  // a pixel per residue up to 600 of them, then a pixel per few.
+  function svgContactMap(con, info) {
+    var n = con.order.length, size = Math.min(n, 600), scale = size / n;
+    var canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    var g = canvas.getContext("2d"), img = g.createImageData(size, size), d = img.data;
+    var dot = function(a, b) { var x = Math.floor(a * scale), y = Math.floor(b * scale), k = 4 * (y * size + x); d[k] = 124; d[k + 1] = 58; d[k + 2] = 237; d[k + 3] = 255; };
+    for (var i = 0; i < n; i++) dot(i, i);
+    for (var p = 0; p < con.pairs.length; p += 2) { dot(con.pairs[p], con.pairs[p + 1]); dot(con.pairs[p + 1], con.pairs[p]); }
+    g.putImageData(img, 0, 0);
+    var w = Math.min(chartWidth(420), 420), pad = { top: 10, right: 12, bottom: 22, left: 30 }, side = w - pad.left - pad.right, h = side + pad.top + pad.bottom;
+    var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, role: "img", "aria-label": "Contact map of " + n + " residues" });
+    var im = svgEl("image", { x: pad.left, y: pad.top, width: side, height: side, href: canvas.toDataURL("image/png"), preserveAspectRatio: "none", style: "image-rendering: pixelated" });
+    svg.appendChild(svgEl("rect", { x: pad.left, y: pad.top, width: side, height: side, fill: "none", stroke: "var(--vw-border)" }));
+    svg.appendChild(im);
+    // Chains: a line where one ends, and its name where there is room
+    var starts = [];
+    con.order.forEach(function(ri, k) { var c = info.residues[ri].chain; if (!starts.length || starts[starts.length - 1].c !== c) starts.push({ c: c, k: k }); });
+    starts.forEach(function(s, j) {
+      var y0 = pad.top + s.k / n * side, y1 = pad.top + (j + 1 < starts.length ? starts[j + 1].k : n) / n * side;
+      if (j > 0) {
+        svg.appendChild(svgEl("line", { x1: pad.left, x2: pad.left + side, y1: y0, y2: y0, stroke: "var(--vw-text-dim)", "stroke-width": 0.5 }));
+        svg.appendChild(svgEl("line", { x1: pad.left - pad.top + y0, x2: pad.left - pad.top + y0, y1: pad.top, y2: pad.top + side, stroke: "var(--vw-text-dim)", "stroke-width": 0.5 }));
+      }
+      if (y1 - y0 >= 11) {
+        var t = svgEl("text", { x: pad.left - 4, y: (y0 + y1) / 2 + 3, "text-anchor": "end", "font-size": 9, style: "fill: var(--vw-text-dim)", "font-family": "var(--vw-mono)" });
+        t.textContent = s.c || "\u2013";
+        svg.appendChild(t);
+      }
+    });
+    var lab = svgEl("text", { x: pad.left + side / 2, y: h - 6, "text-anchor": "middle", "font-size": 11, style: "fill: var(--vw-text-dim)" });
+    lab.textContent = n.toLocaleString() + " residues in file order" + (scale < 1 ? " (a pixel per " + (1 / scale).toFixed(1) + ")" : "");
+    svg.appendChild(lab);
+    return svg;
+  }
+
   // Histogram: values → SVG bar chart
   function svgHistogram(values, opts) {
     opts = opts || {};
@@ -5595,6 +5678,18 @@
     // 10x matrix: the genes with the most counts, as Scanpy's highest_expr_genes
     if (f.mtx && f.mtx.top.length) {
       addChartCard(container, "Genes with the most counts (% of all counts)", svgBarChart(f.mtx.top.map(function(g) { return { label: g.name, value: Number(g.share.toFixed(2)), color: "#7c3aed" }; }), { labelWidth: 110 }), 3);
+    }
+
+    // Structures: backbone angles and contacts of the first model
+    var sInfo = f.parsed.structure;
+    if (sInfo && sInfo.kind !== "molecules" && sInfo.residues) {
+      if (!f._geometry) {
+        var angles = Structure.phiPsi(sInfo).filter(function(a) { return a.phi !== null && a.psi !== null; });
+        f._geometry = { angles: angles, contacts: Structure.contacts(sInfo, 8) };
+      }
+      var geo = f._geometry, ofModel = sInfo.models.length > 1 ? ", model " + sInfo.models[0] : "";
+      if (geo.angles.length) addChartCard(container, "Ramachandran plot: \u03c6 and \u03c8 of " + geo.angles.length.toLocaleString() + " amino acids" + ofModel, svgRamachandran(geo.angles, sInfo), 3);
+      if (geo.contacts.order.length > 1) addChartCard(container, "Contact map: " + (geo.contacts.pairs.length / 2).toLocaleString() + " pairs within 8 \u00c5 (C\u03b1; C1\u2032 for nucleotides)" + ofModel, svgContactMap(geo.contacts, sInfo), 3);
     }
 
     // Small molecules: weights and sizes
