@@ -821,8 +821,37 @@
   var BL_RESERVED = ["and", "as", "break", "continue", "else", "end", "false", "fn", "for", "given", "if", "import",
     "in", "let", "match", "nil", "not", "or", "pipeline", "return", "true", "when", "while", "struct", "enum", "type"];
 
+  // A BioLang string literal. BioLang writes other control characters as
+  // \u{..}, with braces.
   function blString(s) {
-    return '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\t/g, "\\t") + '"';
+    return '"' + String(s).replace(/[\\"\u0000-\u001f\u007f]/g, function(c) {
+      var named = { "\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t" }[c];
+      return named || "\\u{" + c.charCodeAt(0).toString(16) + "}";
+    }) + '"';
+  }
+
+  // A cell of a number column as a BioLang number, or nil when it is none
+  // (GFF's "." score, an empty cell).
+  var NUMBER_TEXT = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+  function blNumber(v) {
+    var n = typeof v === "number" ? v : (typeof v === "string" && NUMBER_TEXT.test(v.trim()) ? Number(v.trim()) : NaN);
+    return isFinite(n) ? String(n) : "nil";
+  }
+
+  // `let name = table({...})` for the first maxRows rows: every value as it
+  // is in the file (no cut text, no 0 for a missing number).
+  function bioLangTable(name, columns, colTypes, rows, maxRows) {
+    var count = Math.min(rows.length, maxRows);
+    var parts = columns.map(function(col, ci) {
+      var number = colTypes[ci] === "num";
+      var values = new Array(count);
+      for (var ri = 0; ri < count; ri++) {
+        var v = rows[ri][ci];
+        values[ri] = number ? blNumber(v) : (v === undefined || v === null ? "nil" : blString(v));
+      }
+      return "  " + blString(col) + ": [" + values.join(", ") + "]";
+    });
+    return "let " + name + " = table({\n" + parts.join(",\n") + "\n})\n";
   }
   function blField(name) {
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && BL_RESERVED.indexOf(name) < 0 ? "r." + name : "r[" + blString(name) + "]";
@@ -1096,6 +1125,8 @@
     filterView: filterView,
     sortView: sortView,
     bioLangFromView: bioLangFromView,
+    bioLangTable: bioLangTable,
+    blString: blString,
     distinctCounter: distinctCounter,
     vcfVariantStats: vcfVariantStats,
     vcfSampleFields: vcfSampleFields,

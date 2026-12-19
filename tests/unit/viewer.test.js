@@ -300,3 +300,26 @@ test("distinct values: a bound, said as one, when there are too many to keep", (
   long.add("T");
   assert.strictEqual(long.result(), "\u22653");
 });
+
+// ── The BioLang console's table ─────────────────────────────────────────
+
+test("console table: a GFF '.' score is nil, not code", () => {
+  const code = core.bioLangTable("data", ["seqid", "score", "start"], ["str", "num", "num"],
+    [["chr1", ".", "100"], ["chr2", "2.5", ""], ["chr3", "1e-7", "x"]], 10);
+  assert.strictEqual(code,
+    'let data = table({\n  "seqid": ["chr1", "chr2", "chr3"],\n  "score": [nil, 2.5, 1e-7],\n  "start": [100, nil, nil]\n})\n');
+});
+
+test("console table: text is kept whole and escaped, names too", () => {
+  const long = "A".repeat(300) + '\\"';
+  const code = core.bioLangTable("data", ['na"me'], ["str"], [[long], ["a\nb\r\tc\u0001"], [undefined]], 10);
+  assert.ok(code.includes('"na\\"me": ['));
+  assert.ok(code.includes('"' + "A".repeat(300) + '\\\\\\""'), code.slice(0, 80));
+  assert.ok(code.includes('"a\\nb\\r\\tc\\u{1}"'));
+  assert.ok(code.includes(", nil]"));
+});
+
+test("console table: only the first maxRows rows", () => {
+  const code = core.bioLangTable("t", ["n"], ["num"], [[1], [2], [3]], 2);
+  assert.ok(code.includes('"n": [1, 2]'));
+});

@@ -5730,28 +5730,9 @@
         appendConsole("Error loading WASM: " + String(err), "error");
         return;
       }
-      // Build a BioLang table expression from the parsed data
-      var cols = f.parsed.columns;
-      var numCols = f.parsed.colTypes.map(function(t) { return t === "num"; });
-
-      // For large datasets, only inject first 10000 rows
+      // The parsed table as BioLang code (first 10,000 rows, for memory).
       var maxRows = Math.min(f.parsed.rows.length, 10000);
-      var code = "let data = table({\n";
-      cols.forEach(function(col, ci) {
-        var vals = [];
-        for (var ri = 0; ri < maxRows; ri++) {
-          var v = f.parsed.rows[ri][ci];
-          if (numCols[ci]) {
-            vals.push(v === undefined || v === "" ? "0" : String(v));
-          } else {
-            vals.push('"' + String(v || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"').substring(0, 200) + '"');
-          }
-        }
-        code += '  "' + col + '": [' + vals.join(", ") + ']';
-        if (ci < cols.length - 1) code += ",";
-        code += "\n";
-      });
-      code += "})\n";
+      var code = core.bioLangTable("data", f.parsed.columns, f.parsed.colTypes, f.parsed.rows, maxRows);
 
       try {
         var result = JSON.parse(wasm.evaluate(code));
