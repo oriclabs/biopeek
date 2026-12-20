@@ -27,6 +27,36 @@ async function menu(page, column, item) {
   await page.getByRole('button', { name: item, exact: true }).click();
 }
 
+test('with a filter, the summary row and the chromosome chips count the rows shown', async ({ page }) => {
+  await page.goto(WEB_URL);
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /);
+  const vcf = '##fileformat=VCFv4.2\n##FILTER=<ID=LowQual,Description="Low">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n' +
+    ['chr1\t100\ta\tA\tG\t10\tPASS\t.', 'chr1\t200\tb\tC\tT\t20\tPASS\t.', 'chr1\t300\tc\tG\tA\t30\tLowQual\t.',
+      'chr2\t100\td\tT\tC\t40\tPASS\t.', 'chr2\t200\te\tA\tT\t50\tLowQual\t.'].join('\n') + '\n';
+  await page.locator('#vw-file-input').setInputFiles({ name: 'five.vcf', mimeType: 'text/plain', buffer: Buffer.from(vcf) });
+  await expect(page.locator('.vw-table')).toBeVisible();
+  const cell = async (name) => { const h = await heads(page); return (await texts(page, '.vw-summary-row'))[h.indexOf(name)]; };
+  const chip = (c) => page.locator(`.vw-chrom-tag[data-chrom="${c}"] .chrom-count`);
+  expect(await cell('ID')).toBe('5 uniq');
+  expect(await cell('QUAL')).toBe('\u03bc30.0');
+  await expect(chip('chr1')).toHaveText('3');
+  await expect(chip('chr2')).toHaveText('2');
+
+  await page.locator('.vw-quick-bar').getByRole('button', { name: 'PASS', exact: true }).click();
+  await expect(page.locator('.vw-table tbody tr')).toHaveCount(3);
+  expect(await cell('ID')).toBe('3 uniq');
+  expect(await cell('QUAL')).toBe('\u03bc23.3');
+  await expect(page.locator('.vw-summary-row td').filter({ hasText: /^\u03a3/ })).toHaveAttribute('title', /^Figures for the 3 rows shown, of 5/);
+  await expect(chip('chr1')).toHaveText('2');
+  await expect(chip('chr2')).toHaveText('1');
+  await expect(page.locator('.vw-chrom-tag[data-chrom="chr2"]')).toHaveAttribute('title', '1 of the rows shown are on chr2 (2 in the file)');
+  // choosing a chip keeps the others' counts: they say what choosing them shows
+  await page.locator('.vw-chrom-tag[data-chrom="chr1"]').click();
+  await expect(page.locator('.vw-table tbody tr')).toHaveCount(2);
+  await expect(chip('chr2')).toHaveText('1');
+  expect(await cell('ID')).toBe('2 uniq');
+});
+
 test('a moved column takes its summary and values along, and charts stay right', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

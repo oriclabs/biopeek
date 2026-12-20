@@ -2,7 +2,9 @@
 // scripts/fastqc-reference.py: reads, %GC, the deduplicated share and each
 // duplication level, the overrepresented sequences, and adapter content at
 // every position. FastQC's per-read GC counts come from a model it does not
-// document, so they are reported, not checked.
+// document, so they cannot match count for count: the check is that
+// BioPeek's counts cover every read once and peak where FastQC's do (within
+// one percent).
 //   node scripts/check-compare.mjs REFERENCE.json FILE...
 import fs from "node:fs";
 import zlib from "node:zlib";
@@ -54,11 +56,14 @@ for (const input of inputs) {
     check(name, `adapter ${adName} (${positions.length} positions; worst at ${at})`, mine && mine.curve.length === positions.length && worst < 0.001,
       mine ? `${mine.curve.length} positions, ${(mine.curve[at - 1] || [0, 0])[1]}` : "missing", `${positions.length} positions, ${byPos[at]}`);
   }
-  // reported only
+  // GC per read: every read counted once, and the peak where FastQC's is
   const fq = ref.gcCounts, total = Object.values(fq).reduce((a, b) => a + b, 0);
   let mode = 0, fqMode = 0;
   got.gcCounts.forEach((v, i) => { if (v > got.gcCounts[mode]) mode = i; });
-  Object.entries(fq).forEach(([i, v]) => { if (v > fq[fqMode]) fqMode = Number(i); });
+  Object.entries(fq).forEach(([i, v]) => { if (fq[fqMode] === undefined || v > fq[fqMode]) fqMode = Number(i); });
+  const counted = got.gcCounts.reduce((a, b) => a + b, 0);
+  check(name, "GC per read covers every read", counted === got.reads, counted, got.reads);
+  check(name, "GC per read peaks where FastQC's does (within 1%)", Math.abs(mode - fqMode) <= 1, mode, fqMode);
   console.log(`${name}: ${pass - before} checks agree; reads ${got.reads}; GC per read peaks at ${mode}% (FastQC's model ${fqMode}%, total ${Math.round(total)})`);
 }
 console.log(`${pass} agree, ${fail} differ`);

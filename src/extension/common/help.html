@@ -769,6 +769,18 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <h2 id="recent-changes">Recent Changes</h2>
 
 <details open>
+  <summary>v1.6.3</summary>
+  <div class="detail-body">
+    <ul>
+      <li><strong>The summary row follows the filter</strong> &mdash; With a filter or a search, the &Sigma; row and the chromosome chips count the rows shown (&ldquo;3 rows shown, of 5&rdquo; in the &Sigma; tooltip). A chip says how many rows choosing it shows.</li>
+      <li><strong>Signal tracks name each interval under the pointer</strong> &mdash; Where one pixel covers the ends of two bedGraph or bigWig intervals, the tooltip gives each with its own value.</li>
+      <li><strong>Compare says what agrees with FastQC</strong> &mdash; Quality by position, lengths, duplication, overrepresented sequences and adapters agree with FastQC 0.13; GC per read peaks in the same place, but FastQC fits a model to it.</li>
+      <li><strong>The example VCF is sorted</strong> and declares its contigs, so bcftools can index it.</li>
+    </ul>
+  </div>
+</details>
+
+<details>
   <summary>v1.6.2</summary>
   <div class="detail-body">
     <ul>

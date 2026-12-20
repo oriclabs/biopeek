@@ -20,7 +20,7 @@ test("browser packages use the same product version", async () => {
   const manifests = await Promise.all(["chrome", "firefox", "edge"].map(async browser =>
     JSON.parse(await readFile(new URL(`../dist/extension/${browser}/manifest.json`, import.meta.url), "utf8"))
   ));
-  assert.deepEqual(new Set(manifests.map(x => x.version)), new Set(["1.6.2"]));
+  assert.deepEqual(new Set(manifests.map(x => x.version)), new Set(["1.6.3"]));
 });
 
 test("browser packages contain every runtime entry point", async () => {
@@ -52,6 +52,28 @@ test("no browser package exposes files to web pages", async () => {
   for (const browser of BROWSERS) {
     assert.equal((await manifestOf(browser)).web_accessible_resources, undefined, browser);
   }
+});
+
+// The built-in example VCF is sorted and declares its contigs, so bcftools can
+// index it (a reader comparing it with bcftools found chr7 out of order).
+test("the built-in example VCF is sorted, with its contigs declared", async () => {
+  const src = await readFile(new URL("../src/viewer.js", import.meta.url), "utf8");
+  const at = src.indexOf('vcf: { name: "example-variants.vcf", text: ');
+  const q = src.indexOf('"', src.indexOf("text: ", at));
+  let i = q + 1;
+  while (!(src[i] === '"' && src[i - 1] !== "\\")) i++;
+  const lines = JSON.parse(src.slice(q, i + 1)).split("\n").filter(Boolean);
+  const contigs = lines.filter((l) => l.startsWith("##contig=")).map((l) => /ID=([^,>]+)/.exec(l)[1]);
+  const records = lines.filter((l) => !l.startsWith("#")).map((l) => l.split("\t"));
+  assert.equal(records.length, 10);
+  const order = [];
+  for (const [chrom, pos] of records) {
+    assert.ok(contigs.includes(chrom), `${chrom} has a ##contig line`);
+    if (order.at(-1)?.chrom !== chrom) { assert.ok(!order.some((o) => o.chrom === chrom), `${chrom} in one block`); order.push({ chrom, pos: 0 }); }
+    assert.ok(Number(pos) >= order.at(-1).pos, `${chrom}:${pos} after ${order.at(-1).pos}`);
+    order.at(-1).pos = Number(pos);
+  }
+  assert.deepEqual(order.map((o) => o.chrom), contigs, "records follow the contig order");
 });
 
 // Every permission must be used: the Chrome Web Store rejected 1.6.1 for

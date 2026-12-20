@@ -923,7 +923,19 @@
       }
       g.fillStyle = C.dim;
       g.fillRect(0, Math.round(zero), w, 1);
-      r.hover = function(px) { var b = Math.floor(px); return bp[b] ? (per > 1 ? "Mean value " : "Value ") + number(sum[b] / bp[b]) : "No value"; };
+      // A pixel can cover parts of several intervals (always at their ends):
+      // name each one with its own value rather than give a blend as if it
+      // were one base's value.
+      r.hover = function(px) {
+        var b = Math.floor(px);
+        if (!bp[b]) return "No value";
+        var lo = S.start + b * per, hi = S.start + (b + 1) * per, under = [];
+        for (var k = 0; k < items.length; k++) { var it = items[k]; if (it.start < hi && it.end > lo && isFinite(it.value)) under.push(it); }
+        if (under.length <= 1) return (per > 1 ? "Mean value " : "Value ") + number(sum[b] / bp[b]);
+        return "Mean value " + number(sum[b] / bp[b]) + " of " + under.length + " intervals: " + under.slice(0, 3).map(function(it) {
+          return number(it.value) + " (" + (it.start + 1).toLocaleString("en-US") + "\u2013" + it.end.toLocaleString("en-US") + ")";
+        }).join(", ") + (under.length > 3 ? ", \u2026" : "");
+      };
       return items.length.toLocaleString("en-US") + " intervals, " + number(m.low) + " to " + number(m.top) + (per > 1 ? " (mean per pixel)" : "") +
         (scale ? "; scale " + number(low) + " to " + number(top) + ", shared" : "");
     }

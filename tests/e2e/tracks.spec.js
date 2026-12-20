@@ -119,6 +119,24 @@ test('signal, the picture, and files with no positions', async ({ page }) => {
   await expect(page.locator('.vw-tk')).toHaveCount(0);
 });
 
+test('a pixel over two intervals names both, with their own values', async ({ page }) => {
+  // the boundary at 1,003 falls inside a pixel at any width of this view
+  await openAll(page, [text('two.bedgraph', 'chr1\t0\t1003\t2\nchr1\t1003\t3000\t8\n')]);
+  await goTo(page, 'chr1:1-3000');
+  const row = page.locator('.vw-tk-row').filter({ has: page.getByText('two.bedgraph', { exact: true }) });
+  const box = await row.locator('canvas').boundingBox(), tip = page.locator('.vw-tk-tip');
+  const seen = [];
+  const at = box.x + box.width * 1003 / 3000;
+  for (let dx = -3; dx <= 3; dx++) {
+    await page.mouse.move(at + dx, box.y + box.height / 2);
+    if (await tip.isVisible()) seen.push(await tip.textContent());
+  }
+  expect(seen.some((s) => /of 2 intervals: 2 \(1\u20131,003\), 8 \(1,004\u20133,000\)/.test(s)), seen.join(' | ')).toBe(true);
+  // away from the ends, one interval and its own value
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height / 2);
+  await expect(tip).toContainText(/^(Mean value|Value) 2 at /);
+});
+
 for (const dark of [true, false]) {
   test(`text contrast, ${dark ? 'dark' : 'light'} theme`, async ({ page }) => {
     await setTheme(page, dark);
