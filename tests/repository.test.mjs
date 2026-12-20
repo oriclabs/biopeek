@@ -20,7 +20,7 @@ test("browser packages use the same product version", async () => {
   const manifests = await Promise.all(["chrome", "firefox", "edge"].map(async browser =>
     JSON.parse(await readFile(new URL(`../dist/extension/${browser}/manifest.json`, import.meta.url), "utf8"))
   ));
-  assert.deepEqual(new Set(manifests.map(x => x.version)), new Set(["1.6.1"]));
+  assert.deepEqual(new Set(manifests.map(x => x.version)), new Set(["1.6.2"]));
 });
 
 test("browser packages contain every runtime entry point", async () => {
@@ -51,6 +51,18 @@ const manifestOf = async (browser) =>
 test("no browser package exposes files to web pages", async () => {
   for (const browser of BROWSERS) {
     assert.equal((await manifestOf(browser)).web_accessible_resources, undefined, browser);
+  }
+});
+
+// Every permission must be used: the Chrome Web Store rejected 1.6.1 for
+// asking for activeTab, which nothing used (the right-click menu gets the
+// link, page and selection from contextMenus itself).
+test("the extensions ask only for the permissions they use", async () => {
+  for (const browser of BROWSERS) {
+    const m = await manifestOf(browser);
+    assert.deepEqual([...m.permissions].sort(), ["contextMenus", "storage"], browser);
+    assert.equal(m.host_permissions, undefined, browser);
+    assert.equal(m.optional_permissions, undefined, browser);
   }
 });
 
