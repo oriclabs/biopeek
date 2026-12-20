@@ -3,16 +3,20 @@ name: Publish peek.biolang.dev
 # The web version of BioPeek, published from this repository to its own
 # Cloudflare Pages project. CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 # are organisation secrets.
+#
+# main is the live site; next (staging) publishes a preview at
+# https://next.biolang-peek.pages.dev instead, as does a hand run from any
+# other branch.
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -55,4 +59,4 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist/web --project-name=biolang-peek --branch=main
+          command: pages deploy dist/web --project-name=biolang-peek --branch=${{ github.ref_name }}

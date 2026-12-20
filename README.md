@@ -40,6 +40,16 @@ Two more sources of figures can stand in for the Python one, with `--reference F
 
 Where a tool defines a figure differently (seqkit's GC counts N, bcftools puts AT>G under "others"), the difference is listed under "also" and not compared.
 
+### Branches
+
+```
+your branch --pull request--> next (staging) --pull request--> main (published)
+```
+
+- Start new work from `next` and open the pull request against `next`.
+- `next` is the staging branch: each push keeps the extension zips (Actions → CI → Artifacts) and previews the web app at https://next.biolang-peek.pages.dev.
+- `main` only takes pull requests from `next`, and nothing is pushed to it directly. Merging into `main` publishes the web app, and a new version there releases the extensions (`.github/workflows/release.yml`). Use a merge commit, not squash, so `next` and `main` keep the same history.
+
 The web app's PNG icons (192 and 512 px, and a maskable 512 px one) are drawn from `src/web/assets/favicon.svg` by `node scripts/make-icons.mjs`, with the same Playwright Chromium. Run it again after changing the SVG.
 
 ## Source layout
