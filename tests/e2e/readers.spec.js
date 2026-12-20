@@ -538,4 +538,6 @@ test('the Excel report of all tabs names a tab still being checked, with no shee
   expect(parts['xl/worksheets/sheet1.xml']).toContain('>long.csv<');
   expect(parts['xl/workbook.xml']).toContain('name="small"');
   expect(parts['xl/workbook.xml']).not.toContain('name="long"');
+  // the message counts only the file exported, and names the one still checked
+  await expect(page.getByText('Exported 1 file as an Excel report; 1 file is still being checked, so it is listed but not exported')).toBeVisible();
 });

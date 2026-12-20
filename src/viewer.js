@@ -3946,7 +3946,8 @@
     // Preview banner: shown while only part of the file is in the tab, cut
     // by line count or read only to MAX_PREVIEW bytes; it stays after a read
     // that fails, so Load Full File can be tried again.
-    if ((f._fullText && f._previewLines) || (f._readPartial && !f._paged)) {
+    // A paged file has its own banner instead.
+    if (!f._paged && ((f._fullText && f._previewLines) || f._readPartial)) {
       var banner = document.createElement("div");
       banner.className = "vw-preview-banner";
       banner.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:8px 16px;" +
@@ -9214,7 +9215,7 @@
     var part = chosen.filter(function(o, k) { return !profiles[k].whole; });
     var note = document.createElement("p");
     note.className = "vw-compare-note";
-    note.textContent = "The charts below are FastQC's, worked out as its manual describes them. Quality by position, read lengths, duplication, overrepresented sequences and adapters agree with FastQC 0.13 on whole files (scripts/check-compare.mjs). GC per read counts each read's own GC; FastQC fits a model to it, so its curve peaks in the same place but its counts differ a little. " +
+    note.textContent = "The charts below are FastQC's, worked out as its manual describes them. Quality by position, read lengths, duplication, overrepresented sequences and adapters agree with FastQC 0.13 on whole files (scripts/check-compare.mjs). GC per read is counted read by read (a read of only N at 0%, as in FastQC); FastQC fits a model to it, so the two curves have the same centre and spread but differ bin by bin, most on small files. " +
       (part.length ? "For " + part.map(function(o) { return o.displayName || o.name; }).join(", ") + " they cover the loaded reads only." : "They cover every read of each file.");
     wrap.insertBefore(note, grid);
     if (part.length && part.every(function(o) { return o.fileRef; })) {
@@ -12176,7 +12177,7 @@
   });
 
   // ── Version update banner ─────────────────────────────────────
-  var CURRENT_VERSION = "1.6.4";
+  var CURRENT_VERSION = "1.6.5";
   var lastSeenVersion = store.get("vw-last-version");
   var isReturningUser = store.get("vw-install-dismissed") || store.get("theme") || store.get("vw-row-detail");
   if (lastSeenVersion !== CURRENT_VERSION && isReturningUser) {
@@ -14622,7 +14623,10 @@
     var base = files.length === 1 ? (files[0].displayName || files[0].name).replace(/\.[^.]+$/, "") : "biopeek-report";
     return buildZip(entries).then(function(blob) {
       downloadBlob(blob, base + ".xlsx");
-      showToast("Exported " + files.length + (files.length === 1 ? " file" : " files") + " as an Excel report");
+      // Tabs a session is still checking are named in it, not exported
+      var pending = files.filter(function(f) { return f._checking; }).length, done = files.length - pending;
+      showToast("Exported " + done + (done === 1 ? " file" : " files") + " as an Excel report" +
+        (pending ? "; " + pending + (pending === 1 ? " file is" : " files are") + " still being checked, so " + (pending === 1 ? "it is" : "they are") + " listed but not exported" : ""));
     }, function(err) {
       showToast("Couldn't build the Excel report: " + (err && err.message || err));
     });

@@ -12,7 +12,8 @@ const path = require('path');
 const { openViewer } = require('./helpers');
 
 const RECORDS = 40, GENES = 200, FEATURES = RECORDS * (GENES + 1);
-let dir, file;
+const SAM_READS = 6000;
+let dir, file, samFile;
 test.beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'biopeek-gbff-'));
   const out = [];
@@ -27,6 +28,11 @@ test.beforeAll(() => {
   }
   file = path.join(dir, 'large.gbff');
   fs.writeFileSync(file, out.join(''));
+  // A SAM file: read in part, and paged when it is too large to hold
+  const sam = ['@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000000\n'];
+  for (let i = 0; i < SAM_READS; i++) sam.push(`r${i + 1}\t0\tchr1\t${100 + i}\t60\t50M\t*\t0\t0\t${'ACGTACGTAC'.repeat(5)}\t${'I'.repeat(50)}\n`);
+  samFile = path.join(dir, 'large.sam');
+  fs.writeFileSync(samFile, sam.join(''));
 });
 test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -87,6 +93,23 @@ test('a whole read that fails keeps the preview and Load Full File, also after a
   // Tried again, it reads the whole file
   await page.getByRole('button', { name: 'Load Full File' }).click();
   await expect.poll(() => records(page), { timeout: 30000 }).toBe(FEATURES.toLocaleString('en-US'));
+});
+
+test('a file paged after being read in part shows only the paged banner', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.BIOPEEK_MAX_PREVIEW = 200 * 1024;
+    window.BIOPEEK_MAX_PREVIEW_BYTES = 100 * 1024;
+    window.BIOPEEK_MAX_PREVIEW_LINES = 500;
+    window.BIOPEEK_LOAD_WHOLE_LIMIT = 300 * 1024;
+  });
+  await openViewer(page);
+  await page.locator('#vw-file-input').setInputFiles(samFile);
+  await page.waitForSelector('#vw-workspace.active', { timeout: 30000 });
+  await expect(banner(page)).toContainText('Load Full File reads it a page at a time');
+  await page.getByRole('button', { name: 'Load Full File' }).click();
+  await expect(page.locator('#vw-paged-info')).toContainText(`of ${SAM_READS.toLocaleString('en-US')}`, { timeout: 30000 });
+  await expect(page.getByText('preview mode')).toHaveCount(0);
+  await expect(page.locator('.vw-preview-banner')).toHaveCount(1);
 });
 
 test('a GenBank file too large to hold says so, and its whole-file figures are not a table of 0 rows', async ({ page }) => {
