@@ -1,4 +1,4 @@
-// The help page's theme: the one chosen in BioPeek (dark until another is
+// The help page's theme: the one chosen in BioPeek (light until another is
 // chosen), with pictures to match. A file of its own because an extension page
 // may not hold scripts. It runs in <head>, so the page never flashes.
 (function () {
@@ -7,8 +7,8 @@
     try { return localStorage.getItem("theme"); } catch { return null; }
   }
   function show(theme) {
-    root.classList.toggle("dark", theme !== "light");
-    var light = theme === "light";
+    root.classList.toggle("dark", theme === "dark");
+    var light = theme !== "dark";
     document.querySelectorAll("img[src^='screenshots/'], a[href^='screenshots/']").forEach(function (el) {
       if (el.hasAttribute("data-fixed")) return; // a picture of one theme
       var name = el.tagName === "A" ? "href" : "src";

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -769,6 +769,20 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <h2 id="recent-changes">Recent Changes</h2>
 
 <details open>
+  <summary>v1.6.4</summary>
+  <div class="detail-body">
+    <ul>
+      <li><strong>Large GenBank and other text files say how much was read</strong> &mdash; Over 50 MB, BioPeek shows the file from its start, and the banner now says &ldquo;the first 50.0 MB of 4.53 GB&rdquo;; it gave a line total that was only the part&rsquo;s.</li>
+      <li><strong>Load Full File reads the whole file</strong> &mdash; It parsed again the 50 MB already read and called that the whole file. It now reads the file itself, or a page at a time for the formats that can be; a GenBank file too large to hold in a browser says so, and Compute Full-File Stats gives its whole-file figures.</li>
+      <li><strong>The table follows</strong> &mdash; After Load Full File, the table, tab and footer showed the preview&rsquo;s rows while the Stats view counted the whole file. They now agree.</li>
+      <li><strong>Light theme by default</strong> &mdash; BioPeek, its help and the extension&rsquo;s popup open in the light theme. A dark theme chosen before stays; the moon button switches.</li>
+      <li><strong>The &Sigma; row keeps up with a filter</strong> &mdash; Changing a column&rsquo;s type while a filter is on works out its summary over the rows shown again at once.</li>
+      <li><strong>GenBank full-file figures</strong> &mdash; Compute Full-File Stats on a GenBank or EMBL file showed an empty column table of &ldquo;0 total rows&rdquo; under the right figures. It now says which figures cover the whole file.</li>
+    </ul>
+  </div>
+</details>
+
+<details>
   <summary>v1.6.3</summary>
   <div class="detail-body">
     <ul>

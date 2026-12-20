@@ -189,7 +189,7 @@ test('the help menu lists shortcuts, guide, what\'s new, a problem report and Ab
   await expect(help).toHaveAttribute('aria-expanded', 'true');
   const menu = page.getByRole('menu', { name: 'Help' });
   const items = menu.getByRole('menuitem');
-  await expect(items).toHaveText(['Keyboard shortcuts?', 'User guide', 'What\u2019s new in v1.6.3', 'Report a problem', 'About BioPeek']);
+  await expect(items).toHaveText(['Keyboard shortcuts?', 'User guide', 'What\u2019s new in v1.6.4', 'Report a problem', 'About BioPeek']);
   await expect(menu.getByRole('menuitem', { name: 'User guide' })).toHaveAttribute('href', 'help.html');
   await expect(menu.getByRole('menuitem', { name: /What.s new/ })).toHaveAttribute('href', 'help.html#recent-changes');
   await expect(menu.getByRole('menuitem', { name: 'Report a problem' })).toHaveAttribute('href', 'https://github.com/oriclabs/biopeek/issues');
@@ -223,7 +223,7 @@ test('About shows the version and says where data goes', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'About BioPeek' }).click();
   const about = page.getByRole('dialog', { name: /BioPeek/ });
   await expect(about).toBeVisible();
-  await expect(about).toContainText('v1.6.3');
+  await expect(about).toContainText('v1.6.4');
   await expect(about).toContainText('Your files stay on your computer');
   await expect(about).toContainText('AllOrigins');
   await expect(about.getByRole('link', { name: 'MIT licence' })).toHaveAttribute('href', /LICENSE$/);
@@ -321,10 +321,10 @@ test('icon buttons show a tooltip, and keep their title', async ({ page }) => {
   await expect(tip).toHaveText('Close');
   await expect(shot).toHaveAttribute('title', 'Save a picture of this view');
   await page.locator('#vw-theme-toggle').hover();
-  await expect(tip).toHaveText('Switch to light theme');
+  await expect(tip).toHaveText('Switch to dark theme');
   await page.locator('#vw-theme-toggle').click();
   await expect(tip).toHaveCount(0);
-  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('title', 'Switch to dark theme');
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('title', 'Switch to light theme');
   // Words on the button already say it
   await page.locator('#vw-view-stats').hover();
   await page.waitForTimeout(400);

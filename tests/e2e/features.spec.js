@@ -15,22 +15,22 @@ test.describe('Feature tests', () => {
   test('theme toggle switches between dark and light', async ({ page }) => {
     await loadFixture(page, 'sample.vcf');
 
-    // Default is dark (html has class "dark")
+    // Default is light (html has no "dark" class)
     const htmlEl = page.locator('html');
-    await expect(htmlEl).toHaveClass(/dark/);
-
-    // Click theme toggle
-    await page.locator('#vw-theme-toggle').click();
-    await page.waitForTimeout(200);
-
-    // Should switch to light (no dark class)
     await expect(htmlEl).not.toHaveClass(/dark/);
 
-    // Click again to go back to dark
+    // Click theme toggle: dark, and remembered
     await page.locator('#vw-theme-toggle').click();
-    await page.waitForTimeout(200);
-
     await expect(htmlEl).toHaveClass(/dark/);
+    expect(await page.evaluate(() => localStorage.getItem('theme'))).toBe('dark');
+
+    // A chosen dark theme stays on the next visit
+    await page.reload();
+    await expect(htmlEl).toHaveClass(/dark/);
+
+    // Click again to go back to light
+    await page.locator('#vw-theme-toggle').click();
+    await expect(htmlEl).not.toHaveClass(/dark/);
   });
 
   test('bookmark mode can be toggled', async ({ page }) => {

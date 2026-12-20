@@ -95,7 +95,8 @@
   var wasm = null;
   var wasmLoading = false;
   var wasmQueue = [];
-  var MAX_PREVIEW = 50 * 1024 * 1024; // 50 MB text preview limit
+  // Tests set lower sizes, to read small files in part.
+  var MAX_PREVIEW = window.BIOPEEK_MAX_PREVIEW || 50 * 1024 * 1024; // 50 MB text preview limit
   var pageSize = 100;   // rows per page (pagination)
   var currentPage = 0;  // current page index
   var hiddenCols = {};  // {tabIdx: Set of colIndex}
@@ -1546,8 +1547,8 @@
   }
 
   // ── Chunked preview for large files ───────────────────────────
-  var MAX_PREVIEW_LINES = 200000;
-  var MAX_PREVIEW_BYTES = 20 * 1024 * 1024; // 20MB threshold for line-based preview
+  var MAX_PREVIEW_LINES = window.BIOPEEK_MAX_PREVIEW_LINES || 200000;
+  var MAX_PREVIEW_BYTES = window.BIOPEEK_MAX_PREVIEW_BYTES || 20 * 1024 * 1024; // 20MB threshold for line-based preview
 
   // ── Streaming mode for large files (>10MB) ────────────────────
   // Counts records without loading full content, then parses a preview.
@@ -2371,6 +2372,9 @@
 
   function addFile(name, size, text, truncated, fileRef) {
     dismissAllOverlays();
+    // Only the start of the file was read (its first MAX_PREVIEW bytes):
+    // the text kept for Load Full File is that start, not the file.
+    var readPartial = !!(truncated && fileRef);
     // Chunked preview: for large files, only parse first N lines
     var fullText = null;
     var linePreview = null;
@@ -2396,7 +2400,7 @@
     if (parsed.structure) parsed.structure.text = text; // for the 3D view
 
     openTab({ name: name, size: size, text: keepText, rawPreview: rawPreview, parsed: parsed, truncated: truncated, fileRef: fileRef || null, _from: addingFrom || undefined,
-      _fullText: fullText, _previewLines: linePreview ? Math.min(MAX_PREVIEW_LINES, linePreview.totalLines) : null, _totalLines: linePreview ? linePreview.totalLines : null },
+      _fullText: fullText, _readPartial: readPartial, _previewLines: linePreview ? Math.min(MAX_PREVIEW_LINES, linePreview.totalLines) : null, _totalLines: linePreview ? linePreview.totalLines : null },
       text);
   }
 
@@ -3210,6 +3214,14 @@
   }
 
   // How much of a partly loaded file has been read.
+  // The tab now holds the whole file: the table, tab, toolbar and footer
+  // drop what they kept of the preview, as Load All Records does.
+  function showWholeFile(entry) {
+    _cachedFile = null; _cachedAll = null; _filterCache = null;
+    heatmapCols = {};
+    renderTabs(); updateToolbar(); renderView(); updateFooter(entry);
+  }
+
   function loadedBytesOf(f) {
     return f.bam ? f.bam.bytesRead : f.parsed._streaming ? STREAM_PREVIEW_BYTES : MAX_PREVIEW;
   }
@@ -3931,30 +3943,46 @@
     var f = files[activeTab];
     if (!f) return;
 
-    // Line-preview banner: show when file was truncated by line count
-    if (f._fullText && f._previewLines) {
+    // Preview banner: shown while only part of the file is in the tab, cut
+    // by line count or read only to MAX_PREVIEW bytes; it stays after a read
+    // that fails, so Load Full File can be tried again.
+    if ((f._fullText && f._previewLines) || (f._readPartial && !f._paged)) {
       var banner = document.createElement("div");
       banner.className = "vw-preview-banner";
       banner.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:8px 16px;" +
         "background:rgba(255,180,0,0.1);border:1px solid var(--vw-amber);border-radius:8px;margin:8px 12px;" +
         "font-family:var(--vw-sans);font-size:13px;color:var(--vw-amber);";
       var infoSpan = document.createElement("span");
-      var recordInfo = (f.parsed.format === "fasta" || f.parsed.format === "fastq")
-        ? f.parsed.rows.length.toLocaleString() + " records from first " + f._previewLines.toLocaleString() + " lines of ~" + f._totalLines.toLocaleString() + " total"
-        : "first " + f._previewLines.toLocaleString() + " lines of ~" + f._totalLines.toLocaleString() + " total";
-      infoSpan.textContent = "Showing " + recordInfo + " (preview mode). Click Load Full File to parse all.";
+      var firstRecords = (f.parsed.format === "fasta" || f.parsed.format === "fastq") ? f.parsed.rows.length.toLocaleString() + " records from " : "";
+      // Read in part, the file's lines were not all counted: say how much
+      // was read, not a total that is only the part's.
+      var tooLarge = f._readPartial && f.size > loadWholeLimit();
+      var canPage = PAGED_FORMATS.indexOf(f.parsed.format) >= 0;
+      var recordInfo = f._readPartial
+        ? firstRecords + "the first " + (f._previewLines ? f._previewLines.toLocaleString() + " lines of the first " : "") + formatBytes(MAX_PREVIEW) + " of " + formatBytes(f.size)
+        : firstRecords + "the first " + f._previewLines.toLocaleString() + " lines of ~" + f._totalLines.toLocaleString() + " total";
+      infoSpan.textContent = "Showing " + recordInfo + " (preview mode). " +
+        (tooLarge && !canPage ? "The file is too large to load whole in a browser; on the Stats view, Compute Full-File Stats gives whole-file figures."
+          : tooLarge ? "Load Full File reads it a page at a time." : "Click Load Full File to parse all.");
       banner.appendChild(infoSpan);
       var loadBtn = document.createElement("button");
       loadBtn.className = "vw-tbtn";
       loadBtn.style.cssText = "margin-left:12px;padding:4px 14px;border-radius:6px;border:1px solid var(--vw-amber);" +
         "background:transparent;color:var(--vw-amber);cursor:pointer;font-size:12px;font-weight:600;font-family:var(--vw-sans);white-space:nowrap;";
       loadBtn.textContent = "Load Full File";
+      if (tooLarge && !canPage) loadBtn.style.display = "none";
       loadBtn.addEventListener("click", function() {
         var idx = activeTab;
         var entry = files[idx];
         if (!entry) return;
-        // If _fullText was already consumed, re-read from fileRef
-        if (!entry._fullText && entry.fileRef) {
+        // The text kept is only the start of the file: read the file itself,
+        // or a page at a time when it is too large to hold. The preview is
+        // kept until the whole file has been read, so a read that fails
+        // leaves it and this button.
+        if (entry._readPartial && entry.fileRef && entry.size > loadWholeLimit()) { startPagedView(entry); return; }
+        // Read again from the file: only its start was read, or the text
+        // kept has gone
+        if (entry.fileRef && (entry._readPartial || !entry._fullText)) {
           showLoadingOverlay(entry.name, entry.size);
           updateLoadingOverlay("Re-reading full file...", 20);
           var reader = new FileReader();
@@ -3962,18 +3990,31 @@
             if (activeTab !== idx) { hideLoadingOverlay(); return; } // tab changed during load
             updateLoadingOverlay("Parsing full file...", 50);
             setTimeout(function() {
-              var fullParsed = parseFile(entry.name, reader.result);
+              var fullParsed;
+              try {
+                fullParsed = parseFile(entry.name, reader.result);
+              } catch (e) {
+                hideLoadingOverlay();
+                showToast("Could not read the whole file: " + (e && e.message || e) + ". The preview is still shown.");
+                return;
+              }
               validateParsed(fullParsed, entry.name);
               entry.parsed = fullParsed;
               entry.truncated = false;
+              entry._readPartial = false;
+              entry._fullText = null;
               entry._loadedInFull = true;
               entry.text = reader.result.length <= 10 * 1024 * 1024 ? reader.result : null;
               entry.rawPreview = reader.result.substring(0, 500000);
               entry._previewLines = null;
               entry._totalLines = null;
               hideLoadingOverlay();
-              if (activeTab === idx) { renderView(); updateFooter(entry); }
+              if (activeTab === idx) showWholeFile(entry);
             }, 10);
+          };
+          reader.onerror = reader.onabort = function() {
+            hideLoadingOverlay();
+            showToast("Could not read the whole file: " + (reader.error && reader.error.message || "the read stopped") + ". The preview is still shown.");
           };
           reader.readAsText(entry.fileRef);
           return;
@@ -3993,8 +4034,7 @@
           entry._previewLines = null;
           entry._totalLines = null;
           hideLoadingOverlay();
-          renderView();
-          updateFooter(entry);
+          showWholeFile(entry);
         }, 10);
       });
       banner.appendChild(loadBtn);
@@ -4828,7 +4868,9 @@
     thead.appendChild(tr);
 
     // Frozen summary row — cached per file, computed over ALL rows for accurate stats
-    if (!f.parsed._summaryCache) f.parsed._summaryCache = summaryOver(f, f.parsed.rows, 0);
+    // Whatever cleared the summary (an edited cell, a moved column) makes
+    // the one over the rows shown stale too
+    if (!f.parsed._summaryCache) { f.parsed._summaryCache = summaryOver(f, f.parsed.rows, 0); f.parsed._summaryShown = null; }
     // With a filter or search, the summary covers the rows shown, as a reader
     // takes it ("39 uniq" above 32 rows read as a mistake); without one, the
     // cached figures for every row (or the whole file, after Full-File Stats).
@@ -7758,6 +7800,8 @@
         columns: []
       };
       results.charts = charts.result();
+      // GenBank and EMBL are read for the summary only: there are no rows
+      results.notTable = fmt === "genbank";
       if (plotRows) results.charts.plots = plotRows.result();
       // A VCF's FORMAT and sample columns are counted, not summarised
       if (fmt === "vcf") for (var vc = VCF_SITE; vc < colStats.length; vc++) { colStats[vc].count = totalRows; colStats[vc].onlyCounted = true; }
@@ -7808,6 +7852,15 @@
   function renderFullStatsResults(container, stats, columns, colTypes, opts) {
     var exact = !!(opts && opts.exact);
     container.innerHTML = "";
+    if (stats.notTable) {
+      var note = document.createElement("div");
+      note.className = "vw-fullstats-note";
+      note.style.cssText = "margin:12px 0 0;font-size:13px;color:var(--vw-text-dim);font-family:var(--vw-sans);";
+      note.textContent = "Whole file read (" + formatBytes(stats.fileSize) + "): the figures and the charts above that say so cover all of it. " +
+        "Per-column figures (count, unique, min, max) are not worked out for GenBank and EMBL files, which are not tables.";
+      container.appendChild(note);
+      return;
+    }
     var header = document.createElement("div");
     header.style.cssText = "margin:" + (exact ? "0" : "12px") + " 0 8px;font-size:13px;font-weight:600;color:var(--vw-accent);font-family:var(--vw-sans);";
     header.textContent = (exact ? "Column stats — " : "Full-File Stats — ") + stats.totalRows.toLocaleString() + " total rows (" + formatBytes(stats.fileSize) + ")";
@@ -12123,7 +12176,7 @@
   });
 
   // ── Version update banner ─────────────────────────────────────
-  var CURRENT_VERSION = "1.6.3";
+  var CURRENT_VERSION = "1.6.4";
   var lastSeenVersion = store.get("vw-last-version");
   var isReturningUser = store.get("vw-install-dismissed") || store.get("theme") || store.get("vw-row-detail");
   if (lastSeenVersion !== CURRENT_VERSION && isReturningUser) {
