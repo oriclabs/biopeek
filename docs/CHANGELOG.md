@@ -34,6 +34,8 @@
 - **Regions of a bgzipped file through its tabix or CSI index.** A large .vcf.gz, .bed.gz or .gff.gz opened with its .tbi or .csi reads the lines of a region typed in the coordinate box from their place in the file. They are the lines tabix 1.25 gives: 64 regions of 1000 Genomes' chr22, gnomAD's chrY, a yeast GFF3 and an ENCODE BED agree, through both index kinds (`scripts/tabix-reference.py`, `scripts/check-tabix.mjs`).
 
 ### Fixed
+- **Two FASTQ files showed two "Add GC% column?" bars**: the offer is now made once, for the file opened last.
+- **A Sanger trace's footer read "parsed in undefineds"**: it now leaves the time out when there is none.
 - **A saved session knows its files by their SHA-256**, of all the file's bytes (and of all its text when the tab holds it whole), worked out after a tab opens (files up to 1 GB) or when the session is saved. A file of the same name and size, or the same file changed anywhere since, is not opened, and the session says so. Before, only the first and last 64 KB of a large file were compared.
 - **A CRAM in a session** is kept as the CRAM with its .crai and reference, and opens again as a CRAM with its regions; it was opened again as the SAM text shown for it. Files that cannot be opened again are named with their companions.
 - **BioLang's readers keep each request's files apart**: a CRAM still being read and another file of the same name opened later no longer stand for each other. A crashed reader is stopped before a new one starts; what a reader leaves in memory is let go when it fails part way; .RData object names may hold commas and quotes; an .RData saved as text (RDA) or in the computer's own binary form (RDB) is named as such.

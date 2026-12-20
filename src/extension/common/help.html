@@ -110,7 +110,7 @@
         <tr><td><code>Excel</code></td><td>.xlsx, .xlsm</td><td>A ZIP with an Excel workbook inside; a sheet as a table</td></tr>
         <tr><td><code>10x matrix</code></td><td>matrix.mtx(.gz), with barcodes.tsv and features.tsv</td><td><code>%%MatrixMarket matrix coordinate</code></td></tr>
         <tr><td><code>BCF</code></td><td>.bcf</td><td>Read with BioLang as the VCF <code>bcftools view</code> prints for it, a piece at a time, and shown as a large compressed VCF is: the first records, the rest counted, and Compute Full-File Stats for the whole file</td></tr>
-        <tr><td><code>CRAM</code></td><td>.cram, with its .crai, and the reference FASTA with its .fai</td><td>Read with BioLang as the SAM <code>samtools view</code> prints (MD and NM put back from the reference, or from the bases the CRAM carries), a piece at a time, as a large SAM is shown; any region through the .crai. Open the reference with it, unless the CRAM carries its bases</td></tr>
+        <tr><td><code>CRAM</code></td><td>.cram, with its .crai, and the reference FASTA with its .fai</td><td>Read with BioLang as the SAM <code>samtools view</code> prints (MD and NM put back from the reference, or from the bases the CRAM carries), a piece at a time, as a large SAM is shown; any region through the .crai (without it, BioPeek reads from the start and says so). Open the reference with it, unless the CRAM carries its bases</td></tr>
         <tr><td><code>AnnData</code>, <code>10x .h5</code></td><td>.h5ad, filtered_feature_bc_matrix.h5</td><td>Read with BioLang: a row per cell with its counts as the 10x matrix view gives them (and, for AnnData, obs's columns and each embedding's first two dimensions, for Scatter), and a tab of genes with scanpy's per-gene counts</td></tr>
         <tr><td><code>R</code></td><td>.rds, .RData, .rda</td><td>Read with BioLang: each data frame or matrix R saved as a table (factors as labels, dates as dates, NA as empty). Bioconductor (S4) objects are named, not opened</td></tr>
         <tr><td><code>Parquet</code></td><td>.parquet</td><td>Starts and ends with <code>PAR1</code>; columns as a table</td></tr>
@@ -140,7 +140,7 @@
     <p><strong>Zstandard files</strong> (<code>.zst</code>, such as <code>reads.fastq.zst</code>) are decompressed in the page and open as the file inside. They are decompressed whole, so BioPeek takes .zst files of up to 200 MB (and 1 GB once decompressed); for larger ones, run <code>unzstd</code> first.</p>
     <p><strong>PAF and BLAST tabular files</strong> open as tables with their columns named (BLAST's short names: <code>qseqid</code>, <code>pident</code>, <code>evalue</code>&hellip;; for <code>-outfmt 7</code>, the columns its <code>Fields</code> line names). For PAF, Stats gives the figures <code>paftools.js stat</code> gives: primary alignments are those with an <code>s2</code> tag, as minimap2 writes them; covered bases are the query bases the primary alignments cover; substitutions are <code>NM</code> less the gap bases. A dot plot draws targets across and queries up, forward and reverse in two colours. For BLAST, Stats gives hits, queries, subjects, identity and e-values, and for <code>-outfmt 7</code> whether each query's rows agree with the hit count BLAST wrote. Scatter plots any two number columns.</p>
     <p><strong>bigWig and bigBed files</strong> carry their own index. The table shows the first 100,000 records, a bigWig's as bedGraph and a bigBed's as BED (or narrowPeak and broadPeak when the file says so); Stats gives the file's own whole-file figures from its header, as <code>bigWigInfo</code> and <code>bigBedInfo</code> do. Type a region in the box above the table (it stays there in Tracks) to read it from the file: up to 200,000 records, the same as <code>bigWigToBedGraph</code> and <code>bigBedToBed</code> give. A bigWig region wider than 2 Mb, such as a whole chromosome, is read from the zoom level that fits it, one row per summary bin with the bin's mean, so the Tracks view can draw it.</p>
-    <div class="note"><strong>Other binary files:</strong> BCF and CRAM are recognised but can't be shown. BioPeek says how to convert them. The <code>.csi</code> and <code>.tbi</code> indexes are not used.</div>
+    <div class="note"><strong>Indexes:</strong> open a file together with its index (<code>.bai</code>, <code>.crai</code>, <code>.tbi</code> or <code>.csi</code>) to read any region from its place in the file. For a binary file BioPeek cannot show, it says what the file is and how to convert it.</div>
   </div>
 </details>
 
@@ -221,6 +221,7 @@
 <details open>
   <summary>Plots for results tables BioPeek recognises</summary>
   <div class="detail-body">
+    <img src="screenshots/view-plots.webp" alt="The volcano and MA plots of a differential expression results table" loading="lazy" style="margin:10px 0">
     <p>BioPeek recognises two kinds of results tables by their column names, and adds plots for them at the top of <strong>Stats</strong>. A note says which columns it went by. If the guess is wrong, press <strong>Not this kind of table</strong>.</p>
     <ul>
       <li><strong>Differential expression</strong> (DESeq2, edgeR, limma: a log2 fold change and a p-value or adjusted p-value): a <strong>volcano plot</strong> with the most significant genes named, and an <strong>MA plot</strong> when there is a mean expression column. Change the adjusted p and fold-change thresholds in the note; the counts of up, down and not significant genes follow. Rows with NA (genes DESeq2 filtered) are counted as left out.</li>
@@ -236,6 +237,7 @@
 <details open>
   <summary>Open files side by side</summary>
   <div class="detail-body">
+    <img src="screenshots/view-compare.webp" alt="Two FASTQ files side by side: their figures in one table and their mean quality by position" loading="lazy" style="margin:10px 0">
     <p>With two files or more open, the <strong>Compare</strong> view (<span class="kbd">9</span>) puts them side by side; Stats also offers it when files of the same format are open. Tick the files to compare (up to eight, each in its own colour). Their figures share one table, and each file's column says whether its figures are of the whole file or of the part loaded. When some are whole and some are not, a line above the table says which.</p>
     <ul>
       <li><strong>FASTQ files</strong> get FastQC's charts on common axes: mean quality by position, the GC content of each read, read lengths, duplication levels and adapter content, and a table with the share left after deduplication, the overrepresented sequences and each adapter's highest share. They are worked out as FastQC's manual describes them (the first 100,000 distinct sequences tracked to the end, reads cut to 50 bases for duplication, adapters counted from where they start), and on whole files they agree with FastQC 0.13 to its printed decimals. For a partly loaded file they cover the loaded reads; <strong>Read the whole files</strong> reads each once, without keeping it.</li>
@@ -257,6 +259,7 @@
 <details open>
   <summary>Clustal, Stockholm and aligned FASTA in the Align view</summary>
   <div class="detail-body">
+    <img src="screenshots/view-align.webp" alt="An alignment of twelve protein sequences with its consensus, conservation and sequence logo" loading="lazy" style="margin:10px 0">
     <p>A Clustal or Stockholm file, or a FASTA file whose sequences have gaps and one length, has an <strong>Align</strong> view (<span class="kbd">0</span>). The table has a row per sequence: its length without gaps, its gaps, and how much of it matches the consensus. Stats gives the alignment's figures, and for a Clustal file whether its conservation line agrees with BioPeek's.</p>
     <ul>
       <li><strong>The rows at the top</strong> stay in place: column numbers, a Stockholm file's <code>#=GC</code> lines (such as <code>SS_cons</code>), the <strong>consensus</strong> (the commonest residue in each column), the <strong>conservation</strong> (bar height is the share of sequences with the consensus residue; the mark is Clustal's: <code>*</code> the same residue in every sequence, <code>:</code> all in one of Clustal's strong groups, <code>.</code> all in one of its weak groups, none when a sequence has a gap) and a <strong>sequence logo</strong>.</li>
@@ -275,6 +278,7 @@
 <details open>
   <summary>Newick and Nexus trees in the Tree view</summary>
   <div class="detail-body">
+    <img src="screenshots/view-tree.webp" alt="A tree of fourteen vertebrates drawn with its branch lengths and support values" loading="lazy" style="margin:10px 0">
     <p>A Newick file, or a Nexus file with a TREES block (its TRANSLATE table is used), has a <strong>Tree</strong> view. The table has a row per node: tip or inner, name, branch length, distance from the root, support, the tips below it and its parent. Stats gives the counts, the total branch length, the root-to-tip distances (without the branch above the root) and the support values. A number in an inner node's label is its support value, as Biopython reads it; any other label, such as GTDB's <code>100.0:g__Methanosarcina</code>, is its name.</p>
     <ul>
       <li><strong>Phylogram</strong> draws branch lengths to scale, with a scale bar; <strong>Cladogram</strong> lines the tips up. <strong>Ladderize</strong> orders each node's children, smaller first.</li>
@@ -292,6 +296,7 @@
 <details open>
   <summary>ABIF chromatograms: .ab1, .abi and .fsa</summary>
   <div class="detail-body">
+    <img src="screenshots/view-trace.webp" alt="A Sanger trace: the four traces, each base call at its peak and its quality above it" loading="lazy" style="margin:10px 0">
     <p>A Sanger trace file opens in the <strong>Trace</strong> view (<span class="kbd">8</span>): the four traces, each base call at its peak with its quality as a bar above it, and the ends that trimming would drop shaded. Scroll sideways, or use the arrow keys; <strong>+</strong> and <strong>&minus;</strong> zoom, and <strong>Taller</strong> and <strong>Shorter</strong> scale the peaks.</p>
     <ul>
       <li><strong>Find</strong> a base by its number, or a sequence; a sequence on the other strand is found as its reverse complement.</li>
@@ -308,6 +313,7 @@
 <details open>
   <summary>VEP, SnpEff and bcftools csq annotations; one-click VCF filters</summary>
   <div class="detail-body">
+    <img src="screenshots/vcf-annotations.webp" alt="A VCF narrowed to PASS records, with the gene, consequence, impact and HGVS columns from its annotations" loading="lazy" style="margin:10px 0">
     <p>Above a VCF's table, <strong>quick filters</strong> narrow the rows with one click: <strong>PASS</strong>, <strong>QUAL &ge; 30</strong>, <strong>SNPs</strong>, <strong>Indels</strong>, <strong>High impact</strong> (when the file has VEP or SnpEff annotations), <strong>Pathogenic</strong> (when it has ClinVar's CLNSIG; conflicting reports are not counted), and a sample's genotype (het, hom-alt or hom-ref). Filters together all apply, and saved views keep them.</p>
     <p><strong>Expand INFO</strong> (in the <strong>Display</strong> menu) gives each INFO field a column, typed as the header declares it; values such as <code>.</code> or one for each allele stay as written. VEP's CSQ (or gnomAD's vep), SnpEff's ANN and bcftools csq's BCSQ become the record's most severe annotation: its gene, consequence, impact, HGVS and how many annotations there were. The most severe is the one <code>bcftools +split-vep -s worst</code> picks; on bcftools' test files and gnomAD's chrY exomes (141,712 records) the two agree.</p>
   </div>
@@ -601,7 +607,7 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
     </div>
     <p><strong>Easier to read:</strong> The <span class="btn">Display</span> menu has A&minus; and A+ for the text size, and <strong>Colour-blind safe bases</strong>, which gives A, C, G and T colours that differ in lightness as well as hue.</p>
     <p><strong>Saved views:</strong> In the <span class="btn">Views</span> menu. Save current table config (sort, filters, column order, widths, pins) as a named view. Views are format-tied, not file-tied.</p>
-    <p><strong>Sessions:</strong> Each tab keeps its filters, search and grouping while another tab is shown. <span class="kbd">Ctrl+K</span>, then <em>Save this session</em>, keeps the open files under a name, each with its view, filters, sort, hidden columns and its 3D, Scatter, alignment and tree settings; the start page lists saved sessions, to open again or delete. After a reload, BioPeek offers to open the last set of tabs again. A session holds no file: the files come from the recent files below, as they do there.</p>
+    <p><strong>Sessions:</strong> Each tab keeps its filters, search and grouping while another tab is shown. <span class="kbd">Ctrl+K</span>, then <em>Save this session</em>, keeps the open files under a name, each with its view, filters, sort, hidden columns and its 3D, Scatter, alignment and tree settings; the start page lists saved sessions, to open again or delete. After a reload, BioPeek offers to open the last set of tabs again. A session holds no file: the files come from the recent files below, as they do there. Opening a session checks each file (by its SHA-256) is the one it was saved with: until then its tab says <em>Checking</em> and shows nothing of the file, and nothing can be exported from it; a file that has changed is closed and named. A file still opening after two minutes is checked whenever it opens.</p>
     <p><strong>Recent files:</strong> The start page lists the last 50 files you opened, with format, size, row count and date. Text files up to 5 MB are kept in this browser (a green dot) and open at once. Larger ones are marked <em>Large</em>, and BAM files <em>Not kept</em>: where the browser allows it (Chrome and Edge, for a file you dropped or opened with the installed app) BioPeek opens them from disk again once you allow it; otherwise you choose the file again. Clearing the history removes all of it.</p>
     <p><strong>Drag-to-group:</strong> Drag a column header to the group bar to group rows by that column. Collapsible group headers show value and count.</p>
   </div>

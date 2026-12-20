@@ -3183,7 +3183,7 @@
       countChip.textContent = f.parsed.rows.length.toLocaleString() + " records";
     }
     sizeChip.textContent = formatBytes(f.size);
-    footerParse.textContent = "parsed in " + f.parsed.parseTime + "s";
+    footerParse.textContent = f.parsed.parseTime != null ? "parsed in " + f.parsed.parseTime + "s" : "";
     // Show "Open in Browser" for coordinate-based formats
     browserBtn.style.display = "none"; // BioBrowser bridge disabled — needs more testing
     // Show motif search for formats with sequence columns
@@ -13462,6 +13462,9 @@
     // Check if GC% column already exists (parser adds "gc_pct", computed adds "GC%")
     if (f.parsed.columns.indexOf("GC%") >= 0 || f.parsed.columns.indexOf("gc_pct") >= 0) return;
 
+    // one offer at a time: the file opened last
+    var old = document.getElementById("vw-gc-offer");
+    if (old) old.remove();
     var bar = document.createElement("div");
     bar.id = "vw-gc-offer";
     bar.style.cssText = "display:flex;align-items:center;gap:12px;padding:8px 16px;background:linear-gradient(90deg,rgba(52,211,153,0.1),rgba(34,211,238,0.08));border-bottom:1px solid rgba(52,211,153,0.25);font-family:var(--vw-sans);font-size:13px;color:var(--vw-green);flex-shrink:0;";
