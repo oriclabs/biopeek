@@ -2,6 +2,10 @@ name: Release
 
 # Releases the browser extensions when main carries a new version.
 #
+# To release: raise the version in package.json and every manifest, add its
+# section to docs/CHANGELOG.md, then merge next into main by pull request
+# (main takes changes from next only; see branch-policy.yml).
+#
 # On a push to main whose package.json version has no GitHub release yet,
 # this tests and builds, publishes release v<version> with the Chrome, Edge
 # and Firefox zips (notes from the changelog), and submits the zips to each

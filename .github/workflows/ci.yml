@@ -1,8 +1,16 @@
 name: CI
 
+# Tests on every pull request, and on pushes to next (staging) and main.
+# The "test" job is a required check for merging into next and main.
+# A push to next also keeps the extension zips it built, as the staging build
+# to try before next goes to main (Actions > the run > Artifacts).
+# Any other branch can be checked by hand: Actions > CI > Run workflow.
+
 on:
   push:
+    branches: [main, next]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -32,3 +40,18 @@ jobs:
       - run: npm run test:e2e
         env:
           DO_NOT_TRACK: "1"
+      - name: Staging build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/next'
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          mkdir -p staging
+          for browser in chrome edge firefox; do
+            (cd "dist/extension/$browser" && zip -qr "$GITHUB_WORKSPACE/staging/biopeek-$v-$browser.zip" .)
+          done
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/next'
+        with:
+          name: biopeek-${{ env.VERSION }}-next-${{ github.sha }}
+          path: staging
+          retention-days: 30
