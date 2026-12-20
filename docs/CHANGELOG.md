@@ -1,5 +1,21 @@
 # BioPeek — Changelog
 
+## v1.6.3
+
+Found by comparing the gallery pictures with samtools, bcftools, FastQC, igv.js, Mol*, R and matplotlib on the same data: every figure matched; these four could mislead a reader.
+
+### Changed
+- **The summary row follows the filter.** With a filter, a quick filter or a search, the table's Σ row works out its figures over the rows shown, and its tooltip says so ("Figures for the 32 rows shown, of 40"). It counted every row, so "39 uniq" stood above 32 rows. Without a filter it is as before (every row, or the whole file after Compute Full-File Stats).
+- **The chromosome chips count the rows the other filters leave**, so each says how many rows choosing it shows; the tooltip gives the file's count too.
+- **Compare says exactly what agrees with FastQC 0.13**: quality by position, read lengths, duplication, overrepresented sequences and adapter content. GC per read counts each read's own GC, while FastQC fits a model to it, so the two peak in the same place but their counts differ a little. `scripts/check-compare.mjs` now checks that the chart counts every read once and peaks where FastQC's does.
+- **The built-in example VCF** is sorted (its two chr7 records were not) and declares its contigs, so bcftools can index it.
+
+### Fixed
+- **Signal tracks:** where one pixel covers the ends of two bedGraph or bigWig intervals, the tooltip named the blend of their values as the value at one base. It now gives each interval with its own value.
+
+### Release
+- **A push can name its stores.** A "Stores: chrome firefox" line in the commit message (a merge commit's body) sends the new version to those stores only; a run by hand can choose two stores too. 1.6.3 goes to Chrome and Firefox while Edge reviews 1.6.1.
+
 ## v1.6.2
 
 ### Changed

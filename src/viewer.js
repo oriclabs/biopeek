@@ -4828,26 +4828,17 @@
     thead.appendChild(tr);
 
     // Frozen summary row — cached per file, computed over ALL rows for accurate stats
-    if (!f.parsed._summaryCache) {
-      f.parsed._summaryCache = f.parsed.columns.map(function(col, ci) {
-        var colType = f.parsed.colTypes[ci];
-        var totalRows = f.parsed.rows.length;
-        if (colType === "num") {
-          var sum = 0, count = 0, mn = Infinity, mx = -Infinity;
-          for (var ri = 0; ri < totalRows; ri++) {
-            var v = f.parsed.rows[ri][ci];
-            if (typeof v === "number" && !isNaN(v)) { sum += v; count++; if (v < mn) mn = v; if (v > mx) mx = v; }
-          }
-          if (count) return { text: "\u03bc" + (sum / count).toFixed(1), title: "Min: " + mn + " Max: " + mx + " Mean: " + (sum / count).toFixed(2) + " n=" + count + "/" + totalRows, type: "num" };
-          return { text: "", title: "", type: "num" };
-        } else if (colType === "seq") {
-          return { text: "seq", title: "", type: "seq" };
-        } else {
-          var uniq = new Set();
-          for (var ri = 0; ri < totalRows; ri++) uniq.add(f.parsed.rows[ri][ci]);
-          return { text: (uniq.size > 100 ? "100+" : uniq.size) + " uniq", title: uniq.size + " unique values in " + totalRows + " rows", type: "text" };
-        }
-      });
+    if (!f.parsed._summaryCache) f.parsed._summaryCache = summaryOver(f, f.parsed.rows, 0);
+    // With a filter or search, the summary covers the rows shown, as a reader
+    // takes it ("39 uniq" above 32 rows read as a mistake); without one, the
+    // cached figures for every row (or the whole file, after Full-File Stats).
+    var summaryCells = f.parsed._summaryCache, shownForSummary = getFilteredRows(f);
+    var summaryOfShown = shownForSummary.length !== f.parsed.rows.length;
+    if (summaryOfShown) {
+      if (!f.parsed._summaryShown || f.parsed._summaryShown.key !== _filterKey || f.parsed._summaryShown.rows !== shownForSummary) {
+        f.parsed._summaryShown = { key: _filterKey, rows: shownForSummary, cells: summaryOver(f, shownForSummary.map(function(it) { return it.row; }), f.parsed.rows.length) };
+      }
+      summaryCells = f.parsed._summaryShown.cells;
     }
     var summaryTr = document.createElement("tr");
     summaryTr.className = "vw-summary-row";
@@ -4868,9 +4859,10 @@
       sNumTd.textContent = "\u03a3";
       sNumTd.style.cssText = "text-align:right;width:50px;font-weight:600;color:var(--vw-accent);";
     }
+    if (summaryOfShown) sNumTd.title = "Figures for the " + shownForSummary.length.toLocaleString() + " rows shown, of " + f.parsed.rows.length.toLocaleString() + (sNumTd.title ? ". " + sNumTd.title : "");
     if (!showRowNumbers) sNumTd.style.display = "none";
     summaryTr.appendChild(sNumTd);
-    f.parsed._summaryCache.forEach(function(sc, ci) {
+    summaryCells.forEach(function(sc, ci) {
       var td = document.createElement("td");
       td.style.cssText = "font-family:var(--vw-mono);padding:2px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px;";
       td.textContent = sc.text;
@@ -8745,11 +8737,18 @@
     var chromFormats = { sam: 2, vcf: 0, bed: 0, gff: 0 };
     if (!(f.parsed.format in chromFormats)) return null;
     var chromCol = chromFormats[f.parsed.format];
-    var counts = {};
+    var counts = {}, shown = {};
     f.parsed.rows.forEach(function(r) {
       var c = String(r[chromCol] || "");
-      if (c && c !== "*") counts[c] = (counts[c] || 0) + 1;
+      if (c && c !== "*") { counts[c] = (counts[c] || 0) + 1; shown[c] = 0; }
     });
+    // Each chip counts the rows the other filters and the search leave, so it
+    // says how many rows choosing it shows (the chips' own choice is left out).
+    var facet = describeView(f);
+    facet.filters = facet.filters.filter(function(x) { return x.col !== chromCol; });
+    var facetRows = core.filterView(facet, getAllWrapped(f));
+    var narrowed = facetRows.length !== f.parsed.rows.length;
+    facetRows.forEach(function(it) { var c = String(it.row[chromCol] || ""); if (c in shown) shown[c]++; });
     var entries = Object.entries(counts).sort(function(a, b) {
       var na = a[0].replace(/^chr/i, ""), nb = b[0].replace(/^chr/i, "");
       var ia = parseInt(na), ib = parseInt(nb);
@@ -8770,7 +8769,10 @@
     entries.forEach(function(e) {
       var tag = document.createElement("span");
       tag.className = "vw-chrom-tag";
-      tag.innerHTML = escapeHtml(e[0]) + ' <span class="chrom-count">' + e[1].toLocaleString() + '</span>';
+      var n = narrowed ? shown[e[0]] : e[1];
+      tag.innerHTML = escapeHtml(e[0]) + ' <span class="chrom-count">' + n.toLocaleString() + '</span>';
+      tag.title = narrowed ? n.toLocaleString() + " of the rows shown are on " + e[0] + " (" + e[1].toLocaleString() + " in the file)" : e[1].toLocaleString() + " rows on " + e[0];
+      if (narrowed && !n) tag.style.opacity = "0.5";
       tag.setAttribute("data-chrom", e[0]);
       // Show active state if already filtered
       if (colFilters[chromCol] && colFilters[chromCol].has(e[0])) {
@@ -9159,7 +9161,7 @@
     var part = chosen.filter(function(o, k) { return !profiles[k].whole; });
     var note = document.createElement("p");
     note.className = "vw-compare-note";
-    note.textContent = "The charts below are FastQC's, worked out as its manual describes them, and agree with FastQC 0.13 on whole files (scripts/check-compare.mjs). " +
+    note.textContent = "The charts below are FastQC's, worked out as its manual describes them. Quality by position, read lengths, duplication, overrepresented sequences and adapters agree with FastQC 0.13 on whole files (scripts/check-compare.mjs). GC per read counts each read's own GC; FastQC fits a model to it, so its curve peaks in the same place but its counts differ a little. " +
       (part.length ? "For " + part.map(function(o) { return o.displayName || o.name; }).join(", ") + " they cover the loaded reads only." : "They cover every read of each file.");
     wrap.insertBefore(note, grid);
     if (part.length && part.every(function(o) { return o.fileRef; })) {
@@ -9699,6 +9701,30 @@
   };
 
   var _filterCache = null, _filterKey = "";
+  // The summary row's cells for the given rows. "of" is the file's row count
+  // when the rows are a filtered part of it (0 when they are all of them).
+  function summaryOver(f, rows, of) {
+    var n = rows.length, scope = of ? n.toLocaleString() + " rows shown, of " + of.toLocaleString() : n.toLocaleString() + " rows";
+    return f.parsed.columns.map(function(col, ci) {
+      var colType = f.parsed.colTypes[ci];
+      if (colType === "num") {
+        var sum = 0, count = 0, mn = Infinity, mx = -Infinity;
+        for (var ri = 0; ri < n; ri++) {
+          var v = rows[ri][ci];
+          if (typeof v === "number" && !isNaN(v)) { sum += v; count++; if (v < mn) mn = v; if (v > mx) mx = v; }
+        }
+        if (count) return { text: "\u03bc" + (sum / count).toFixed(1), title: "Min: " + mn + " Max: " + mx + " Mean: " + (sum / count).toFixed(2) + " n=" + count + " of " + scope, type: "num" };
+        return { text: "", title: "", type: "num" };
+      } else if (colType === "seq") {
+        return { text: "seq", title: "", type: "seq" };
+      } else {
+        var uniq = new Set();
+        for (var ri = 0; ri < n; ri++) uniq.add(rows[ri][ci]);
+        return { text: (uniq.size > 100 ? "100+" : uniq.size) + " uniq", title: uniq.size + " unique values in " + scope, type: "text" };
+      }
+    });
+  }
+
   function getFilteredRows(f) {
     // Cache key: avoid recomputing when called multiple times per render
     var cfKey = JSON.stringify(activeRegionFilter()) + Object.keys(colFilters).map(function(k) { return k + ":" + Array.from(colFilters[k]).sort().join("+"); }).join(",");
@@ -12097,7 +12123,7 @@
   });
 
   // ── Version update banner ─────────────────────────────────────
-  var CURRENT_VERSION = "1.6.2";
+  var CURRENT_VERSION = "1.6.3";
   var lastSeenVersion = store.get("vw-last-version");
   var isReturningUser = store.get("vw-install-dismissed") || store.get("theme") || store.get("vw-row-detail");
   if (lastSeenVersion !== CURRENT_VERSION && isReturningUser) {
@@ -16045,7 +16071,7 @@
   // real data: the VCF has SNPs, insertions, deletions and a multi-allelic
   // site on several chromosomes, and some records fail FILTER.
   var EXAMPLE_FILES = {
-    vcf: { name: "example-variants.vcf", text: "##fileformat=VCFv4.2\n##reference=GRCh38\n##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">\n##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele frequency\">\n##INFO=<ID=GENE,Number=1,Type=String,Description=\"Gene\">\n##FILTER=<ID=LowQual,Description=\"Quality below 50\">\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE1\nchr7\t55181378\trs121434568\tC\tT\t812\tPASS\tDP=212;AF=0.48;GENE=EGFR\tGT\t0/1\nchr7\t55174772\t.\tGGAATTAAGAGAAGCAACATC\tG\t640\tPASS\tDP=187;AF=0.41;GENE=EGFR\tGT\t0/1\nchr12\t25245350\trs121913529\tC\tA\t905\tPASS\tDP=240;AF=0.52;GENE=KRAS\tGT\t0/1\nchr13\t32340300\trs80359550\tGT\tG\t388\tPASS\tDP=96;AF=0.47;GENE=BRCA2\tGT\t0/1\nchr17\t7674220\trs28934576\tC\tT\t702\tPASS\tDP=176;AF=0.88;GENE=TP53\tGT\t1/1\nchr17\t43057062\t.\tT\tTG\t41\tLowQual\tDP=14;AF=0.21;GENE=BRCA1\tGT\t0/1\nchr17\t43094464\trs80357906\tC\tCT\t455\tPASS\tDP=121;AF=0.46;GENE=BRCA1\tGT\t0/1\nchr19\t44908684\trs429358\tT\tC\t530\tPASS\tDP=150;AF=0.50;GENE=APOE\tGT\t0/1\nchr19\t44908822\trs7412\tC\tT\t36\tLowQual\tDP=9;AF=0.33;GENE=APOE\tGT\t0/1\nchrX\t31119219\t.\tA\tAT,ATT\t210\tPASS\tDP=63;AF=0.30,0.12;GENE=DMD\tGT\t1/2\n" },
+    vcf: { name: "example-variants.vcf", text: "##fileformat=VCFv4.2\n##reference=GRCh38\n##contig=<ID=chr7,length=159345973,assembly=GRCh38>\n##contig=<ID=chr12,length=133275309,assembly=GRCh38>\n##contig=<ID=chr13,length=114364328,assembly=GRCh38>\n##contig=<ID=chr17,length=83257441,assembly=GRCh38>\n##contig=<ID=chr19,length=58617616,assembly=GRCh38>\n##contig=<ID=chrX,length=156040895,assembly=GRCh38>\n##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">\n##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele frequency\">\n##INFO=<ID=GENE,Number=1,Type=String,Description=\"Gene\">\n##FILTER=<ID=LowQual,Description=\"Quality below 50\">\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE1\nchr7\t55174772\t.\tGGAATTAAGAGAAGCAACATC\tG\t640\tPASS\tDP=187;AF=0.41;GENE=EGFR\tGT\t0/1\nchr7\t55181378\trs121434568\tC\tT\t812\tPASS\tDP=212;AF=0.48;GENE=EGFR\tGT\t0/1\nchr12\t25245350\trs121913529\tC\tA\t905\tPASS\tDP=240;AF=0.52;GENE=KRAS\tGT\t0/1\nchr13\t32340300\trs80359550\tGT\tG\t388\tPASS\tDP=96;AF=0.47;GENE=BRCA2\tGT\t0/1\nchr17\t7674220\trs28934576\tC\tT\t702\tPASS\tDP=176;AF=0.88;GENE=TP53\tGT\t1/1\nchr17\t43057062\t.\tT\tTG\t41\tLowQual\tDP=14;AF=0.21;GENE=BRCA1\tGT\t0/1\nchr17\t43094464\trs80357906\tC\tCT\t455\tPASS\tDP=121;AF=0.46;GENE=BRCA1\tGT\t0/1\nchr19\t44908684\trs429358\tT\tC\t530\tPASS\tDP=150;AF=0.50;GENE=APOE\tGT\t0/1\nchr19\t44908822\trs7412\tC\tT\t36\tLowQual\tDP=9;AF=0.33;GENE=APOE\tGT\t0/1\nchrX\t31119219\t.\tA\tAT,ATT\t210\tPASS\tDP=63;AF=0.30,0.12;GENE=DMD\tGT\t1/2\n" },
     fastq: { name: "example-reads.fastq", text: "@read1 run=demo lane=1\nGGGTAATCATGGAAAGTTAACTTAGCGGCAGCCTAGTCGAGCTCCTGTCTATAACGGCCT\n+\nEIEGHBAADE@BDC>BBB?@>>?>=?<==9<:89<:88:759775537344336455011\n@read2 run=demo lane=1\nTGCTCTACATGAGTGTCACGGCAGGGTCTTAATATAAGGTTCGGAAACACTGCTAGAAGT\n+\nHHFEFFBADAACD@?@BB>?BB?<?;=?:;:=;::8:86665744693456263401122\n@read3 run=demo lane=1\nTAGTGTTTTGGGTTAAAATTTGGAACGGTTGATATGCAGGCTACTAGGATGGGTATTACG\n+\nFGEHFCDFE@@??DAA?@A??<>=<<@=?<9;<9<;7:875:794458686644253350\n@read4 run=demo lane=1\nTAACTGGCACAGTAACACTGGAGGGAAAGCTCTATATTTGTCTAGCTTCTCCTGCGAGGC\n+\nFGCFBEBCDAEDDDAA>>A=?<<@><;::999<:8<9::86;66877734264552114.\n@read5 run=demo lane=1\nCCAAGGTCGGAACCTGCGGCCATTGACCCTAAGCAGACCCCGGCATGACGACTTGAAGCT\n+\nCCGCCGEDDD@ADD@?C@@>B>;?=>;:>;:<<;:9;7967:7:5737775753312343\n@read6 run=demo lane=1\nCGACGACCAACCCGTGTTAAGTGGAACGATCCGCAAGGCGGGGGCGTTCTCATTTTTTGG\n+\nEFGDCBCBCBBC@D?@A==?A>>;;??=:::::8::9:;66:687438652456410440\n" },
     bed: { name: "example-exons.bed", text: "track name=cancer_exons description=\"Exons of common cancer genes (GRCh38)\"\nchr7\t55019017\t55019365\tEGFR_exon1\t0\t+\nchr7\t55181293\t55181478\tEGFR_exon20\t0\t+\nchr12\t25245274\t25245395\tKRAS_exon2\t0\t-\nchr13\t32315507\t32315667\tBRCA2_exon2\t0\t+\nchr17\t7673701\t7673837\tTP53_exon8\t0\t-\nchr17\t7674181\t7674290\tTP53_exon7\t0\t-\nchr17\t43044295\t43045802\tBRCA1_exon24\t0\t-\nchr17\t43124017\t43124115\tBRCA1_exon2\t0\t-\n" },
     gff: { name: "example-TP53.gff3", text: "##gff-version 3\n##sequence-region chr17 7661779 7687538\nchr17\tRefSeq\tgene\t7661779\t7687538\t.\t-\t.\tID=gene-TP53;Name=TP53;gene_biotype=protein_coding\nchr17\tRefSeq\tmRNA\t7668421\t7687490\t.\t-\t.\tID=rna-NM_000546.6;Parent=gene-TP53;Name=NM_000546.6\nchr17\tRefSeq\texon\t7687377\t7687490\t.\t-\t.\tID=exon-1;Parent=rna-NM_000546.6\nchr17\tRefSeq\texon\t7676521\t7676622\t.\t-\t.\tID=exon-2;Parent=rna-NM_000546.6\nchr17\tRefSeq\texon\t7675994\t7676272\t.\t-\t.\tID=exon-4;Parent=rna-NM_000546.6\nchr17\tRefSeq\tCDS\t7676521\t7676594\t.\t-\t0\tID=cds-NP_000537.3;Parent=rna-NM_000546.6\nchr17\tRefSeq\tCDS\t7675994\t7676272\t.\t-\t1\tID=cds-NP_000537.3;Parent=rna-NM_000546.6\nchr17\tRefSeq\texon\t7668421\t7669690\t.\t-\t.\tID=exon-11;Parent=rna-NM_000546.6\n" }

@@ -10,8 +10,12 @@ name: Release
 #
 # Run it by hand (Actions > Release > Run workflow) to submit the current
 # version to the stores again, for example after a store step failed. Choose
-# the one store to send it to, so that stores which already have this version
+# the stores to send it to, so that stores which already have this version
 # (one may be reviewing it) are left alone.
+#
+# A push sends a new version to every store, unless the commit's message has
+# a line such as "Stores: chrome firefox" (a merge commit's body can carry it):
+# then only to those.
 #
 # Store credentials (Settings > Secrets and variables > Actions); a store
 # whose credentials are missing is skipped with a notice:
@@ -29,7 +33,7 @@ on:
       stores:
         description: Stores to submit the current version to
         type: choice
-        options: [all, chrome, edge, firefox]
+        options: [all, chrome, edge, firefox, chrome firefox, chrome edge, edge firefox]
         default: all
 
 permissions:
@@ -44,16 +48,29 @@ env:
   HAVE_CHROME: ${{ vars.CHROME_EXTENSION_ID != '' && vars.CHROME_PUBLISHER_ID != '' && secrets.CHROME_REFRESH_TOKEN != '' }}
   HAVE_FIREFOX: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
   HAVE_EDGE: ${{ vars.EDGE_PRODUCT_ID != '' && secrets.EDGE_API_KEY != '' }}
-  # A push sends to every store; a run by hand to the stores chosen.
-  WANT_CHROME: ${{ github.event_name != 'workflow_dispatch' || inputs.stores == 'all' || inputs.stores == 'chrome' }}
-  WANT_FIREFOX: ${{ github.event_name != 'workflow_dispatch' || inputs.stores == 'all' || inputs.stores == 'firefox' }}
-  WANT_EDGE: ${{ github.event_name != 'workflow_dispatch' || inputs.stores == 'all' || inputs.stores == 'edge' }}
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # WANT_CHROME, WANT_FIREFOX and WANT_EDGE: a run by hand sends to the
+      # stores chosen; a push to every store, or to those its commit message
+      # names on a "Stores:" line.
+      - name: Which stores
+        env:
+          CHOSEN: ${{ inputs.stores }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          want="${CHOSEN:-all}"
+          line=$(printf '%s\n' "$MESSAGE" | grep -i -m1 '^Stores:' || true)
+          if [ -z "$CHOSEN" ] && [ -n "$line" ]; then want=$(printf '%s' "${line#*:}" | tr 'A-Z,' 'a-z '); fi
+          for s in chrome firefox edge; do
+            if [ "$(echo $want)" = all ] || printf ' %s ' $want | grep -q " $s "; then v=true; else v=false; fi
+            echo "WANT_$(echo $s | tr a-z A-Z)=$v" >> "$GITHUB_ENV"
+          done
+          echo "Stores for this run: $(echo $want)"
 
       - name: Is this version new?
         id: version
