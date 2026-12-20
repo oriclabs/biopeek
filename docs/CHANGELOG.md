@@ -1,5 +1,18 @@
 # BioPeek — Changelog
 
+## v1.6.4
+
+Found opening NCBI's GRCh38.p14 GenBank file (GCF_000001405.40, 4.53 GB). Its whole-file figures were right (705 records, 3,298,430,636 bp, 724,675 features besides the 705 source features: NCBI's assembly report and a count of the file agree); the messages about what was loaded were not.
+
+### Fixed
+- **Load Full File read the file again only as far as the first read.** A text file over 50 MB is first read to 50 MB; Load Full File parsed those 50 MB again and said "stats above cover the whole file" (54,872 of 725,380 features). It now reads the file itself; above the size a browser can hold (450 MB) it pages the formats that can be paged, and a GenBank or EMBL file says it is too large to load whole, without the button.
+- **The preview banner's line total** counted only the part read ("~848,456 total" for 4.53 GB). It now says how much was read, of how much.
+- **After Load Full File the table kept the preview's rows** (13,064 in the table and footer, 54,872 in Stats). The tab, toolbar, table and footer are drawn again from the whole file, as after Load All Records; a read that fails says so and keeps the preview.
+- **Compute Full-File Stats on a GenBank or EMBL file** showed an empty column table of "0 total rows" under the right whole-file figures. It now says the figures and the charts marked "whole file" cover all of it, and that these files, not being tables, have no per-column figures.
+
+### Tests
+- `tests/e2e/large-genbank.spec.js`, with the preview sizes set lower so a 700 KB file is read in part: Load Full File gives every feature; a file too large to hold says so and gives whole-file counts without a "0 total rows" table. Both fail on 1.6.3.
+
 ## v1.6.3
 
 Found by comparing the gallery pictures with samtools, bcftools, FastQC, igv.js, Mol*, R and matplotlib on the same data: every figure matched; these four could mislead a reader.
