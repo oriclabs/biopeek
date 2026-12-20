@@ -34,9 +34,11 @@ test("a small file: duplication, overrepresented sequences, adapters, GC and qua
   const ad = p.adapters.find((a) => a.name === "Illumina Universal Adapter");
   assert.equal(ad.curve.length, 16 - 12 + 1);
   assert.deepEqual(ad.curve.map((c) => +c[1].toFixed(4)), [0, 0, 16.6667, 16.6667, 16.6667]);
-  // GC: N is not a base of either kind; an all-N read has no GC value
-  assert.equal(p.gcCounts.reduce((a, b) => a + b, 0), 5);
-  assert.equal(p.gcCounts[80], 1); // GGGGCCCCAA
+  // GC: N is not a base of either kind; an all-N read counts at 0%, as in
+  // FastQC. Every read counts once, spread over the percentages its GC
+  // could round to: GGGGCCCCAA, 8 of 10, is 75% to 85%
+  assert.ok(Math.abs(p.gcCounts.reduce((a, b) => a + b, 0) - 6) < 1e-9);
+  assert.ok(Math.abs(p.gcCounts.slice(75, 86).reduce((a, b) => a + b, 0) - 1) < 1e-9);
   // quality at base 1: (40 + 40 + 0 + 40 + 40 + 40) / 6
   assert.ok(Math.abs(p.meanQuality[0][1] - 200 / 6) < 1e-9);
 });
@@ -74,11 +76,29 @@ test("axis ticks end on ranges far below the numbers' precision", () => {
   assert.deepEqual(C.niceTicks(0, 10, 5), [0, 2, 4, 6, 8, 10]);
 });
 
-test("the GC share of reads counts the reads that have one: a read of only N has none", () => {
+test("GC per read counts every read once, a read of only N at 0%, spread over the percentages it could round to", () => {
   const p = C.fastqProfile([["GGCC", "IIII"], ["AATT", "IIII"], ["NNNN", "IIII"], ["GCAT", "IIII"]]);
-  const at = (k) => p.gc[k][1];
-  assert.deepEqual([at(0), at(50), at(100)], [1 / 3 * 100, 1 / 3 * 100, 1 / 3 * 100]);
-  assert.equal(p.gcCounts.reduce((a, b) => a + b, 0), 3);
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + " is not " + b);
+  const sum = (from, to) => p.gcCounts.slice(from, to + 1).reduce((a, b) => a + b, 0);
+  near(sum(0, 100), 4);
+  // AATT, 0 of 4: 0% to 12.5%; NNNN at 0%
+  near(sum(0, 12), 2);
+  near(p.gcCounts[0], 1 + 0.5 / 12.5);
+  // GCAT, 2 of 4: 37.5% to 62.5%, evenly either side of 50%
+  near(sum(38, 62), 1);
+  near(p.gcCounts[45], p.gcCounts[55]);
+  // GGCC, 4 of 4: 87.5% to 100%
+  near(sum(88, 100), 1);
+  near(p.gc.reduce((a, g) => a + g[1], 0), 100);
+  // bases: N is not a base of either kind
   assert.equal(p.gcPercent, 50);
+});
+
+test("a 101-base read's GC is not rounded into a bin of its own: 50 and 51 GC fall either side of 50%", () => {
+  const read = (g) => "G".repeat(g) + "A".repeat(101 - g);
+  const p = C.fastqProfile([[read(50), "I".repeat(101)], [read(51), "I".repeat(101)]]);
+  // Rounded, both were 50%: now each is spread over its own range
+  assert.ok(p.gcCounts[50] < 2 && p.gcCounts[50] > 0.9);
+  assert.ok(p.gcCounts[49] > 0 && p.gcCounts[51] > 0);
 });
 

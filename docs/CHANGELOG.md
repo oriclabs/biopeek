@@ -1,5 +1,18 @@
 # BioPeek — Changelog
 
+## v1.6.5
+
+From a review of 1.6.4, checked on the six FastQC reference files (200 to 1.1 million reads).
+
+### Fixed
+- **GC per read was rounded to whole percentages**, so some percentages got two GC counts and others none (a 101-base read's 50 and 51 GC both went to 50%), which could move the curve's peak. Each read is now spread over the percentages its GC could round to, (g ± 0.5) / n, and counts once in all. A read with no A, C, G or T counts at 0%, as FastQC counts it (49,390 such reads in DRR015090: BioPeek left them out).
+- **The Compare note said too much about GC per read**: that its curve "peaks in the same place" as FastQC's. On SRR6357070 it did not (44% and 42%), and the highest bin of a small file is noise. It now says the curves have the same centre and spread and differ bin by bin. Measured: mean GC per read within 0.75 points on all six files; the curves overlap by 96 to 99% on files of 50,000 reads or more, and 83% on the 200-read file.
+- **A file read in part and then paged** showed the preview banner above the paged one.
+- **The Excel report's message** counted tabs still being checked as exported. It now says how many were exported and how many are only listed.
+
+### Checks
+- `scripts/check-compare.mjs`: GC per read covers every read, has FastQC's centre (mean within one point) and, on files of 10,000 reads or more, overlaps FastQC's by 95% or more; the peak check is gone. Six reference files: 465 agree, 0 differ (four differed before); the two picture files: 656 agree.
+
 ## v1.6.4
 
 Found opening NCBI's GRCh38.p14 GenBank file (GCF_000001405.40, 4.53 GB). Its whole-file figures were right (705 records, 3,298,430,636 bp, 724,675 features besides the 705 source features: NCBI's assembly report and a count of the file agree); the messages about what was loaded were not.

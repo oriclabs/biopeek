@@ -769,6 +769,18 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
 <h2 id="recent-changes">Recent Changes</h2>
 
 <details open>
+  <summary>v1.6.5</summary>
+  <div class="detail-body">
+    <ul>
+      <li><strong>GC per read, counted fairly</strong> &mdash; Each read is spread over the percentages its GC could round to, so no percentage gets two reads&rsquo; worth by rounding (a 101-base read&rsquo;s 50 and 51 GC both rounded to 50%). A read of only N counts at 0%, as in FastQC.</li>
+      <li><strong>What agrees with FastQC, exactly</strong> &mdash; Compare&rsquo;s GC per read has FastQC&rsquo;s centre and spread, and differs bin by bin because FastQC fits a model to it. It said the two peaked in the same place, which is not so on every file.</li>
+      <li><strong>One banner for a paged file</strong> &mdash; A file read in part and then paged no longer shows the preview banner above the paged one.</li>
+      <li><strong>The Excel message counts what was exported</strong> &mdash; A tab a session is still checking is named in the report, not exported, and the message now says so.</li>
+    </ul>
+  </div>
+</details>
+
+<details>
   <summary>v1.6.4</summary>
   <div class="detail-body">
     <ul>

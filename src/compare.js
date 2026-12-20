@@ -57,9 +57,26 @@
   }
 
   // One read at a time: add(sequence, quality) then result(). quality may be "".
+  // A read's GC share, g of n bases, is known only to within half a base:
+  // (g - 0.5) / n to (g + 0.5) / n. The read is spread over the whole
+  // percentages that range covers, in proportion, so it counts once in all.
+  // Rounding it to one percentage instead leaves some percentages with two
+  // GC counts and others with none (a 101-base read's 50 and 51 GC both
+  // round to 50%), which moves the curve's peak. A read of only N, with no
+  // base of either kind, counts at 0%, as in FastQC.
+  function spreadGc(gc, g, n) {
+    if (!n) { gc[0] += 1; return; }
+    var lo = Math.max(0, (g - 0.5) / n * 100), hi = Math.min(100, (g + 0.5) / n * 100), width = hi - lo;
+    for (var b = Math.max(0, Math.floor(lo + 0.5)); b <= 100 && b - 0.5 < hi; b++) {
+      var part = Math.min(hi, b + 0.5) - Math.max(lo, b - 0.5);
+      if (part > 0) gc[b] += part / width;
+    }
+  }
+
   function profiler() {
-    var n = 0, maxLen = 0, qSum = [], qCount = [], gc = new Uint32Array(101), gcReads = 0, lengths = new Map(), seen = new Map();
+    var n = 0, maxLen = 0, qSum = [], qCount = [], gc = new Float64Array(101), gcReads = 0, lengths = new Map(), seen = new Map();
     var firstAt = ADAPTERS.map(function() { return []; }), bases = 0, gcBases = 0, trackedUntil = -1;
+    function addGc(g, n) { spreadGc(gc, g, n); }
     function add(sequence, quality) {
       var seq = String(sequence).toUpperCase(), qual = String(quality || ""), len = seq.length, p;
       if (len > maxLen) maxLen = len;
@@ -71,7 +88,7 @@
         if (c === 71 || c === 67) { g++; known++; } else if (c === 65 || c === 84) known++;
       }
       bases += known; gcBases += g;
-      if (known) { gc[Math.round(g / known * 100)]++; gcReads++; }
+      addGc(g, known); gcReads++;
       lengths.set(len, (lengths.get(len) || 0) + 1);
       var key = len > CUT_LENGTH ? seq.substring(0, CUT_LENGTH) : seq;
       var had = seen.get(key);
@@ -116,7 +133,7 @@
       return {
         reads: n, maxLength: maxLen, gcPercent: bases ? gcBases / bases * 100 : 0,
         meanQuality: meanQuality,
-        // of the reads with a GC figure: one of only N has none
+        // every read, one of only N at 0%
         gc: Array.prototype.map.call(gc, function(v, k) { return [k, gcReads ? v / gcReads * 100 : 0]; }),
         gcCounts: Array.from(gc),
         lengths: Array.from(lengths.entries()).sort(function(x, y) { return x[0] - y[0]; }),
