@@ -86,8 +86,16 @@ test.describe('Text contrast (WCAG AA)', () => {
     }
   }
 
-  test('popup.html', async ({ page }) => {
+  // The popup follows the theme chosen in BioPeek: light unless dark was chosen
+  test('popup.html, in both themes', async ({ page }) => {
     await page.goto(page_url('popup.html'));
+    await expect(page.locator('html')).not.toHaveClass(/dark/);
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(255, 255, 255)');
+    expect(await page.evaluate(lowContrastText)).toEqual([]);
+    await page.evaluate(() => localStorage.setItem('theme', 'dark'));
+    await page.reload();
+    await expect(page.locator('html')).toHaveClass(/dark/);
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(15, 23, 42)');
     expect(await page.evaluate(lowContrastText)).toEqual([]);
   });
 
@@ -106,18 +114,19 @@ test.describe('Text contrast (WCAG AA)', () => {
         return img.decode().then(() => null, () => img.getAttribute('src'));
       })).then((all) => all.filter(Boolean)))).toEqual([]);
     };
-    await expect(html).toHaveClass('dark');
-    await expect(picture).toHaveAttribute('src', 'screenshots/landing.webp');
-    await check();
-
-    await page.getByRole('button', { name: 'Light theme' }).click();
+    // Light unless dark was chosen
     await expect(html).not.toHaveClass('dark');
     await expect(picture).toHaveAttribute('src', 'screenshots/landing-light.webp');
     await check();
+
+    await page.getByRole('button', { name: 'Dark theme' }).click();
+    await expect(html).toHaveClass('dark');
+    await expect(picture).toHaveAttribute('src', 'screenshots/landing.webp');
+    await check();
     // The choice is BioPeek's too, and is kept.
-    expect(await page.evaluate(() => localStorage.getItem('theme'))).toBe('light');
+    expect(await page.evaluate(() => localStorage.getItem('theme'))).toBe('dark');
     await page.reload();
-    await expect(html).not.toHaveClass('dark');
-    await expect(page.getByRole('button', { name: 'Dark theme' })).toBeVisible();
+    await expect(html).toHaveClass('dark');
+    await expect(page.getByRole('button', { name: 'Light theme' })).toBeVisible();
   });
 });

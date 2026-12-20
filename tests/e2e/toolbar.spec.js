@@ -321,10 +321,10 @@ test('icon buttons show a tooltip, and keep their title', async ({ page }) => {
   await expect(tip).toHaveText('Close');
   await expect(shot).toHaveAttribute('title', 'Save a picture of this view');
   await page.locator('#vw-theme-toggle').hover();
-  await expect(tip).toHaveText('Switch to light theme');
+  await expect(tip).toHaveText('Switch to dark theme');
   await page.locator('#vw-theme-toggle').click();
   await expect(tip).toHaveCount(0);
-  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('title', 'Switch to dark theme');
+  await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('title', 'Switch to light theme');
   // Words on the button already say it
   await page.locator('#vw-view-stats').hover();
   await page.waitForTimeout(400);

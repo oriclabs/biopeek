@@ -3943,8 +3943,10 @@
     var f = files[activeTab];
     if (!f) return;
 
-    // Line-preview banner: show when file was truncated by line count
-    if (f._fullText && f._previewLines) {
+    // Preview banner: shown while only part of the file is in the tab, cut
+    // by line count or read only to MAX_PREVIEW bytes; it stays after a read
+    // that fails, so Load Full File can be tried again.
+    if ((f._fullText && f._previewLines) || (f._readPartial && !f._paged)) {
       var banner = document.createElement("div");
       banner.className = "vw-preview-banner";
       banner.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:8px 16px;" +
@@ -3957,7 +3959,7 @@
       var tooLarge = f._readPartial && f.size > loadWholeLimit();
       var canPage = PAGED_FORMATS.indexOf(f.parsed.format) >= 0;
       var recordInfo = f._readPartial
-        ? firstRecords + "the first " + f._previewLines.toLocaleString() + " lines of the first " + formatBytes(MAX_PREVIEW) + " of " + formatBytes(f.size)
+        ? firstRecords + "the first " + (f._previewLines ? f._previewLines.toLocaleString() + " lines of the first " : "") + formatBytes(MAX_PREVIEW) + " of " + formatBytes(f.size)
         : firstRecords + "the first " + f._previewLines.toLocaleString() + " lines of ~" + f._totalLines.toLocaleString() + " total";
       infoSpan.textContent = "Showing " + recordInfo + " (preview mode). " +
         (tooLarge && !canPage ? "The file is too large to load whole in a browser; on the Stats view, Compute Full-File Stats gives whole-file figures."
@@ -3974,13 +3976,13 @@
         var entry = files[idx];
         if (!entry) return;
         // The text kept is only the start of the file: read the file itself,
-        // or a page at a time when it is too large to hold
-        if (entry._readPartial && entry.fileRef) {
-          if (entry.size > loadWholeLimit()) { startPagedView(entry); return; }
-          entry._fullText = null;
-        }
-        // If _fullText was already consumed, re-read from fileRef
-        if (!entry._fullText && entry.fileRef) {
+        // or a page at a time when it is too large to hold. The preview is
+        // kept until the whole file has been read, so a read that fails
+        // leaves it and this button.
+        if (entry._readPartial && entry.fileRef && entry.size > loadWholeLimit()) { startPagedView(entry); return; }
+        // Read again from the file: only its start was read, or the text
+        // kept has gone
+        if (entry.fileRef && (entry._readPartial || !entry._fullText)) {
           showLoadingOverlay(entry.name, entry.size);
           updateLoadingOverlay("Re-reading full file...", 20);
           var reader = new FileReader();
@@ -3988,10 +3990,19 @@
             if (activeTab !== idx) { hideLoadingOverlay(); return; } // tab changed during load
             updateLoadingOverlay("Parsing full file...", 50);
             setTimeout(function() {
-              var fullParsed = parseFile(entry.name, reader.result);
+              var fullParsed;
+              try {
+                fullParsed = parseFile(entry.name, reader.result);
+              } catch (e) {
+                hideLoadingOverlay();
+                showToast("Could not read the whole file: " + (e && e.message || e) + ". The preview is still shown.");
+                return;
+              }
               validateParsed(fullParsed, entry.name);
               entry.parsed = fullParsed;
               entry.truncated = false;
+              entry._readPartial = false;
+              entry._fullText = null;
               entry._loadedInFull = true;
               entry.text = reader.result.length <= 10 * 1024 * 1024 ? reader.result : null;
               entry.rawPreview = reader.result.substring(0, 500000);
@@ -4857,7 +4868,9 @@
     thead.appendChild(tr);
 
     // Frozen summary row — cached per file, computed over ALL rows for accurate stats
-    if (!f.parsed._summaryCache) f.parsed._summaryCache = summaryOver(f, f.parsed.rows, 0);
+    // Whatever cleared the summary (an edited cell, a moved column) makes
+    // the one over the rows shown stale too
+    if (!f.parsed._summaryCache) { f.parsed._summaryCache = summaryOver(f, f.parsed.rows, 0); f.parsed._summaryShown = null; }
     // With a filter or search, the summary covers the rows shown, as a reader
     // takes it ("39 uniq" above 32 rows read as a mistake); without one, the
     // cached figures for every row (or the whole file, after Full-File Stats).

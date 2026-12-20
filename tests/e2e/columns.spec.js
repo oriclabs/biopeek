@@ -55,6 +55,11 @@ test('with a filter, the summary row and the chromosome chips count the rows sho
   await expect(page.locator('.vw-table tbody tr')).toHaveCount(2);
   await expect(chip('chr2')).toHaveText('1');
   expect(await cell('ID')).toBe('2 uniq');
+  // A column's type changed while filtered: its summary over the rows shown
+  // is worked out again at once
+  await page.locator('.vw-table thead th', { hasText: 'QUAL' }).first().click({ button: 'right' });
+  await page.getByRole('button', { name: 'Treat as Text' }).click();
+  await expect.poll(() => cell('QUAL')).toBe('2 uniq');
 });
 
 test('a moved column takes its summary and values along, and charts stay right', async ({ page }) => {

@@ -30,13 +30,13 @@ test.beforeAll(() => {
 });
 test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-async function openInPart(page, loadWholeLimit) {
-  await page.addInitScript((limit) => {
+async function openInPart(page, loadWholeLimit, lines = 2000) {
+  await page.addInitScript(([limit, n]) => {
     window.BIOPEEK_MAX_PREVIEW = 200 * 1024;
     window.BIOPEEK_MAX_PREVIEW_BYTES = 100 * 1024;
-    window.BIOPEEK_MAX_PREVIEW_LINES = 2000;
+    window.BIOPEEK_MAX_PREVIEW_LINES = n;
     window.BIOPEEK_LOAD_WHOLE_LIMIT = limit;
-  }, loadWholeLimit);
+  }, [loadWholeLimit, lines]);
   await openViewer(page);
   await page.locator('#vw-file-input').setInputFiles(file);
   await page.waitForSelector('#vw-workspace.active', { timeout: 30000 });
@@ -55,6 +55,38 @@ test('Load Full File reads the whole file, not again the part read first', async
   await expect(page.locator('.vw-preview-banner')).toHaveCount(0);
   await page.locator('#vw-view-stats').click();
   await expect(page.getByText(/records loaded — stats above cover the whole file/)).toBeVisible();
+});
+
+test('a file read in part within the line limit still offers Load Full File', async ({ page }) => {
+  // The first 200 KB hold fewer lines than the line limit: no line cut
+  await openInPart(page, 100 * 1024 * 1024, 100000);
+  await expect(banner(page)).toContainText('of the first 200.0 KB of ');
+  await page.getByRole('button', { name: 'Load Full File' }).click();
+  await expect.poll(() => records(page), { timeout: 30000 }).toBe(FEATURES.toLocaleString('en-US'));
+  await expect(page.locator('.vw-preview-banner')).toHaveCount(0);
+});
+
+test('a whole read that fails keeps the preview and Load Full File, also after another view', async ({ page }) => {
+  await openInPart(page, 100 * 1024 * 1024);
+  const shown = await records(page);
+  // The next read of the file fails
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsText;
+    FileReader.prototype.readAsText = function () {
+      FileReader.prototype.readAsText = read;
+      setTimeout(() => { if (this.onerror) this.onerror(new ProgressEvent('error')); }, 0);
+    };
+  });
+  await page.getByRole('button', { name: 'Load Full File' }).click();
+  await expect(page.getByText(/Could not read the whole file/)).toBeVisible();
+  expect(await records(page)).toBe(shown);
+  await page.locator('#vw-view-stats').click();
+  await expect(page.getByText(/Partial Load \(first 200\.0 KB of /)).toBeVisible();
+  await page.locator('#vw-view-table').click();
+  await expect(banner(page)).toContainText('preview mode');
+  // Tried again, it reads the whole file
+  await page.getByRole('button', { name: 'Load Full File' }).click();
+  await expect.poll(() => records(page), { timeout: 30000 }).toBe(FEATURES.toLocaleString('en-US'));
 });
 
 test('a GenBank file too large to hold says so, and its whole-file figures are not a table of 0 rows', async ({ page }) => {

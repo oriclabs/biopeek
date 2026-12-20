@@ -10,6 +10,13 @@ Found opening NCBI's GRCh38.p14 GenBank file (GCF_000001405.40, 4.53 GB). Its wh
 - **After Load Full File the table kept the preview's rows** (13,064 in the table and footer, 54,872 in Stats). The tab, toolbar, table and footer are drawn again from the whole file, as after Load All Records; a read that fails says so and keeps the preview.
 - **Compute Full-File Stats on a GenBank or EMBL file** showed an empty column table of "0 total rows" under the right whole-file figures. It now says the figures and the charts marked "whole file" cover all of it, and that these files, not being tables, have no per-column figures.
 
+### Changed
+- **Light theme by default.** BioPeek, its help page and the extension's popup open light; a dark theme chosen before is kept (it is saved as "theme": "dark"), and the toolbar button switches as before. The popup had its colours fixed dark; it now has both themes and follows the one chosen.
+
+### Fixed (also)
+- **The Σ row with a filter** kept its figures over the rows shown after a column's type was changed (Treat as Text / Number) until the filter changed. Whatever clears the whole-file summary now clears that one too.
+- **Release: `Stores:` lines from GitHub's merge page** end in a carriage return, so the last store named ("Stores: chrome firefox") was not matched. The line's carriage returns are now dropped.
+
 ### Tests
 - `tests/e2e/large-genbank.spec.js`, with the preview sizes set lower so a 700 KB file is read in part: Load Full File gives every feature; a file too large to hold says so and gives whole-file counts without a "0 total rows" table. Both fail on 1.6.3.
 

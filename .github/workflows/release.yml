@@ -65,7 +65,7 @@ jobs:
         run: |
           want="${CHOSEN:-all}"
           line=$(printf '%s\n' "$MESSAGE" | grep -i -m1 '^Stores:' || true)
-          if [ -z "$CHOSEN" ] && [ -n "$line" ]; then want=$(printf '%s' "${line#*:}" | tr 'A-Z,' 'a-z '); fi
+          if [ -z "$CHOSEN" ] && [ -n "$line" ]; then want=$(printf '%s' "${line#*:}" | tr 'A-Z,\r' 'a-z  '); fi
           for s in chrome firefox edge; do
             if [ "$(echo $want)" = all ] || printf ' %s ' $want | grep -q " $s "; then v=true; else v=false; fi
             echo "WANT_$(echo $s | tr a-z A-Z)=$v" >> "$GITHUB_ENV"
