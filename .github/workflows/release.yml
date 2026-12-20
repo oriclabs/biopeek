@@ -9,7 +9,9 @@ name: Release
 # here; the web version is published by pages.yml on every push.
 #
 # Run it by hand (Actions > Release > Run workflow) to submit the current
-# version to the stores again, for example after a store step failed.
+# version to the stores again, for example after a store step failed. Choose
+# the one store to send it to, so that stores which already have this version
+# (one may be reviewing it) are left alone.
 #
 # Store credentials (Settings > Secrets and variables > Actions); a store
 # whose credentials are missing is skipped with a notice:
@@ -23,6 +25,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      stores:
+        description: Stores to submit the current version to
+        type: choice
+        options: [all, chrome, edge, firefox]
+        default: all
 
 permissions:
   contents: write
@@ -36,6 +44,10 @@ env:
   HAVE_CHROME: ${{ vars.CHROME_EXTENSION_ID != '' && vars.CHROME_PUBLISHER_ID != '' && secrets.CHROME_REFRESH_TOKEN != '' }}
   HAVE_FIREFOX: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
   HAVE_EDGE: ${{ vars.EDGE_PRODUCT_ID != '' && secrets.EDGE_API_KEY != '' }}
+  # A push sends to every store; a run by hand to the stores chosen.
+  WANT_CHROME: ${{ github.event_name != 'workflow_dispatch' || inputs.stores == 'all' || inputs.stores == 'chrome' }}
+  WANT_FIREFOX: ${{ github.event_name != 'workflow_dispatch' || inputs.stores == 'all' || inputs.stores == 'firefox' }}
+  WANT_EDGE: ${{ github.event_name != 'workflow_dispatch' || inputs.stores == 'all' || inputs.stores == 'edge' }}
 
 jobs:
   release:
@@ -111,7 +123,7 @@ jobs:
 
       - name: Submit to the Chrome Web Store
         id: chrome
-        if: steps.package.outcome == 'success' && env.HAVE_CHROME == 'true'
+        if: steps.package.outcome == 'success' && env.HAVE_CHROME == 'true' && env.WANT_CHROME == 'true'
         continue-on-error: true
         env:
           EXTENSION_ID: ${{ vars.CHROME_EXTENSION_ID }}
@@ -123,7 +135,7 @@ jobs:
 
       - name: Submit to Firefox Add-ons
         id: firefox
-        if: steps.package.outcome == 'success' && env.HAVE_FIREFOX == 'true'
+        if: steps.package.outcome == 'success' && env.HAVE_FIREFOX == 'true' && env.WANT_FIREFOX == 'true'
         continue-on-error: true
         env:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
@@ -136,7 +148,7 @@ jobs:
 
       - name: Submit to Microsoft Edge Add-ons
         id: edge
-        if: steps.package.outcome == 'success' && env.HAVE_EDGE == 'true'
+        if: steps.package.outcome == 'success' && env.HAVE_EDGE == 'true' && env.WANT_EDGE == 'true'
         continue-on-error: true
         env:
           EDGE_PRODUCT_ID: ${{ vars.EDGE_PRODUCT_ID }}
@@ -149,12 +161,13 @@ jobs:
         if: steps.package.outcome == 'success'
         run: |
           report() {
-            if [ "$2" != "true" ]; then echo "::notice::$1: skipped, no credentials set"
+            if [ "$4" != "true" ]; then echo "$1: not chosen for this run"
+            elif [ "$2" != "true" ]; then echo "::notice::$1: skipped, no credentials set"
             elif [ "$3" = "success" ]; then echo "$1: submitted"
             else echo "::error::$1: submission failed (see its step)"; failed=1; fi
           }
           failed=0
-          report "Chrome Web Store" "$HAVE_CHROME" "${{ steps.chrome.outcome }}"
-          report "Firefox Add-ons" "$HAVE_FIREFOX" "${{ steps.firefox.outcome }}"
-          report "Edge Add-ons" "$HAVE_EDGE" "${{ steps.edge.outcome }}"
+          report "Chrome Web Store" "$HAVE_CHROME" "${{ steps.chrome.outcome }}" "$WANT_CHROME"
+          report "Firefox Add-ons" "$HAVE_FIREFOX" "${{ steps.firefox.outcome }}" "$WANT_FIREFOX"
+          report "Edge Add-ons" "$HAVE_EDGE" "${{ steps.edge.outcome }}" "$WANT_EDGE"
           exit $failed
