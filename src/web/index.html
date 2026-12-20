@@ -124,6 +124,8 @@
     .vw-help-item kbd { font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text-dim); border: 1px solid var(--vw-border); border-radius: 4px; padding: 0 6px; }
     .vw-help-sep { height: 1px; margin: 4px 6px; background: var(--vw-border); }
     .vw-about { max-width: 440px; width: calc(100% - 32px); padding: 20px 24px; border: 1px solid var(--vw-border); border-radius: 12px; background: var(--vw-panel); color: var(--vw-text); font-family: var(--vw-sans); font-size: 13px; line-height: 1.55; }
+    /* The reset above takes away the margin that centres a dialog. */
+    dialog.vw-about { margin: auto; }
     .vw-about::backdrop { background: rgba(0,0,0,0.5); }
     .vw-about h2 { margin: 0 0 10px; font-size: 17px; }
     .vw-about-version { font-family: var(--vw-mono); font-size: 12px; font-weight: 500; color: var(--vw-text-dim); margin-left: 6px; }
@@ -132,6 +134,15 @@
     .vw-about-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
     .vw-about form { display: flex; justify-content: flex-end; margin-top: 14px; }
     .vw-about form .vw-tbtn { min-height: 30px; padding: 4px 16px; }
+    .vw-ask form { display: block; }
+    .vw-ask label { display: block; margin-bottom: 4px; font-weight: 600; }
+    .vw-ask-field { box-sizing: border-box; width: 100%; padding: 6px 8px; border: 1px solid var(--vw-border); border-radius: 6px; background: var(--vw-bg); color: var(--vw-text); font-family: var(--vw-mono); font-size: 13px; }
+    textarea.vw-ask-field { resize: vertical; white-space: pre; }
+    .vw-ask-field:focus { outline: 2px solid var(--vw-accent); outline-offset: 1px; }
+    .vw-ask-field[aria-invalid="true"] { border-color: var(--vw-red, #c62828); }
+    .vw-ask-hint { margin: 6px 0 0; color: var(--vw-text-dim); font-size: 12px; }
+    .vw-ask-problem { margin: 6px 0 0; color: var(--vw-red, #c62828); font-size: 12px; }
+    .vw-ask form > p:last-child { display: flex; justify-content: flex-end; gap: 6px; margin: 14px 0 0; }
     .vw-icon-btn { display:inline-flex; align-items:center; justify-content:center; width:32px; height:30px; padding:0; }
     .vw-icon-btn svg { width:18px; height:18px; display:block; }
     .vw-theme-btn { color: var(--vw-accent); border-color: var(--vw-border); }
@@ -352,7 +363,9 @@
     .vw-recent-badge { font-family: var(--vw-mono); font-size: 12px; padding: 1px 6px; border-radius: 4px; background: rgba(124,58,237,0.15); color: var(--vw-accent); text-transform: uppercase; font-weight: 600; }
     .vw-recent-name { font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
     .vw-recent-meta { font-family: var(--vw-mono); font-size: 12px; color: var(--vw-text-muted); white-space: nowrap; }
-    .vw-recent-cached { width: 6px; height: 6px; border-radius: 50%; background: var(--vw-green); flex-shrink: 0; title: "Cached — instant restore"; }
+    .vw-recent-cached { width: 6px; height: 6px; border-radius: 50%; background: var(--vw-green); flex-shrink: 0; }
+    .vw-recent-large { font-family: var(--vw-sans); font-size: 11px; color: var(--vw-text-muted); border: 1px solid var(--vw-border); border-radius: 4px; padding: 0 5px; white-space: nowrap; flex-shrink: 0; }
+    .vw-recent-note { font-family: var(--vw-sans); font-size: 12px; color: var(--vw-text-muted); margin-top: 6px; }
     .vw-recent-remove { background: none; border: none; color: var(--vw-text-muted); cursor: pointer; font-size: 14px; padding: 0 2px; line-height: 1; opacity: 0; transition: opacity 0.15s; }
     .vw-recent-item:hover .vw-recent-remove { opacity: 1; }
     .vw-recent-remove:hover { color: var(--vw-red, #f87171); }
@@ -483,14 +496,15 @@
         <button class="vw-drop-btn" id="vw-ncbi-fetch-btn" style="font-size:13px;padding:8px 16px">Fetch NCBI</button>
       </div>
       <div style="font-size:12px;color:var(--vw-text-muted);margin-top:2px">GenBank, RefSeq, UniProt accessions — fetches FASTA directly from NCBI/UniProt</div>
-      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.pdb,.ent,.cif,.mmcif,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.gz,.bam,.bai" style="display:none">
+      <input type="file" id="vw-file-input" multiple accept=".fasta,.fa,.fna,.faa,.fastq,.fq,.vcf,.gb,.gbk,.gbff,.embl,.pdb,.ent,.cif,.mmcif,.sdf,.sd,.mol,.mol2,.mtx,.bed,.bedgraph,.bdg,.narrowPeak,.broadPeak,.gff,.gff3,.gtf,.csv,.tsv,.sam,.txt,.gz,.bam,.bai,.tbi,.csi,.bw,.bigWig,.bb,.bigBed,.ab1,.abi,.fsa,.xlsx,.xlsm,.parquet,.zst,.aln,.sto,.nwk,.tree,.nex,.paf,.bcf,.cram,.crai,.fai,.h5ad,.h5,.rds,.rdata,.rda" style="display:none">
       <!-- Recent files (populated from IndexedDB) -->
       <div class="vw-recent-panel" id="vw-recent-panel" style="display:none">
         <div class="vw-recent-header">
-          <span>Recent Files</span>
+          <span>Recent files</span>
           <button class="vw-recent-clear" id="vw-clear-history">Clear history</button>
         </div>
         <div class="vw-recent-list" id="vw-recent-list"></div>
+        <p class="vw-recent-note">The last 50 files you opened. Text files up to 5 MB are kept in this browser and open at once; larger ones and BAM files open from disk again where the browser allows it (Chrome, Edge), otherwise you choose them again.</p>
       </div>
       <table class="vw-formats">
         <caption>What BioPeek opens, and the charts it draws</caption>
@@ -502,6 +516,14 @@
         <tr><th scope="row">GenBank, EMBL<span class="vw-formats-ext">.gb .gbk .gbff .embl</span></th><td>Feature map, circular or linear, and the features as a table</td></tr>
         <tr><th scope="row">SAM, BAM<span class="vw-formats-ext">.sam .bam (and .bam.bai)</span></th><td>Mapping quality, read lengths, alignments by and along chromosomes, read counts; regions of a large BAM through its index</td></tr>
         <tr><th scope="row">PDB, mmCIF<span class="vw-formats-ext">.pdb .ent .cif</span></th><td>A row per residue and a 3D view (cartoon, sticks, surface), coloured by chain, residue, B-factor or pLDDT</td></tr>
+        <tr><th scope="row">SDF, MOL2<span class="vw-formats-ext">.sdf .mol .mol2</span></th><td>A row per molecule with formula, weight and data fields; each molecule in 3D, with distances and angles</td></tr>
+        <tr><th scope="row">10x matrix<span class="vw-formats-ext">matrix.mtx.gz</span></th><td>With its barcodes and features: a row per cell with counts, genes and mitochondrial share</td></tr>
+        <tr><th scope="row">Excel, Parquet<span class="vw-formats-ext">.xlsx .parquet</span></th><td>A sheet or a Parquet file as a table; Parquet's figures for the whole file from its footer</td></tr>
+        <tr><th scope="row">bigWig, bigBed<span class="vw-formats-ext">.bw .bigWig .bb .bigBed</span></th><td>Whole-file figures from the header, regions read through the file's index, zoom levels in Tracks</td></tr>
+        <tr><th scope="row">Alignments<span class="vw-formats-ext">.aln .sto .afa</span></th><td>Clustal, Stockholm and aligned FASTA: colours, conservation, consensus and a sequence logo</td></tr>
+        <tr><th scope="row">Trees<span class="vw-formats-ext">.nwk .tree .nex</span></th><td>Newick and Nexus as a phylogram or cladogram, with support values and search</td></tr>
+        <tr><th scope="row">PAF, BLAST<span class="vw-formats-ext">.paf .m8 .outfmt6</span></th><td>minimap2 and BLAST hits as tables, with a dot plot, identity and score distributions</td></tr>
+        <tr><th scope="row">Sanger traces<span class="vw-formats-ext">.ab1 .abi .fsa</span></th><td>The chromatogram with base calls, qualities and trimming</td></tr>
         <tr><th scope="row">CSV, TSV, text<span class="vw-formats-ext">.csv .tsv .txt</span></th><td>A distribution for each numeric column</td></tr>
       </table>
       <div class="vw-formats-note">Every file opens as a table you can sort and filter, with Stats, Raw text and a BioLang console. Gzipped files (.gz) open too.</div>
@@ -529,6 +551,10 @@
           <button class="vw-tbtn" data-view="tracks" id="vw-view-tracks" style="display:none" title="The open files with positions, on one axis">Tracks</button>
           <button class="vw-tbtn" data-view="structure" id="vw-view-structure" style="display:none" title="The structure in three dimensions">3D</button>
           <button class="vw-tbtn" data-view="scatter" id="vw-view-scatter" style="display:none" title="Two number columns as points, such as a UMAP">Scatter</button>
+          <button class="vw-tbtn" data-view="trace" id="vw-view-trace" style="display:none" title="The chromatogram of a Sanger read">Trace</button>
+          <button class="vw-tbtn" data-view="align" id="vw-view-align" style="display:none" title="The aligned sequences, coloured, with conservation and a sequence logo (0)">Align</button>
+          <button class="vw-tbtn" data-view="tree" id="vw-view-tree" style="display:none" title="The tree drawn as a phylogram or cladogram">Tree</button>
+          <button class="vw-tbtn" data-view="compare" id="vw-view-compare" style="display:none" title="Open files side by side: their figures in one table, their charts on common axes (9)">Compare</button>
           <button type="button" class="vw-tbtn vw-summary-toggle" id="vw-split-toggle" aria-pressed="false" title="Show the summary beside the table (S)"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span>Summary</span></button>
         </div>
         <div class="vw-toolbar-sep"></div>
@@ -598,7 +624,7 @@
     // On the first visit here, bring saved settings and recent files over from
     // biolang.dev/viewer before the viewer reads them; then start the viewer.
     (function () {
-      var scripts = ["viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "receive-file.js", "viewer.js"];
+      var scripts = ["viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "metrics.js", "plots.js", "abif.js", "trace.js", "tabix.js", "compare.js", "intersect.js", "bbi.js", "msa.js", "tree.js", "hits.js", "xlsx.js", "zstd.js", "parquet.js", "molecules.js", "mtx.js", "tablecharts.js", "readers.js", "receive-file.js", "viewer.js"];
       var input = document.getElementById("vw-file-input"), held = null;
       // A file chosen or dropped before the viewer is here waits for it
       function chosen() { if (input.files.length) held = Array.from(input.files); }

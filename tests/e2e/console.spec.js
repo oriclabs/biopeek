@@ -53,7 +53,7 @@ test.describe('BioLang console', () => {
     await page.waitForSelector('#vw-workspace.active', { timeout: 15000 });
     await page.waitForSelector('.vw-tab', { timeout: 10000 });
     await switchView(page, 'console');
-    await expect(page.locator('#vw-console-output')).toContainText("into 'data' variable", { timeout: 30000 });
+    await expect(page.locator('#vw-console-output')).toContainText('rows into data', { timeout: 30000 });
 
     for (const [code, expected] of [
       ['data |> head(2) |> nrow()', '2'],
@@ -73,9 +73,52 @@ test.describe('BioLang console', () => {
     await openViewer(page);
     await loadFixture(page, 'sample.csv');
     await switchView(page, 'console');
-    await expect(page.locator('#vw-console-output')).toContainText("into 'data' variable", { timeout: 30000 });
+    await expect(page.locator('#vw-console-output')).toContainText('rows into data', { timeout: 30000 });
     const result = await run(page, 'sc_qc_metrics(1)');
     expect(result.text).toContain('undefined');
     expect(result.color).toContain('red');
+  });
+
+  test('starter lines run on every format, and tables come back as tables with a chart', async ({ page }) => {
+    await openViewer(page);
+    for (const name of ['sample.vcf', 'sample.gff', 'sample.sam', 'sample.fastq', 'sample.fasta', 'sample.bed', 'sample.csv']) {
+      await loadFixture(page, name);
+      await switchView(page, 'console');
+      await expect(page.locator('#vw-console-output')).toContainText('rows into data', { timeout: 30000 });
+      const starters = page.getByRole('group', { name: 'Starter lines' }).getByRole('button');
+      const n = await starters.count();
+      expect(n, name).toBeGreaterThanOrEqual(3);
+      for (let i = 0; i < n; i++) {
+        const before = await page.locator('#vw-console-output > *').count();
+        await starters.nth(i).click();
+        await expect.poll(() => page.locator('#vw-console-output > *').count(), { timeout: 15000 }).toBeGreaterThan(before + 1);
+        const last = page.locator('#vw-console-output > *').last();
+        const color = await last.evaluate((el) => el.style.color || '');
+        expect(color, name + ': ' + (await starters.nth(i).textContent()) + ' gave ' + (await last.textContent())).not.toContain('red');
+      }
+      await page.locator('.vw-tab-close').first().click();
+    }
+  });
+
+  test('filtered holds the rows the table shows; a result opens as a tab', async ({ page }) => {
+    await openViewer(page);
+    await loadFixture(page, 'sample.vcf');
+    const total = await page.locator('.vw-table tbody tr').count();
+    await page.locator('#vw-search').fill('chr1');
+    await page.waitForTimeout(400);
+    const shown = await page.locator('.vw-table tbody tr').count();
+    expect(shown).toBeLessThan(total);
+    await switchView(page, 'console');
+    await expect(page.locator('#vw-console-output')).toContainText('into filtered', { timeout: 30000 });
+    expect((await run(page, 'filtered |> nrow()')).text).toBe(String(shown));
+    await page.locator('#vw-console-input').fill('data |> value_counts("CHROM")');
+    await page.locator('#vw-console-input').press('Enter');
+    const result = page.locator('.vw-console-result').last();
+    await expect(result.locator('table th').first()).toHaveText('value');
+    await result.getByRole('button', { name: 'Chart' }).click();
+    await expect(result.locator('.vw-console-chart svg')).toBeVisible();
+    await result.getByRole('button', { name: 'Open as a tab' }).click();
+    await expect(page.locator('.vw-tab')).toHaveCount(2);
+    await expect(page.locator('.vw-table thead')).toContainText('count');
   });
 });

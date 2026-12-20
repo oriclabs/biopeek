@@ -75,5 +75,5 @@ for (const kind of ['plain', 'gzip']) {
 
 test('the card says which charts cover the whole file', async ({ page }) => {
   await computeWhole(page, plain);
-  await expect(page.getByText(/the charts above that say so cover the whole file/)).toBeVisible();
+  await expect(page.getByText(/the figures above and the charts that say so cover the whole file/)).toBeVisible();
 });

@@ -148,9 +148,10 @@ test.describe('Keyboard Shortcuts', () => {
     await openViewer(page);
   });
 
-  test('Ctrl+K focuses search', async ({ page }) => {
+  test('Ctrl+K, then Enter, focuses search', async ({ page }) => {
     await loadFixture(page, 'sample.csv');
     await page.keyboard.press('Control+k');
+    await page.keyboard.press('Enter');
     await page.waitForTimeout(200);
     // Search input should be focused
     const searchInput = page.locator('#vw-search, input[placeholder*="search" i]');

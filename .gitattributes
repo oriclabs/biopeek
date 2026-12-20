@@ -1,2 +1,4 @@
 # What samtools wrote, compared byte by byte
 tests/fixtures/bam/* -text
+# BioLang reads these by byte offset (the .fai) or compares them line by line
+tests/fixtures/readers/* -text

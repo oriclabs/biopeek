@@ -1,7 +1,11 @@
 {
-  "target": "core",
-  "version": "1.9.0",
-  "features": [],
-  "description": "The core language, tables, statistics and sequences, with init, evaluate and reset: for embedding in a tool, such as BioPeek's console",
-  "builtAt": "2026-12-10T00:35:30.835Z"
+  "target": "readers",
+  "version": "1.9.2",
+  "features": [
+    "files",
+    "bl-runtime/h5ad"
+  ],
+  "profile": "wasm-small",
+  "description": "The core language with bl-bio's file readers (BAM, CRAM, BCF, bigWig...), read_h5ad, read_10x_h5, read_rds and read_rdata, and bcf_to_vcf: for BioPeek, which loads it only to open those files",
+  "builtAt": "2026-12-19T21:18:49.948Z"
 }

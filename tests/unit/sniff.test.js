@@ -67,3 +67,12 @@ test("two columns make a table when at least two lines agree; one comma in prose
   assert.notStrictEqual(core.detectFormat("notes.out", text("prose.txt")), "csv");
   assert.notStrictEqual(core.detectFormat("one.out", "gene,log2fc\n"), "csv");
 });
+
+test("a table's comment preamble is passed over; a #header is not", () => {
+  const withNotes = "# Sample tabular data\n# expression values\n\nGene_ID\tS1\tS2\nG1\t1\t2\nG2\t3\t4\n";
+  assert.strictEqual(core.tablePreamble(withNotes), "# Sample tabular data\n# expression values\n\n".length);
+  assert.strictEqual(core.detectFormat("sample.tsv", withNotes), "tsv");
+  const hashHeader = "#tax_id\tGeneID\tSymbol\n9606\t1\tA1BG\n";
+  assert.strictEqual(core.tablePreamble(hashHeader), 0);
+  assert.strictEqual(core.detectFormat("x.dat", "\uFEFFgene,a,b\nx,1,2\n"), "csv");
+});

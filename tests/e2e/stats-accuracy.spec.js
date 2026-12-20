@@ -26,7 +26,8 @@ test('FASTA: the GC distribution has the sequences in it', async ({ page }) => {
     while (card && !card.querySelector('svg')) card = card.parentElement;
     if (!card) return null;
     const bars = [...card.querySelectorAll('svg rect')].filter((r) => Number(r.getAttribute('height')) > 0);
-    const ticks = [...card.querySelectorAll('svg text')].map((t) => t.textContent).filter((t) => /^\d+$/.test(t));
+    // the count axis: its labels end at the axis (the value axis's are centred)
+    const ticks = [...card.querySelectorAll('svg text[text-anchor="end"]')].map((t) => t.textContent).filter((t) => /^\d+$/.test(t));
     return { bars: bars.length, ticks };
   });
   expect(chart).not.toBeNull();

@@ -22,6 +22,26 @@
   var BamReader = window.BioPeekBam; // bam.js and tracks.js are loaded before this file
   var Tracks = window.BioPeekTracks;
   var Structure = window.BioPeekStructure; // structure.js
+  var Abif = window.BioPeekAbif; // abif.js: Sanger trace files
+  var Tabix = window.BioPeekTabix; // tabix.js: .tbi and .csi region reads
+  var Compare = window.BioPeekCompare; // compare.js: files side by side
+  var Intersect = window.BioPeekIntersect; // intersect.js: what two files share
+  var Bbi = window.BioPeekBbi; // bbi.js: bigWig and bigBed
+  var Trace = window.BioPeekTrace; // trace.js: their chromatogram
+  var Msa = window.BioPeekMsa; // msa.js: multiple sequence alignments
+  var Tree = window.BioPeekTree; // tree.js: Newick and Nexus trees
+  var Hits = window.BioPeekHits; // hits.js: PAF and BLAST tabular
+  var Xlsx = window.BioPeekXlsx; // xlsx.js: Excel workbooks
+  var Parquet = window.BioPeekParquet; // parquet.js (with zstd.js)
+  var Readers = window.BioPeekReaders; // readers.js: BCF, CRAM, h5ad, 10x .h5 and R files, in BioLang
+  var Zstd = window.BioPeekZstd; // zstd.js: Zstandard
+  var Mtx = window.BioPeekMtx; // mtx.js: 10x count matrices
+  // .zst files are decompressed whole in the page: up to 200 MB of them,
+  // up to 1 GB once decompressed
+  var ZST_MOST = 200 * 1048576, ZST_OUT_MOST = 1024 * 1048576;
+  var Metrics = window.BioPeekMetrics; // metrics.js: what each figure means
+  var Plots = window.BioPeekPlots; // plots.js: volcano, MA, Manhattan, QQ
+  var Tables = window.BioPeekTableCharts; // tablecharts.js: groups, correlation, clustering
   var Scatter = window.BioPeekScatter; // scatter.js
 
   // Saved settings. A browser can refuse storage outright (private windows,
@@ -33,8 +53,9 @@
       get: function(key) {
         try { return window[area].getItem(key); } catch (e) { return null; }
       },
+      // true when kept; false when the browser refused (no room, or storage off)
       set: function(key, value) {
-        try { window[area].setItem(key, value); } catch (e) { /* this visit only */ }
+        try { window[area].setItem(key, value); return true; } catch (e) { return false; }
       },
       remove: function(key) {
         try { window[area].removeItem(key); } catch (e) { /* nothing to remove */ }
@@ -89,7 +110,7 @@
   var isFullscreen = false; // Feature 5: fullscreen mode
   var showRowNumbers = true; // Feature 6: row number toggle
   var textWrap = false; // Feature 10: text wrap toggle
-  var formatNumbers = false; // Feature 11: numeric formatting toggle
+  var formatNumbers = true; // numbers with separators; the 1,234 button turns them off
   var regexSearch = false; // Feature 16: regex search mode
   var splitViewMode = false; // Feature 19: split view (dual tab panes)
   var splitViewTab = -1; // Feature 19: right pane tab index
@@ -100,7 +121,7 @@
     var DB_NAME = "BioPeekHistory";
     var DB_VERSION = 1;
     var STORE_NAME = "files";
-    var MAX_ENTRIES = 50;
+    var MAX_ENTRIES = 50; // the newest; older ones drop off
     var SESSION_LIMIT = 5 * 1024 * 1024; // 5 MB — store content for files under this
 
     var dbPromise = null;
@@ -211,7 +232,39 @@
       });
     }
 
-    return { open: open, addEntry: addEntry, getAll: getAll, getById: getById, remove: remove, clearAll: clearAll, SESSION_LIMIT: SESSION_LIMIT };
+    return { open: open, addEntry: addEntry, getAll: getAll, getById: getById, remove: remove, clearAll: clearAll, SESSION_LIMIT: SESSION_LIMIT, MAX_ENTRIES: MAX_ENTRIES };
+  })();
+
+  // Where a file came from on disk, when the browser says (Chrome and Edge,
+  // for a file dropped or opened with the installed app): a recent file too
+  // large to keep then opens from there again, after the browser asks once.
+  // By name, to a promise of the handle.
+  var diskHandles = (function() {
+    var byName = new Map();
+    function note(name, handle) { if (name && handle) byName.set(name, Promise.resolve(handle).catch(function() { return null; })); }
+    function fromDrop(dt) {
+      Array.from(dt.items || []).forEach(function(item) {
+        if (item.kind !== "file" || typeof item.getAsFileSystemHandle !== "function") return;
+        var file = item.getAsFile();
+        if (file) note(file.name, item.getAsFileSystemHandle().then(function(h) { return h && h.kind === "file" ? h : null; }));
+      });
+    }
+    // A decompressed file keeps its .gz, .bgz or .zst handle
+    function of(name) {
+      return byName.get(name) || byName.get(name + ".gz") || byName.get(name + ".bgz") || byName.get(name + ".zst") || Promise.resolve(null);
+    }
+    // The file again, or why not: "denied" when the person said no,
+    // "gone" when it is not there any more
+    function reopen(handle) {
+      var ask = handle.queryPermission ? handle.queryPermission({ mode: "read" }) : Promise.resolve("granted");
+      return ask.then(function(state) {
+        return state === "granted" || !handle.requestPermission ? state : handle.requestPermission({ mode: "read" });
+      }).then(function(state) {
+        if (state !== "granted") throw new Error("denied");
+        return handle.getFile().catch(function() { throw new Error("gone"); });
+      });
+    }
+    return { note: note, fromDrop: fromDrop, of: of, reopen: reopen };
   })();
 
   // ── DOM refs ───────────────────────────────────────────────────
@@ -258,12 +311,15 @@
 
   // Known bioinformatics data extensions (allowed even if not in FORMAT_MAP directly)
   var BIO_EXTS = {
-    fa: 1, fna: 1, faa: 1, fasta: 1, fq: 1, fastq: 1,
+    fa: 1, fna: 1, faa: 1, fasta: 1, fq: 1, fastq: 1, ab1: 1, abi: 1, fsa: 1, bw: 1, bigwig: 1, bb: 1, bigbed: 1,
     vcf: 1, bed: 1, gff: 1, gff3: 1, gtf: 1,
     csv: 1, tsv: 1, sam: 1, txt: 1, dat: 1, tab: 1,
-    gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1,
+    gb: 1, gbk: 1, gbff: 1, genbank: 1, embl: 1, aln: 1, clustal: 1, clw: 1, sto: 1, sth: 1, stk: 1, stockholm: 1, afa: 1, afasta: 1, fas: 1, mfa: 1,
+    xlsx: 1, xlsm: 1, parquet: 1, pq: 1, zst: 1, paf: 1, blast: 1, blastn: 1, blastp: 1, blastx: 1, tblastn: 1, tblastx: 1, m8: 1, b6: 1, outfmt6: 1, outfmt7: 1, blast6: 1, blast7: 1,
+    nwk: 1, newick: 1, tree: 1, tre: 1, treefile: 1, nex: 1, nexus: 1, nxs: 1, contree: 1,
     maf: 1, wig: 1, bedgraph: 1, bdg: 1, narrowpeak: 1, broadpeak: 1, psl: 1, chain: 1, axt: 1,
-    pdb: 1, mol: 1, sdf: 1, phr: 1, nhr: 1, qual: 1
+    pdb: 1, mol: 1, sdf: 1, sd: 1, mol2: 1, mtx: 1, phr: 1, nhr: 1, qual: 1,
+    bcf: 1, cram: 1, h5ad: 1, h5: 1, rds: 1, rdata: 1, rda: 1
   };
 
 
@@ -319,8 +375,8 @@
     // ZIP / XLSX / DOCX: "PK\x03\x04"
     if (b[0] === 0x50 && b[1] === 0x4B && b[2] === 0x03 && b[3] === 0x04) {
       var ext = (name.match(/\.([^.]+)$/) || [,""])[1].toLowerCase();
-      if (ext === "xlsx" || ext === "xls") {
-        return { ok: false, reason: "Excel spreadsheet", hint: "Export as CSV from Excel, then drop the .csv file here." };
+      if (ext === "xls") {
+        return { ok: false, reason: "Older Excel spreadsheet (.xls)", hint: "BioPeek reads .xlsx workbooks. Save this one as .xlsx (or CSV) in Excel, then open it here." };
       }
       if (ext === "docx" || ext === "doc") {
         return { ok: false, reason: "Word document", hint: "This is a Word file, not a data file." };
@@ -353,9 +409,9 @@
       return { ok: false, reason: "XZ compressed", hint: "Decompress first: unxz file.xz" };
     }
 
-    // Zstandard: "\x28\xB5\x2F\xFD"
+    // Zstandard: "\x28\xB5\x2F\xFD" (opened before this check, up to ZST_MOST)
     if (b[0] === 0x28 && b[1] === 0xB5 && b[2] === 0x2F && b[3] === 0xFD) {
-      return { ok: false, reason: "Zstandard compressed", hint: "Decompress first: unzstd file.zst" };
+      return { ok: false, reason: "Zstandard file too large to decompress here", hint: "BioPeek decompresses .zst files of up to 200 MB in the page. Decompress this one first: unzstd file.zst" };
     }
 
     // SFF: ".sff"
@@ -381,39 +437,87 @@
   // ── Parsers ────────────────────────────────────────────────────
 
 
+  // Four lines a read (@id, sequence, +, quality). Blank lines between
+  // reads are passed over, and a line that does not start a read is
+  // skipped on its own, so one bad line does not shift every read after it.
   function parseFastq(text) {
-    var records = [];
+    var records = [], warnings = [];
     var lines = text.split("\n");
-    for (var i = 0; i + 3 < lines.length; i += 4) {
-      if (lines[i].charAt(0) !== "@") continue;
-      var id = lines[i].substring(1).split(/\s/)[0];
+    var skipped = 0, unequal = 0, firstUnequal = null;
+    var i = 0;
+    while (i + 3 < lines.length) {
+      var head = lines[i].trimEnd();
+      if (!head) { i++; continue; }
+      if (head.charAt(0) !== "@" || lines[i + 2].charAt(0) !== "+") { skipped++; i++; continue; }
+      var id = head.substring(1).split(/\s/)[0];
       var seq = lines[i + 1].trimEnd();
       var qual = lines[i + 3].trimEnd();
-      var avgQ = 0;
-      for (var j = 0; j < qual.length; j++) avgQ += qual.charCodeAt(j) - 33;
-      avgQ = qual.length ? (avgQ / qual.length).toFixed(1) : 0;
-      records.push([id, seq.length, avgQ, seq, qual]);
+      if (seq.length !== qual.length) {
+        unequal++;
+        if (!firstUnequal) firstUnequal = id + ": " + seq.length + " bases, " + qual.length + " qualities";
+      }
+      // avg_qual is a number (one decimal, as shown); the stats below
+      // read the quality string itself, not this rounded figure.
+      var q = readQuality(qual);
+      records.push([id, seq.length, q.n ? Math.round(q.sum / q.n * 10) / 10 : 0, seq, qual]);
+      i += 4;
     }
+    if (unequal) warnings.push(unequal.toLocaleString() + (unequal === 1 ? " read has" : " reads have") + " a quality line of another length than its sequence (" + firstUnequal + "). The file is malformed; Biopython and samtools refuse such reads.");
+    if (skipped) warnings.push(skipped.toLocaleString() + (skipped === 1 ? " line was" : " lines were") + " skipped: not part of a four-line read.");
     return {
       columns: ["id", "length", "avg_qual", "sequence", "quality"],
       colTypes: ["str", "num", "num", "seq", "qual"],
-      rows: records,
+      rows: records, warnings: warnings,
       stats: fastqStatsOf(records)
     };
   }
 
-  // The stats of FASTQ rows [id, length, avg_qual, sequence, quality].
+  // A quality string's Phred sum, length and bases at Q20 and Q30 or more
+  // (Phred+33).
+  function readQuality(qual) {
+    var sum = 0, q20 = 0, q30 = 0, n = qual.length;
+    for (var j = 0; j < n; j++) {
+      var q = qual.charCodeAt(j) - 33;
+      sum += q;
+      if (q >= 20) q20++;
+      if (q >= 30) q30++;
+    }
+    return { sum: sum, n: n, q20: q20, q30: q30 };
+  }
+
+  // Quality over FASTQ rows [id, length, avg_qual, sequence, quality], from
+  // the quality strings: each read's exact mean (not the rounded avg_qual),
+  // and per-base Q20/Q30 as FastQC and seqkit count them.
+  function fastqQualityOf(records) {
+    var means = [], bases = 0, q20 = 0, q30 = 0;
+    for (var i = 0; i < records.length; i++) {
+      var q = readQuality(String(records[i][4] || ""));
+      if (!q.n) continue;
+      means.push(q.sum / q.n);
+      bases += q.n; q20 += q.q20; q30 += q.q30;
+    }
+    var pct = function(part, whole) { return whole ? (part / whole * 100).toFixed(1) + "%" : "0%"; };
+    return {
+      means: means,
+      meanQ: means.length ? means.reduce(function(a, b) { return a + b; }, 0) / means.length : 0,
+      q20Bases: pct(q20, bases), q30Bases: pct(q30, bases),
+      q20Reads: pct(means.filter(function(m) { return m >= 20; }).length, means.length),
+      q30Reads: pct(means.filter(function(m) { return m >= 30; }).length, means.length)
+    };
+  }
+
   function fastqStatsOf(records) {
-    var quals = records.map(function(r) { return parseFloat(r[2]); });
     var lens = records.map(function(r) { return r[1]; });
+    var q = fastqQualityOf(records);
     return {
         "Reads": records.length,
         "Total bp": lens.reduce(function(a, b) { return a + b; }, 0),
         "Avg length": records.length ? Math.round(lens.reduce(function(a, b) { return a + b; }, 0) / records.length) : 0,
         "Min length": records.length ? safeMin(lens) : 0,
         "Max length": records.length ? safeMax(lens) : 0,
-        "Mean quality": records.length ? (quals.reduce(function(a, b) { return a + b; }, 0) / records.length).toFixed(1) : 0,
-        "Q30+ reads": records.length ? (quals.filter(function(q) { return q >= 30; }).length / records.length * 100).toFixed(1) + "%" : "0%"
+        "Mean quality": records.length ? q.meanQ.toFixed(1) : 0,
+        "Q30 bases": q.q30Bases,
+        "Q30+ reads": q.q30Reads
     };
   }
 
@@ -429,11 +533,11 @@
     var rows = [];
     var lines = text.split("\n");
     var headerLine = null;
-    var metaLines = 0;
+    var metaLines = 0, infoLines = [];
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trimEnd();
       if (!line) continue;
-      if (line.substring(0, 2) === "##") { metaLines++; continue; }
+      if (line.substring(0, 2) === "##") { metaLines++; if (line.substring(0, 7) === "##INFO=") infoLines.push(line); continue; }
       if (line.charAt(0) === "#") { headerLine = line.substring(1).split("\t"); continue; }
       var parts = line.split("\t");
       if (parts.length < 8) continue;
@@ -456,7 +560,8 @@
     var samples = cols.slice(9);
     // vcfColumns: how many of the columns are the file's own (site fields,
     // FORMAT and samples); columns added later, such as INFO_ ones, come after.
-    return { columns: cols, colTypes: types, rows: rows, stats: vcfStatsOf(rows, metaLines, samples), vcfColumns: width, vcfSamples: samples };
+    return { columns: cols, colTypes: types, rows: rows, stats: vcfStatsOf(rows, metaLines, samples), vcfColumns: width, vcfSamples: samples,
+      vcfInfo: core.vcfInfoDefs(infoLines) };
   }
 
   function vcfStatsOf(rows, metaLines, samples) {
@@ -519,11 +624,13 @@
     var maxCols = 0;
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trimEnd();
-      if (!line || line.charAt(0) === "#" || line.substring(0, 5) === "track" || line.substring(0, 7) === "browser") continue;
+      if (!line || line.charAt(0) === "#" || /^(track|browser)(\s|$)/.test(line)) continue;
       var parts = line.split("\t");
       if (parts.length < 3) continue;
       parts[1] = parseInt(parts[1]); parts[2] = parseInt(parts[2]);
       if (spec) spec.nums.forEach(function(ci) { if (ci > 2 && parts[ci] !== undefined) parts[ci] = parseFloat(parts[ci]); });
+      // The score is a number ("." when not given stays as it is)
+      else if (parts.length > 4 && /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(parts[4])) parts[4] = Number(parts[4]);
       if (maxCols < parts.length) maxCols = parts.length;
       rows.push(parts);
     }
@@ -572,6 +679,10 @@
   }
 
   function parseCsv(text, sep) {
+    // Comment lines before the header are kept apart, not read as rows
+    var skip = core.tablePreamble(text);
+    var preamble = skip ? text.substring(0, skip).trim() : "";
+    if (skip) text = text.substring(skip);
     var lines = text.split("\n");
     var header = splitCsvLine(lines[0], sep);
     var rows = [];
@@ -585,17 +696,33 @@
       var nums = 0;
       var count = Math.min(rows.length, 100);
       for (var ri = 0; ri < count; ri++) {
-        if (rows[ri][ci] !== undefined && rows[ri][ci] !== "" && !isNaN(Number(rows[ri][ci]))) nums++;
+        var cell = rows[ri][ci];
+        if (cell !== undefined && String(cell).trim() !== "" && !isNaN(Number(cell))) nums++;
       }
       return nums > count * 0.7 ? "num" : "str";
     });
-    // Convert numeric columns
+    // A first row of data, not names: it is a row, and the columns are
+    // named as R names them (V1, V2, ...)
+    var noHeader = rows.length > 0 && core.firstRowIsData(header, rows, types);
+    if (noHeader) {
+      rows.unshift(header);
+      header = header.map(function(_, ci) { return "V" + (ci + 1); });
+    }
+    // Convert numeric columns: a number becomes one; "NA", "." or a blank
+    // stays as written (it became NaN, or 0 for a space)
     rows.forEach(function(row) {
       types.forEach(function(t, ci) {
-        if (t === "num" && row[ci] !== undefined && row[ci] !== "") row[ci] = Number(row[ci]);
+        if (t !== "num" || row[ci] === undefined) return;
+        var text = String(row[ci]).trim();
+        if (text === "") return;
+        var n = Number(text);
+        if (!isNaN(n)) row[ci] = n;
       });
     });
-    return { columns: header, colTypes: types, rows: rows, stats: csvStatsOf(header, types, rows) };
+    var stats = csvStatsOf(header, types, rows);
+    if (preamble) stats["Comment lines"] = preamble.split("\n").filter(function(l) { return l.charAt(0) === "#"; }).length;
+    var warnings = noHeader ? ["The first row holds values, not column names, so it is read as a row; the columns are named V1 to V" + header.length + "."] : [];
+    return { columns: header, colTypes: types, rows: rows, preamble: preamble, stats: stats, noHeader: noHeader, warnings: warnings };
   }
 
   // Stats for numeric columns
@@ -767,10 +894,17 @@
       rec.features.push(feat);
       feat = null;
     }
+    var lengthNotes = [];
     function finishRecord() {
       if (!rec) return;
       finishFeature();
       rec.sequence = seqParts.join("").toUpperCase();
+      // The sequence is the record's length; a LOCUS / ID line that says
+      // otherwise is reported (Biopython goes by the sequence too).
+      if (rec.sequence.length && rec.length && rec.sequence.length !== rec.length) {
+        lengthNotes.push(rec.name + ": the " + (embl ? "ID" : "LOCUS") + " line says " + rec.length.toLocaleString() + " bp, the sequence has " + rec.sequence.length.toLocaleString());
+        rec.length = rec.sequence.length;
+      }
       if (!rec.length) rec.length = rec.sequence.length;
       records.push(rec);
       rec = null; seqParts = []; section = null;
@@ -866,7 +1000,8 @@
     var hasTranslation = rows.some(function(r) { return r[10]; });
     var columns = hasTranslation ? GENBANK_COLUMNS.slice() : GENBANK_COLUMNS.slice(0, 10);
     if (!hasTranslation) rows.forEach(function(r) { r.length = 10; });
-    var types = columns.map(function(c) { return c === "start" || c === "end" || c === "length" ? "num" : c === "translation" ? "seq" : "str"; });
+    // A translation is a protein sequence
+    var types = columns.map(function(c) { return c === "start" || c === "end" || c === "length" ? "num" : c === "translation" ? "pseq" : "str"; });
 
     var seqAll = records.map(function(r) { return r.sequence; }).join("");
     var gc = 0, acgt = 0;
@@ -892,6 +1027,7 @@
         return { name: r.name, length: r.length, topology: r.topology, molType: r.molType, definition: r.definition, accession: r.accession, organism: r.organism, sequence: r.sequence };
       }),
       featureParts: extras,
+      warnings: lengthNotes.length ? [lengthNotes.length + (lengthNotes.length === 1 ? " record's" : " records'") + " stated length differs from its sequence; the sequence's is used (" + lengthNotes.slice(0, 3).join("; ") + ")."] : [],
       label: embl ? "EMBL" : "GenBank"
     };
   }
@@ -1138,6 +1274,9 @@
     // "\n", which left "\r" on the last field of a line, so a CSV's last
     // column was named "pvalue\r" and data.pvalue did not exist.
     if (text.indexOf("\r") >= 0) text = text.replace(/\r\n?/g, "\n");
+    // A UTF-8 byte order mark is not part of the first line (it was read
+    // into the first column's name)
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
     var fmt = detectFormat(name, text);
     var t0 = performance.now();
     var result;
@@ -1152,11 +1291,16 @@
       case "sam":   result = parseSam(text); break;
       case "genbank": result = parseGenbank(text); break;
       case "structure": result = Structure.parse(name, text); break;
+      case "alignment": result = Msa.table(Msa.parse(text)); break;
+      case "tree": result = Tree.table(Tree.parse(text)); break;
+      case "paf": result = Hits.parsePaf(text); break;
+      case "blast": result = Hits.parseBlast(text); break;
       default:
         // Auto-detect delimiter for plain text files
-        var autoDelim = detectDelimiter(text);
-        if (autoDelim !== "\t" || text.indexOf("\t") !== -1) {
-          var firstLine = text.split("\n")[0] || "";
+        var body = text.substring(core.tablePreamble(text));
+        var autoDelim = detectDelimiter(body);
+        if (autoDelim !== "\t" || body.indexOf("\t") !== -1) {
+          var firstLine = body.split("\n")[0] || "";
           if (firstLine.split(autoDelim).length >= 3) {
             result = parseCsv(text, autoDelim);
             fmt = autoDelim === "," ? "csv" : autoDelim === "\t" ? "tsv" : "tsv";
@@ -1248,6 +1392,7 @@
   // next() gives { text, done, frac } and frac is how far into the
   // compressed file it has read. Nothing but the current piece is kept.
   async function openGzText(file) {
+    if (file._pieces) return file._pieces();
     var first = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
     if (BamReader.isBgzf(first)) {
       // bgzip writes many gzip blocks one after another, read one by one
@@ -1287,28 +1432,37 @@
     var name = stripGzExtension(file.name);
     var fail = function(err) {
       hideLoadingOverlay();
+      if (file._pieces) { file._piecesFail(err); settled("could not read " + file.name, file.name); return; }
       showFileError(file.name, "Decompression failed", "Could not decompress this gzip file in the browser.\n\nError: " + (err && err.message || err) + "\n\nTry decompressing locally:\n  gunzip " + file.name);
-      settled("could not decompress " + file.name);
+      settled("could not decompress " + file.name, file.name);
     };
     var src;
     try { src = await openGzText(file); } catch (e) { fail(e); return; }
-    updateLoadingOverlay("Decompressing...", 20);
+    var reading = file._pieces ? "Reading with BioLang..." : "Decompressing...";
+    updateLoadingOverlay(reading, 20);
     var text = "", piece = null;
     try {
       while (text.length < STREAM_PREVIEW_BYTES) {
         piece = await src.next();
         text += piece.text;
-        updateLoadingOverlay("Decompressing... " + Math.round(text.length / 1024 / 1024) + " MB", 20 + Math.round(Math.min(1, text.length / STREAM_PREVIEW_BYTES) * 50));
+        updateLoadingOverlay(reading + " " + Math.round(text.length / 1024 / 1024) + " MB", 20 + Math.round(Math.min(1, text.length / STREAM_PREVIEW_BYTES) * 50));
         if (piece.done) break;
       }
     } catch (e) { fail(e); return; }
     if (piece && piece.done) {
       updateLoadingOverlay("Parsing data...", 75);
-      setTimeout(function() { addFile(name, text.length, text, false, null); hideLoadingOverlay(); }, 10);
+      setTimeout(function() {
+        var before = files.length;
+        addingFrom = file._from || file;
+        try { addFile(name, text.length, text, false, file._pieces ? file : null); } finally { addingFrom = null; }
+        if (file._pieces && files.length > before) piecesEntry(files[files.length - 1], file, true);
+        hideLoadingOverlay();
+      }, 10);
       return;
     }
     var fmt = detectFormatFromName(name) || detectFormat(name, text);
     var cut = core.wholeRecordsEnd(text, fmt);
+    if (file._pieces) cut = text.length; // BioLang's pieces end with whole records
     var preview = text.slice(0, cut);
     var counter = core.recordCounter(fmt);
     counter.add(text);
@@ -1316,6 +1470,7 @@
     updateLoadingOverlay("Parsing preview...", 80);
     var parsed = parseFile(name, preview);
     validateParsed(parsed, name);
+    notePartialRecord(parsed, preview);
     parsed._streaming = true;
     parsed._totalRecords = 0;
     if (parsed.stats) parsed.stats["Compressed size"] = formatBytes(file.size);
@@ -1326,7 +1481,12 @@
       _scan: { state: "counting", frac: 0, cancel: src.cancel }
     };
     preview = null;
+    if (file._pieces) piecesEntry(entry, file, false);
     files.push(entry);
+    sessionHook(entry);
+    noteInHistory(entry, null);
+    if (file._tabix) readTabixIndex(entry, file._tabix).then(function() { if (files[activeTab] === entry) updateToolbar(); },
+      function(err) { showFileError(file._tabix.name, "Could not use this index", String(err && err.message || err)); });
     dropZone.style.display = "none";
     workspace.classList.add("active");
     activeTab = files.length - 1;
@@ -1336,7 +1496,9 @@
     renderView();
     updateFooter(entry);
     settled(null);
-    // The rest of the file: counted, not kept
+    // The rest of the file: counted, not kept (a BCF's genotypes are not
+    // even written: counting needs the lines, not their samples)
+    if (src.sitesOnly) src.sitesOnly();
     var last = 0;
     try {
       while (entry._scan.state === "counting") {
@@ -1418,19 +1580,35 @@
     nextChunk();
   }
 
-  function previewText(text, maxLines) {
+  function previewText(text, maxLines, name) {
     var lines = text.split("\n");
     if (lines.length <= maxLines) return { text: text, truncated: false, totalLines: lines.length };
-    return { text: lines.slice(0, maxLines).join("\n"), truncated: true, totalLines: lines.length };
+    var part = lines.slice(0, maxLines).join("\n") + "\n";
+    return { text: part.slice(0, core.wholeRecordsEnd(part, detectFormat(name || "", part))), truncated: true, totalLines: lines.length };
+  }
+
+  // The first part of a longer file, ending at a whole record. A FASTA
+  // file whose first record is longer than the part keeps that record cut,
+  // and its figures say so.
+  function wholeRecordsOf(text, fmt) {
+    return text.slice(0, core.wholeRecordsEnd(text, fmt)) || text;
+  }
+  function notePartialRecord(parsed, preview) {
+    if (parsed.format !== "fasta" || !core.fastaCutRecord(preview) || !parsed.stats) return;
+    parsed._cutRecord = true;
+    parsed.stats = Object.assign({ "Cut record": "the only record loaded goes on past the preview: its length and GC are of the loaded part" }, parsed.stats);
   }
 
   // ── File loading ───────────────────────────────────────────────
   // Told once when the next file has opened (null) or has not (why).
-  var onSettled = null;
-  function settled(problem) {
+  // Listeners (a session opening its files) hear of every file, with the
+  // name of the one that could not be opened, and choose what is theirs.
+  var onSettled = null, settleListeners = [];
+  function settled(problem, name) {
     var tell = onSettled;
     onSettled = null;
     if (tell) tell(problem);
+    settleListeners.slice().forEach(function(l) { l(problem, name || null); });
   }
 
   function loadFiles(fileList) {
@@ -1443,6 +1621,31 @@
       if (bam) index._bam = bam; else attachBamIndex(index);
     });
     toLoad = toLoad.filter(function(file) { return indexes.indexOf(file) === -1; });
+    // A tabix or CSI index goes with its .gz file, in this drop or open already
+    var tabixIndexes = toLoad.filter(function(file) { return /\.(tbi|csi)$/i.test(file.name); });
+    tabixIndexes.forEach(function(index) {
+      var gz = toLoad.filter(function(file) { return isTabixIndexOf(index.name, file.name); })[0];
+      if (gz) gz._tabix = index; else attachTabixIndex(index);
+    });
+    toLoad = toLoad.filter(function(file) { return tabixIndexes.indexOf(file) === -1; });
+    // A count matrix opens with the barcodes and features dropped with it
+    var matrices = toLoad.filter(function(file) { return Mtx.isMatrixName(file.name); }), withMatrix = [];
+    matrices.forEach(function(mf) {
+      var one = matrices.length === 1, stem = mf.name.replace(/matrix\.mtx(\.gz)?$/i, "");
+      var pick = function(test) { return toLoad.filter(function(x) { return test(x.name) && (one || x.name.indexOf(stem) === 0); })[0] || null; };
+      var bc = pick(Mtx.isBarcodes), ft = pick(Mtx.isFeatures);
+      withMatrix.push(mf, bc, ft);
+      openMtx(mf, bc, ft);
+    });
+    toLoad = toLoad.filter(function(file) { return withMatrix.indexOf(file) === -1; });
+    // A CRAM opens with its .crai and the reference FASTA (with its .fai) given with it
+    var withCram = [];
+    toLoad.filter(function(file) { return /\.cram$/i.test(file.name); }).forEach(function(cram) {
+      var c = Readers.cramCompanions(cram, toLoad);
+      cram._with = c;
+      [c.crai, c.fasta, c.fai].forEach(function(x) { if (x) withCram.push(x); });
+    });
+    toLoad = toLoad.filter(function(file) { return withCram.indexOf(file) === -1; });
     toLoad.forEach(function(file) {
       // Stage 0: Extension check for non-data text files
       var extCheck = checkExtension(file.name);
@@ -1459,6 +1662,32 @@
       // Stage 1: Read the first bytes as ArrayBuffer for magic byte check
       var headerReader = new FileReader();
       headerReader.onload = function() {
+        // A Sanger trace (ABIF): read whole, they are a few hundred KB
+        if (Abif && Abif.isAbif(new Uint8Array(headerReader.result.slice(0, 4)))) {
+          openAbif(file);
+          return;
+        }
+        if (isBbi(new Uint8Array(headerReader.result.slice(0, 4)))) {
+          openBbi(file);
+          return;
+        }
+        if (Zstd.isZstd(new Uint8Array(headerReader.result.slice(0, 4))) && file.size <= ZST_MOST) {
+          openZstd(file);
+          return;
+        }
+        if (Parquet.isParquet(new Uint8Array(headerReader.result.slice(0, 4)))) {
+          openParquet(file);
+          return;
+        }
+        if (isXlsxName(file.name) && Xlsx.isZip(new Uint8Array(headerReader.result.slice(0, 4)))) {
+          openXlsx(file);
+          return;
+        }
+        var sharedKind = Readers && Readers.kindOf(file.name, new Uint8Array(headerReader.result.slice(0, 16)));
+        if (sharedKind) {
+          openShared(sharedKind, file, file._with);
+          return;
+        }
         if (/\.bam$/i.test(file.name)) {
           loadBam(file, indexes.filter(function(index) { return index._bam === file; })[0]);
           return;
@@ -1501,17 +1730,18 @@
               previewReader.onload = function() {
                 updateLoadingOverlay("Parsing preview...", 80);
                 setTimeout(function() {
-                  var parsed = parseFile(file.name, previewReader.result);
+                  var previewPart = wholeRecordsOf(previewReader.result, fmt);
+                  var parsed = parseFile(file.name, previewPart);
                   validateParsed(parsed, file.name);
+                  notePartialRecord(parsed, previewPart);
                   // Mark as streaming with total count
                   parsed._streaming = true;
                   parsed._totalRecords = countData.totalRecords;
                   // Update stats to show total vs loaded
+                  // The figures are of the loaded records; say how many of the
+                  // file's those are, in a card of its own.
                   if (parsed.stats) {
-                    var seqKey = Object.keys(parsed.stats).find(function(k) { return /sequences|records/i.test(k); });
-                    if (seqKey) {
-                      parsed.stats[seqKey] = parsed.rows.length.toLocaleString() + " of " + countData.totalRecords.toLocaleString() + " total";
-                    }
+                    parsed.stats = Object.assign({ "Records loaded": parsed.rows.length.toLocaleString() + " of " + countData.totalRecords.toLocaleString() }, parsed.stats);
                     parsed.stats["File size"] = formatBytes(file.size);
                   }
                   var rawPreview = previewReader.result.substring(0, 500000);
@@ -1523,6 +1753,8 @@
                     _previewLines: parsed.rows.length,
                     _totalLines: countData.totalRecords
                   });
+                  sessionHook(files[files.length - 1]);
+                  noteInHistory(files[files.length - 1], null);
                   dropZone.style.display = "none";
                   workspace.classList.add("active");
                   activeTab = files.length - 1;
@@ -1703,6 +1935,224 @@
     hideLoadingOverlay();
   }
 
+  // ── bigWig and bigBed (bbi.js) ─────────────────────────────────
+  // Binary and indexed. The table holds the start of the file, up to
+  // 100,000 records, as bedGraph (bigWig) or BED (bigBed); the coordinate
+  // box reads any region. A bigWig region wider than 2 Mb reads the zoom
+  // level that fits it, one row per summary bin with the bin's mean. The
+  // figures in Stats are the file's own, from its header: the whole file.
+  var BBI_FIRST = 100000, BBI_MOST = 200000, BBI_ZOOM_SPAN = 2000000, BBI_BINS = 4000;
+  function isBbi(bytes) {
+    if (!Bbi || bytes.length < 4) return false;
+    var dv = new DataView(bytes.buffer, bytes.byteOffset, 4), le = dv.getUint32(0, true), be = dv.getUint32(0, false);
+    return le === Bbi.BIGWIG || le === Bbi.BIGBED || be === Bbi.BIGWIG || be === Bbi.BIGBED;
+  }
+
+  async function openBbi(file) {
+    try {
+      updateLoadingOverlay("Reading the index...", 30);
+      var r = await Bbi.open(BamReader.fileSource(file));
+      var first = await Bbi.records(r, null, 0, 0, { limit: BBI_FIRST });
+      var f = { name: file.name, size: file.size, text: null, rawPreview: "", parsed: null, fileRef: file, bbi: { reader: r, region: null, first: null } };
+      setBbiRows(f, first.records, first.more, null);
+      f.bbi.first = { parsed: f.parsed, rawPreview: f.rawPreview, truncated: f.truncated };
+      hideLoadingOverlay();
+      openTab(f, null);
+    } catch (e) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Could not read this bigWig or bigBed file", String(e && e.message || e));
+      settled(e);
+    }
+  }
+
+  // The kind of BED a bigBed holds, from its autoSql table name
+  function bbiTextName(f) {
+    var r = f.bbi.reader, stem = f.name.replace(/\.[^.]+$/, "");
+    if (r.kind === "bigwig") return stem + ".bedgraph";
+    var table = /table\s+(\w+)/i.exec(r.autoSql || "");
+    var t = table ? table[1].toLowerCase() : "";
+    return stem + (t === "narrowpeak" ? ".narrowPeak" : t === "broadpeak" ? ".broadPeak" : ".bed");
+  }
+
+  // records: full ones ({ value } or { rest }) or zoom bins ({ sum, validCount }).
+  // region: null for the start of the file, else { label, zoom, more }
+  function setBbiRows(f, records, more, region) {
+    var r = f.bbi.reader, lines = new Array(records.length);
+    for (var i = 0; i < records.length; i++) {
+      // values to 6 significant digits, as bigWigToBedGraph prints them
+      var x = records[i], tail = x.validCount !== undefined ? "\t" + +(x.sum / x.validCount).toPrecision(6)
+        : x.value !== undefined ? "\t" + +x.value.toPrecision(6) : x.rest ? "\t" + x.rest : "";
+      lines[i] = x.chrom + "\t" + x.start + "\t" + x.end + tail;
+    }
+    var text = lines.join("\n") + (lines.length ? "\n" : "");
+    var parsed = parseFile(bbiTextName(f), text);
+    validateParsed(parsed, f.name);
+    var inf = Bbi.info(r), stats = {};
+    stats[r.kind === "bigwig" ? "bigWig" : "bigBed"] = "version " + inf.version;
+    if (r.kind === "bigbed") stats["Items (whole file)"] = inf.items;
+    if (inf.basesCovered !== undefined) stats["Bases covered (whole file)"] = inf.basesCovered;
+    if (r.kind === "bigwig" && inf.basesCovered) {
+      stats["Mean (whole file)"] = +inf.mean.toPrecision(6);
+      stats["Min (whole file)"] = +inf.min.toPrecision(6);
+      stats["Max (whole file)"] = +inf.max.toPrecision(6);
+      stats["Std (whole file)"] = +inf.std.toPrecision(6);
+    }
+    stats["Chromosomes"] = inf.chromosomes;
+    stats["Zoom levels"] = inf.zoomLevels ? r.zooms.map(function(z) { return z.reduction.toLocaleString(); }).join(", ") + " bases" : "none";
+    stats["Records loaded"] = records.length.toLocaleString() + (region ? " in " + region.label : " from the start") + (more ? " (more follow)" : "");
+    parsed.stats = stats;
+    f.parsed = parsed;
+    f.rawPreview = text.substring(0, 500000);
+    f.truncated = true;
+    f.bbi.region = region;
+    f.bbi.more = more;
+  }
+
+  async function showBbiRegion(f, place) {
+    var r = f.bbi.reader, c = r.byName.get(place.name);
+    if (!c) { showToast("This file has no sequence named " + place.name); return; }
+    var start = place.start === null ? 0 : place.start - 1;
+    var end = place.start === null ? c.size : place.end === null ? place.start : place.end;
+    var label = place.start === null ? place.name : place.name + ":" + (start + 1).toLocaleString() + (end !== start + 1 ? "-" + end.toLocaleString() : "");
+    showLoadingOverlay(f.name, f.size);
+    updateLoadingOverlay("Reading " + label + "...", 30);
+    try {
+      var zoom = r.kind === "bigwig" && end - start > BBI_ZOOM_SPAN ? Bbi.zoomFor(r, end - start, BBI_BINS) : null;
+      var res = zoom ? { records: await Bbi.zoomRecords(r, zoom, place.name, start, end), more: false }
+        : await Bbi.records(r, place.name, start, end, { limit: BBI_MOST });
+      setBbiRows(f, res.records, res.more, { label: label, zoom: zoom });
+      redrawBam(f);
+    } catch (err) {
+      showFileError(f.name, "Could not read " + label, String(err && err.message || err));
+    }
+    hideLoadingOverlay();
+  }
+
+  function backToBbiStart(f) {
+    var first = f.bbi.first;
+    f.parsed = first.parsed; f.rawPreview = first.rawPreview; f.truncated = first.truncated;
+    f.bbi.region = null;
+    redrawBam(f);
+  }
+
+  function bbiBanner(f) {
+    var b = f.bbi, n = f.parsed.rows.length, bar = document.createElement("div"), span = document.createElement("span");
+    bar.className = "vw-bam-bar";
+    var recs = function(k) { return k.toLocaleString() + (k === 1 ? " record" : " records"); };
+    if (!b.region) span.textContent = "The first " + recs(n) + " of the file" + (b.more ? "" : " (all of it)") + ". Type a region in the box beside the search to read it from the file, such as " +
+      (b.reader.chroms[0] ? b.reader.chroms[0].name + ":1-100000" : "chr1:1-100000") + ".";
+    else if (b.region.zoom) span.textContent = n.toLocaleString() + " bins of " + b.region.zoom.reduction.toLocaleString() + " bases across " + b.region.label +
+      ", from the file's zoom level " + b.region.zoom.level + "; each value is its bin's mean. A region of 2 Mb or less reads every record.";
+    else span.textContent = (b.more ? "The first " + recs(n) + " overlapping " : recs(n) + (n === 1 ? " overlaps " : " overlap ")) + b.region.label + ", read through the index.";
+    bar.appendChild(span);
+    // Here too, as the Tracks view hides the box beside the search
+    var box = document.createElement("input");
+    box.type = "text";
+    box.className = "vw-bbi-region";
+    box.placeholder = "Region, such as chr1:1-100000";
+    box.setAttribute("aria-label", "Read a region from the file");
+    box.value = b.region ? b.region.label : "";
+    box.addEventListener("keydown", function(e) {
+      if (e.key !== "Enter") return;
+      var val = box.value.trim();
+      if (!val) { if (b.region) backToBbiStart(f); return; }
+      var place = core.parseRegion(val, b.reader.chroms.map(function(c) { return c.name; }));
+      if (!place) { showToast("Use chr1:12345 or chr1:1000-5000"); return; }
+      showBbiRegion(f, place);
+    });
+    bar.appendChild(box);
+    if (b.region) bar.appendChild(barButton("Back to the start of the file", "Show the first records again", function() { backToBbiStart(f); }));
+    return bar;
+  }
+
+  // ── Tabix and CSI indexes ──────────────────────────────────────
+  // A bgzipped VCF, BED, GFF or other tab-separated file larger than its
+  // preview, opened with its .tbi or .csi: the coordinate box reads a
+  // region straight from its place in the file, as tabix does.
+  var TABIX_MAX_LINES = 200000;
+
+  function isTabixIndexOf(indexName, gzName) {
+    var i = indexName.toLowerCase(), g = gzName.toLowerCase();
+    return i === g + ".tbi" || i === g + ".csi";
+  }
+
+  async function readTabixIndex(f, indexFile) {
+    var rd = BamReader.blockReader(BamReader.fileSource(indexFile), 0), parts = [], n = 0, part;
+    while ((part = await rd.next())) { parts.push(part.data); n += part.data.length; }
+    if (rd.problem) throw new Error("The index is damaged: " + rd.problem + ".");
+    var bytes = new Uint8Array(n), at = 0;
+    parts.forEach(function(p) { bytes.set(p, at); at += p.length; });
+    if (!n) throw new Error("This is not a tabix or CSI index: it is not compressed as one (BGZF).");
+    var index = Tabix.parseIndex(bytes);
+    if (!index.format) throw new Error("This CSI index has no tabix header, so it is for a BAM or BCF file, not this text file.");
+    f.tabix = { index: index, source: BamReader.fileSource(f.fileRef), indexName: indexFile.name, header: null, region: null, first: null };
+  }
+
+  // An index opened on its own: for the open .gz tab of that name, or the
+  // only one that is partly loaded.
+  function attachTabixIndex(indexFile) {
+    var open = files.filter(function(f) { return f._gz && f.fileRef && !f.fileRef._pieces; });
+    var f = open.filter(function(g) { return isTabixIndexOf(indexFile.name, g.fileRef.name); })[0] ||
+      (open.indexOf(files[activeTab]) !== -1 && !files[activeTab].tabix ? files[activeTab] : open.length === 1 ? open[0] : null);
+    if (!f) {
+      var whole = files.filter(function(g) { return isTabixIndexOf(indexFile.name, g.name + ".gz") || isTabixIndexOf(indexFile.name, g.name + ".bgz"); })[0];
+      if (whole) { showToast(whole.name + " is loaded whole, so it needs no index."); return; }
+      showFileError(indexFile.name, "An index without its file", "Open the bgzipped file (.vcf.gz, .bed.gz, .gff.gz) first, or both together. The index tells BioPeek where each region is in it.");
+      return;
+    }
+    readTabixIndex(f, indexFile).then(function() {
+      showToast("Index added to " + f.name + ": type a region such as " + (f.tabix.index.names[0] || "chr1") + ":1-100000 to read it");
+      if (files[activeTab] === f) { updateToolbar(); renderView(); }
+    }, function(err) { showFileError(indexFile.name, "Could not use this index", String(err && err.message || err)); });
+  }
+
+  // The lines overlapping a region, through the index, as the table
+  async function showTabixRegion(f, place) {
+    var t = f.tabix, start = place.start === null ? 1 : place.start;
+    // a whole sequence: to its end, which a CSI index allows past 2^31
+    var end = place.start === null ? Number.MAX_SAFE_INTEGER : place.end === null ? place.start : place.end;
+    var label = place.start === null ? place.name : place.name + ":" + start.toLocaleString() + (end !== start ? "-" + end.toLocaleString() : "");
+    showLoadingOverlay(f.name, f.size);
+    updateLoadingOverlay("Reading " + label + "...", 30);
+    try {
+      if (t.header === null) t.header = await Tabix.headerText(t.source, t.index);
+      var res = await Tabix.region(t.source, t.index, place.name, start, end, { limit: TABIX_MAX_LINES });
+      if (!t.first) t.first = { parsed: f.parsed, rawPreview: f.rawPreview, truncated: f.truncated };
+      var text = t.header + res.lines.join("\n") + (res.lines.length ? "\n" : "");
+      var parsed = parseFile(f.name, text);
+      validateParsed(parsed, f.name);
+      f.parsed = parsed;
+      f.rawPreview = text.substring(0, 500000);
+      f.truncated = true;
+      t.region = { label: label, n: res.lines.length, more: res.more, problem: res.problem };
+      redrawBam(f);
+    } catch (err) {
+      showFileError(f.name, "Could not read " + label, String(err && err.message || err));
+    }
+    hideLoadingOverlay();
+  }
+
+  function backToTabixStart(f) {
+    var first = f.tabix.first;
+    if (first) { f.parsed = first.parsed; f.rawPreview = first.rawPreview; f.truncated = first.truncated; }
+    f.tabix.region = null;
+    redrawBam(f);
+  }
+
+  function tabixBanner(f) {
+    var r = f.tabix.region;
+    if (!r) return null;
+    var bar = document.createElement("div");
+    bar.className = "vw-bam-bar" + (r.problem ? " vw-bam-warn" : "");
+    var span = document.createElement("span");
+    var lines = function(k) { return k.toLocaleString() + (k === 1 ? " line" : " lines"); };
+    span.textContent = r.problem ? "The file is damaged: " + r.problem + ". Showing the " + lines(r.n) + " of " + r.label + " before that."
+      : (r.more ? "The first " + lines(r.n) + " overlapping " : lines(r.n) + (r.n === 1 ? " overlaps " : " overlap ")) + r.label + ", read through the index.";
+    bar.appendChild(span);
+    bar.appendChild(barButton("Back to the start of the file", "Show the preview again", function() { backToTabixStart(f); }));
+    return bar;
+  }
+
   function backToBamStart(f) {
     setBamReads(f, f.bam.first, 0);
     redrawBam(f);
@@ -1780,7 +2230,7 @@
     card.innerHTML = '<div class="vw-stat-label" style="color:var(--vw-amber)">' + (f.bam.region ? "One region" : "Partly loaded") + '</div>' +
       '<div style="font-size:13px;color:var(--vw-text-dim);margin:6px 0">' + escapeHtml("The figures and charts above cover the " +
       f.parsed.rows.length.toLocaleString() + " loaded reads" + (f.bam.region ? " of " + f.bam.region.label : "") +
-      ", except where they say whole file.") + '</div>';
+      ", except where they say whole file" + (f.bam.counts && !f.bam.region && !f.bam.counts.problem ? ", and the read counts at the top, which are the whole file's (Count every read)" : "") + ".") + '</div>';
     return card;
   }
 
@@ -1819,7 +2269,12 @@
     function count() {
       body.textContent = "Counting...";
       BamReader.flagstat(b.source, b.head, { onProgress: function(pos) { body.textContent = "Counting... " + Math.round(pos / f.size * 100) + "%"; } })
-        .then(function(res) { b.counts = res; show(); }, function(err) { body.textContent = "Could not count the reads: " + (err && err.message || err); });
+        .then(function(res) {
+          b.counts = res;
+          // the figures at the top become the whole file's too
+          if (f.truncated && !b.region && files[activeTab] === f && currentView === "stats") renderView();
+          else show();
+        }, function(err) { body.textContent = "Could not count the reads: " + (err && err.message || err); });
     }
     if (b.counts) show();
     else if (!f.truncated || f.size < 20 * 1024 * 1024) count();
@@ -1829,7 +2284,7 @@
   // `action` ({ label, run }) adds a button for a choice the person makes, such
   // as loading through a proxy; the message then stays until they choose.
   function showFileError(name, reason, hint, action) {
-    settled(reason);
+    settled(reason, name);
     // Show inline error in the drop zone or as a notification
     var existing = document.getElementById("vw-file-error");
     if (existing) existing.remove();
@@ -1921,7 +2376,7 @@
     var linePreview = null;
     // A structure is read whole: half a molecule is no use
     if (text.length > MAX_PREVIEW_BYTES && detectFormat(name, text) !== "structure") {
-      linePreview = previewText(text, MAX_PREVIEW_LINES);
+      linePreview = previewText(text, MAX_PREVIEW_LINES, name);
       if (linePreview.truncated) {
         fullText = text; // keep reference for "Load Full File"
         text = linePreview.text;
@@ -1933,13 +2388,14 @@
 
     // Stage 3: Post-parse validation
     validateParsed(parsed, name);
+    if (linePreview && linePreview.truncated) notePartialRecord(parsed, text);
 
     // Keep raw text only for raw view and browser bridge — for files >10MB, discard to save memory
     var keepText = size <= 10 * 1024 * 1024 ? text : null;
     var rawPreview = text.substring(0, 500000); // keep first 500K chars for raw view
     if (parsed.structure) parsed.structure.text = text; // for the 3D view
 
-    openTab({ name: name, size: size, text: keepText, rawPreview: rawPreview, parsed: parsed, truncated: truncated, fileRef: fileRef || null,
+    openTab({ name: name, size: size, text: keepText, rawPreview: rawPreview, parsed: parsed, truncated: truncated, fileRef: fileRef || null, _from: addingFrom || undefined,
       _fullText: fullText, _previewLines: linePreview ? Math.min(MAX_PREVIEW_LINES, linePreview.totalLines) : null, _totalLines: linePreview ? linePreview.totalLines : null },
       text);
   }
@@ -1949,36 +2405,14 @@
   function openTab(file, text) {
     var name = file.name, size = file.size, parsed = file.parsed;
     files.push(file);
+    sessionHook(file);
     dropZone.style.display = "none";
     workspace.classList.add("active");
     renderTabs();
     switchTab(files.length - 1);
     settled(null);
 
-    // Record in history DB
-    var entryId = name + "_" + Date.now();
-    var histStats = {};
-    if (parsed.stats) {
-      // Copy a few key stats for the history card
-      var s = parsed.stats;
-      if (s.sequences !== undefined) histStats.sequences = s.sequences;
-      if (s.gc !== undefined) histStats.gc = s.gc;
-      if (s.q30 !== undefined) histStats.q30 = s.q30;
-      if (s.meanQual !== undefined) histStats.meanQual = s.meanQual;
-      if (s.variants !== undefined) histStats.variants = s.variants;
-      if (s.intervals !== undefined) histStats.intervals = s.intervals;
-    }
-    HistoryDB.addEntry({
-      id: entryId,
-      name: name,
-      format: parsed.format || "unknown",
-      size: size,
-      rowCount: parsed.rows ? parsed.rows.length : 0,
-      date: Date.now(),
-      stats: histStats,
-      content: text && size <= HistoryDB.SESSION_LIMIT ? text : null
-    }).catch(function() {});
-    store.set("vw-last-session", entryId);
+    noteInHistory(file, text);
 
     // Show validation warnings if any
     if (parsed.warnings && parsed.warnings.length > 0) {
@@ -1991,6 +2425,120 @@
       var vIssues = validateFile(lastFile);
       if (vIssues.length > 0) showValidationPanel(lastFile);
     }
+  }
+
+  // A tab in the recent files: its text when small, else the way back to
+  // the file on disk where the browser gives one; sessions find it there.
+  // The File a tab was made from, as given to loadFiles: a .zst's or a
+  // small .gz's tab has the File inside, or none, and keeps the one given
+  function sourceOf(tab) {
+    var f = tab._from || tab.fileRef || null;
+    return f && f._from ? f._from : f;
+  }
+
+  // A tab made from a file a session is opening: given to that session as
+  // it is made, before it is drawn (openSession's waitForTab). A tab made
+  // with it (an AnnData file's genes) waits with it.
+  function sessionHook(tab) {
+    if (tab._partOf) { if (tab._partOf._checking) { tab._checking = true; holdData(tab); } return; }
+    var src = sourceOf(tab);
+    if (src && src._restore) { var take = src._restore; src._restore = null; take(tab); }
+  }
+  // While a tab's file is checked, its rows, text and figures are set aside,
+  // so nothing (a view, an export, Find in other tabs, Diff, the Excel
+  // export of all tabs) can read them; they come back once it matches.
+  // What is worked out meanwhile (the count of a large file) is kept.
+  function holdData(f) {
+    if (f._held || !f.parsed) return;
+    f._held = { rows: f.parsed.rows, stats: f.parsed.stats, structure: f.parsed.structure, text: f.text, rawPreview: f.rawPreview, fullText: f._fullText };
+    f.parsed.rows = [];
+    f.parsed.stats = {};
+    f.parsed.structure = null;
+    f.text = null;
+    f.rawPreview = "";
+    f._fullText = null;
+  }
+  function releaseData(f) {
+    var h = f._held;
+    if (!h) return;
+    f._held = null;
+    f.parsed.rows = h.rows;
+    f.parsed.stats = Object.assign(h.stats || {}, f.parsed.stats || {});
+    f.parsed.structure = h.structure;
+    f.text = h.text;
+    f.rawPreview = h.rawPreview;
+    f._fullText = h.fullText;
+  }
+  // While the tab shown is checked, nothing in the page acts on it: clicks
+  // (but for the tabs), shortcut keys, copying and the context menu
+  (function() {
+    var told = 0;
+    var stop = function(e) {
+      var f = files[activeTab];
+      if (!f || !f._checking) return;
+      var t = e.target && e.target.closest ? e.target : null;
+      if (e.type === "click" || e.type === "contextmenu" || e.type === "dragstart") {
+        if (!t || !t.closest("#vw-workspace") || t.closest("#vw-tabs")) return;
+      } else if (e.type === "keydown") {
+        if (!(e.ctrlKey || e.metaKey || e.altKey) || e.key === "Control" || e.key === "Meta" || e.key === "Alt") return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (Date.now() - told > 2000) { told = Date.now(); showToast("Wait until " + f.name + " is checked: it opens as the session saved it, or is closed if it has changed."); }
+    };
+    ["click", "contextmenu", "dragstart", "keydown", "copy", "cut"].forEach(function(type) { document.addEventListener(type, stop, true); });
+  })();
+  // While its file is checked, a tab a session opened shows no data
+  var addingFrom = null; // the File a tab addFile makes comes from, when its fileRef is not it
+
+  function noteInHistory(file, text) {
+    // A tab made with another from one file (an AnnData file's genes) comes
+    // back with it
+    if (file._partOf) return;
+    // a tab a session is checking: noted once it is the session's file
+    if (file._checking) { file._noteLater = { text: text }; return; }
+    var name = file.name, size = file.size, parsed = file.parsed;
+    var entryId = name + "_" + Date.now();
+    file._historyId = entryId;
+    printSoon(file);
+    var histStats = {};
+    if (parsed.stats) {
+      // Copy a few key stats for the history card
+      var s = parsed.stats;
+      if (s.sequences !== undefined) histStats.sequences = s.sequences;
+      if (s.gc !== undefined) histStats.gc = s.gc;
+      if (s.q30 !== undefined) histStats.q30 = s.q30;
+      if (s.meanQual !== undefined) histStats.meanQual = s.meanQual;
+      if (s.variants !== undefined) histStats.variants = s.variants;
+      if (s.intervals !== undefined) histStats.intervals = s.intervals;
+    }
+    // A BCF or CRAM is kept as the file it is, not as the VCF or SAM text
+    // shown for it, with the files it opens with (a CRAM's .crai and
+    // reference); a BAM with its index
+    var pieces = file.fileRef && file.fileRef._piecesShared;
+    var indexName = file.bam && file.bam.indexName;
+    var companions = pieces ? [pieces.crai, pieces.fasta, pieces.fai].filter(Boolean).map(function(c) { return c.name; }) : indexName ? [indexName] : [];
+    // the handle of the file it was opened from (long.csv.zst for long.csv)
+    var source = sourceOf(file);
+    Promise.all([diskHandles.of(source && source.name || name)].concat(companions.map(function(c) { return diskHandles.of(c); }))).then(function(h) {
+      return HistoryDB.addEntry({
+        id: entryId,
+        name: name,
+        format: parsed.format || (file.bam ? "bam" : "unknown"),
+        size: size,
+        rowCount: parsed.rows ? parsed.rows.length : 0,
+        date: Date.now(),
+        stats: histStats,
+        content: text && size <= HistoryDB.SESSION_LIMIT && !pieces ? text : null,
+        handle: h[0] || null,
+        indexHandle: indexName ? h[1] || null : null,
+        companionHandles: h.slice(1).filter(Boolean),
+        companions: companions,
+        // the file to choose on disk (long.csv.zst for the tab long.csv)
+        diskName: source && source.name && source.name !== name ? source.name : undefined
+      });
+    }).catch(function() {});
+    store.set("vw-last-session", entryId);
   }
 
   function showFileWarning(name, warnings) {
@@ -2165,6 +2713,8 @@
     if (activeTab >= 0) {
       tabSortState[activeTab] = { col: sortCol, asc: sortAsc, sortCols: sortCols.slice() };
       if (files[activeTab] && activeTab !== idx) files[activeTab].view = currentView;
+      // Its filters, search and grouping stay with it until it is shown again
+      if (files[activeTab]) files[activeTab]._viewState = captureViewState();
     }
     activeTab = idx;
     applyView((files[idx] && files[idx].view) || "table");
@@ -2183,28 +2733,433 @@
     var saved = tabSortState[idx];
     if (saved) { sortCol = saved.col; sortAsc = saved.asc; sortCols = saved.sortCols || []; }
     else { sortCol = -1; sortAsc = true; sortCols = []; }
+    if (files[idx] && files[idx]._viewState) restoreViewState(files[idx]._viewState);
     renderTabs();
     updateToolbar();
     renderView();
   }
 
+  // ── Sessions: the open tabs, each with its view and filters ─────
+  // A tab's filters, search and grouping, kept on the file while another
+  // tab is shown (the sort is kept in tabSortState)
+  function captureViewState() {
+    return {
+      filters: Object.keys(colFilters).map(function(k) { return { col: Number(k), values: Array.from(colFilters[k]).map(String) }; }),
+      region: regionFilter ? Object.assign({}, regionFilter) : null, search: searchTerm || "", motif: motifTerm || "",
+      groupBy: groupByCol, page: currentPage
+    };
+  }
+  function restoreViewState(s) {
+    colFilters = {};
+    (s.filters || []).forEach(function(fl) { colFilters[fl.col] = new Set(fl.values.map(String)); });
+    regionFilter = s.region || null;
+    searchTerm = s.search || "";
+    searchInput.value = searchTerm;
+    motifTerm = s.motif || "";
+    var mi = document.getElementById("vw-motif-input");
+    if (mi) mi.value = motifTerm;
+    groupByCol = typeof s.groupBy === "number" ? s.groupBy : -1;
+    currentPage = s.page || 0;
+  }
+
+  // What a tab's file is, to know it again when a session opens it: the
+  // SHA-256 of all of the file's bytes (when the tab has the file), and of
+  // all its text (when the tab holds it whole, as a file kept in this
+  // browser is opened again). Another file of the same name and size, or the
+  // same file changed anywhere since, does not match. Worked out in the
+  // background after a tab opens (files up to PRINT_AHEAD), and when a
+  // session is saved, for any size.
+  var PRINT_AHEAD = 1024 * 1024 * 1024, printQueue = Promise.resolve();
+  function tabPrint(f, progress) {
+    if (f._print) return Promise.resolve(f._print);
+    if (f._printing && !progress) return f._printing;
+    var held = f._held ? f._held.text : f.text;
+    var text = held && !f.truncated ? held : null;
+    f._printing = Promise.all([
+      f.fileRef && typeof f.fileRef.slice === "function" ? hashFile(f, progress) : null,
+      text ? core.sha256().update(new TextEncoder().encode(text)).hex() : null
+    ]).then(function(r) {
+      f._print = r[0] || r[1] ? { bytes: r[0], text: r[1] } : null;
+      return f._print;
+    }, function() { f._printing = null; return null; });
+    return f._printing;
+  }
+  // After a tab opens, its print, one file at a time; the last session is
+  // noted again with it
+  function printSoon(f) {
+    if (!f || (f.fileRef && f.fileRef.size > PRINT_AHEAD)) return;
+    printQueue = printQueue.then(function() {
+      return files.indexOf(f) >= 0 ? tabPrint(f).then(function() { noteSession(); }) : null;
+    }).catch(function() {});
+  }
+  // Whether a tab opened for a session is the file it was saved with: the
+  // bytes when both have them, else the text; nothing to compare is no match
+  function samePrint(saved, now) {
+    if (!saved || !now) return false;
+    if (saved.bytes && now.bytes) return saved.bytes === now.bytes;
+    if (saved.text && now.text) return saved.text === now.text;
+    return false;
+  }
+
+  // Every open tab: the recent-files entry that holds it (its text, or the
+  // way back to it on disk), its view, filters, sort, hidden columns and
+  // the 3D, Tracks and Scatter settings. A tab with no such entry (a search
+  // result, a copy) is listed too, so opening the session says it is not
+  // kept rather than leaving it out without a word.
+  function sessionSnapshot() {
+    var tabs = [];
+    files.forEach(function(f, i) {
+      if (!f) return;
+      var part = f._partOf && f._partOf._historyId && files.indexOf(f._partOf) !== -1;
+      if (!f._historyId && !part) { tabs.push({ id: null, name: f.displayName || f.name, size: f.size || 0, notKept: true }); return; }
+      var active = i === activeTab;
+      var sort = active ? { col: sortCol, asc: sortAsc, sortCols: sortCols.slice() } : tabSortState[i] || null;
+      var plain = function(o) { try { return o ? JSON.parse(JSON.stringify(o)) : null; } catch (e) { return null; } };
+      tabs.push({
+        id: part ? null : f._historyId, partOf: part ? f._partOf._historyId : undefined,
+        // the file on disk when it is not the tab's name (long.csv.zst)
+        disk: !part && sourceOf(f) && sourceOf(f).name !== f.name ? sourceOf(f).name : undefined,
+        name: f.name, size: f.size, print: part ? null : f._print || null, view: active ? currentView : f.view || "table",
+        state: active ? captureViewState() : f._viewState || null, sort: sort,
+        hidden: hiddenCols[i] ? Array.from(hiddenCols[i]) : [],
+        settings: { view3D: plain(f._view3D), scatter: plain(f._viewScatter), align: plain(f._align), tree: plain(f._tree) },
+        active: active
+      });
+    });
+    return { v: 1, saved: Date.now(), tabs: tabs };
+  }
+  var sessionTimer = null;
+  function noteSession() {
+    clearTimeout(sessionTimer);
+    sessionTimer = setTimeout(function() {
+      var s = sessionSnapshot();
+      if (s.tabs.some(function(t) { return !t.notKept; })) store.set("vw-session", JSON.stringify(s));
+      else store.remove("vw-session");
+    }, 800);
+  }
+  // By name, in an object with no prototype: a session may be named
+  // __proto__ or constructor and still be kept as itself
+  function savedSessions() {
+    var all = Object.create(null), kept;
+    try { kept = JSON.parse(store.get("vw-sessions") || "{}"); } catch (e) { kept = null; }
+    if (kept && typeof kept === "object") Object.keys(kept).forEach(function(k) { all[k] = kept[k]; });
+    return all;
+  }
+  function saveSessionAs() {
+    // Each file's print first, so the session knows its files again
+    var todo = files.filter(function(f) { return f && f._historyId && !f._print; });
+    if (!todo.length) { saveSessionNamed(); return; }
+    var total = todo.reduce(function(n, f) { return n + (f.fileRef ? f.fileRef.size : 0); }, 0), done = 0;
+    showToast("Reading the open files, to know them again when the session opens...");
+    todo.reduce(function(chain, f) {
+      return chain.then(function() {
+        var before = done;
+        return tabPrint(f, function(p) {
+          if (total > 50 * 1024 * 1024) showToast("Reading the open files, to know them again: " + Math.round((before + p * (f.fileRef ? f.fileRef.size : 0)) / total * 100) + "%");
+        }).then(function() { done = before + (f.fileRef ? f.fileRef.size : 0); });
+      });
+    }, Promise.resolve()).then(saveSessionNamed, saveSessionNamed);
+  }
+  function saveSessionNamed() {
+    var s = sessionSnapshot();
+    if (!s.tabs.some(function(t) { return !t.notKept; })) { showToast("No open file to keep in a session"); return; }
+    var lost = s.tabs.filter(function(t) { return t.notKept; }).map(function(t) { return t.name; });
+    askUser({ title: "Save this session", label: "Name", placeholder: "e.g. trio variants", hint: "Keeps the " + s.tabs.length + (s.tabs.length === 1 ? " open file" : " open files") + ", each with its view, filters, sort and hidden columns. The files themselves stay where they are: text files up to 5 MB are kept in this browser, larger ones open from disk again where the browser allows." +
+      (lost.length ? " Not kept, as they are made in this page rather than read from a file: " + lost.join(", ") + "." : ""), ok: "Save" }, function(name) {
+      name = String(name || "").trim();
+      if (!name) return;
+      var all = savedSessions();
+      all[name] = s;
+      // said to be saved only once it reads back
+      if (!store.set("vw-sessions", JSON.stringify(all)) || !savedSessions()[name]) {
+        showFileError("Session " + name, "The session was not saved", "This browser did not keep it: its storage for this page is full or turned off. Delete a session you no longer need, or clear the recent files, and save again.");
+        return;
+      }
+      showToast("Session saved: " + name);
+      renderSessions();
+    });
+  }
+  function deleteSession(name) {
+    var all = savedSessions();
+    delete all[name];
+    store.set("vw-sessions", JSON.stringify(all));
+    renderSessions();
+  }
+
+  // The recent-files entry of a tab: by its id, or (when that entry was
+  // replaced by a later opening of the same file) by name and size. Either
+  // may now hold another file of that name; openSession checks what opens.
+  function sessionEntry(tab) {
+    return HistoryDB.getById(tab.id).then(function(entry) {
+      if (entry) return entry;
+      return HistoryDB.getAll().then(function(all) {
+        return all.filter(function(e) { return e.name === tab.name && e.size === tab.size; }).sort(function(a, b) { return b.date - a.date; })[0] || null;
+      });
+    }).catch(function() { return null; });
+  }
+  // Opens each tab of a session in turn (a file from disk may ask to be
+  // read again), then puts back each one's view, filters and sort
+  function openSession(s) {
+    var opened = [], missing = [], changed = [], unchecked = [], notKept = [], failedNames = [], slow = [], tabs = (s && s.tabs) || [];
+    var SLOW = {};
+    // A tab's view as the session saved it: its search, filters, sort,
+    // hidden columns, view and that view's settings
+    var applyTabState = function(f, t) {
+      var i = files.indexOf(f);
+      if (i < 0) return;
+      f.view = t.view || "table";
+      if (t.state) f._viewState = t.state;
+      if (t.sort) tabSortState[i] = t.sort;
+      if (t.hidden && t.hidden.length) hiddenCols[i] = new Set(t.hidden);
+      var st = t.settings || {};
+      if (st.view3D) f._view3D = st.view3D;
+      if (st.scatter) f._viewScatter = st.scatter;
+      if (st.align) f._align = st.align;
+      if (st.tree) f._tree = st.tree;
+    };
+    var partsOf = function(f) { return files.filter(function(g) { return g && g._partOf === f; }); };
+    // The tabs made with a file (an AnnData file's genes): given their view,
+    // or closed when they were closed before the session was saved
+    var settleParts = function(f, tab, each) {
+      partsOf(f).forEach(function(g) {
+        var saved = tabs.filter(function(t) { return t.partOf === tab.id && t.name === g.name; })[0];
+        if (!saved) { var at = files.indexOf(g); if (at >= 0) closeTab(at); }
+        else if (each) each(g, saved);
+      });
+    };
+    var closeWithParts = function(f) {
+      partsOf(f).concat(f).forEach(function(g) { var at = files.indexOf(g); if (at >= 0) closeTab(at); });
+    };
+    // Whether a tab is the file the session was saved with: its SHA-256.
+    // Until then the tab shows no data (_checking); then it is shown, or
+    // closed with the tabs made with it.
+    var check = function(f, tab) {
+      var big = f.fileRef && f.fileRef.size > 50 * 1024 * 1024;
+      if (big) { showLoadingOverlay(f.name, f.size); updateLoadingOverlay("Checking this is the file the session was saved with...", 5); }
+      return tabPrint(f, big ? function(p) { updateLoadingOverlay("Checking this is the file the session was saved with... " + Math.round(p * 100) + "%", 5 + Math.round(p * 90)); } : null).then(function(now) {
+        if (big) hideLoadingOverlay();
+        var same = samePrint(tab.print, now);
+        if (!same) { closeWithParts(f); return false; }
+        partsOf(f).concat(f).forEach(function(g) { releaseData(g); g._checking = false; });
+        if (f._noteLater) { var later = f._noteLater; f._noteLater = null; noteInHistory(f, later.text); }
+        var shown = files[activeTab];
+        if (shown === f || (shown && shown._partOf === f)) renderView();
+        return true;
+      });
+    };
+    // The tab a file from disk makes. The restore puts a hook on the File
+    // it opens; the tab is given to it as it is made (sessionHook), before
+    // it is drawn, so no other tab (a file of the same name opened
+    // meanwhile, a tab closed meanwhile) can stand for it. An error that
+    // names the file, or two minutes, end the wait; the hook stays, so a
+    // tab that comes later still meets it and is checked then (late).
+    var waitForTab = function(file, start, late) {
+      return new Promise(function(resolve) {
+        var waiting = true, failed = false;
+        var names = [file.name, file.name.replace(/\.zst$/i, "")]; // a .zst's error may name the file inside
+        var listen = function(problem, name) {
+          if (problem === null || names.indexOf(name) === -1) return;
+          failed = true;
+          end(null);
+        };
+        var stop = function() { var k = settleListeners.indexOf(listen); if (k !== -1) settleListeners.splice(k, 1); };
+        var timer = setTimeout(function() { end(SLOW); }, window.__biopeekSessionWait || 120000); // tests set a shorter wait
+        var end = function(v) {
+          if (!waiting) return;
+          waiting = false;
+          stop();
+          clearTimeout(timer);
+          resolve(v);
+        };
+        file._restore = function(f) {
+          f._checking = true;
+          holdData(f);
+          if (waiting) end(f); else late(f, failed);
+        };
+        settleListeners.push(listen);
+        start();
+      });
+    };
+    // The session's own front tab, when it is open
+    var front = function() {
+      var o = opened.filter(function(x) { return x.tab.active && files.indexOf(x.f) !== -1; })[0];
+      return o ? o.f : null;
+    };
+    var next = function(k) {
+      if (k >= tabs.length) return Promise.resolve();
+      var tab = tabs[k];
+      if (tab.partOf) {
+        // opened with its file, above: given its view; when that file was
+        // not opened, it is named there
+        var from = opened.filter(function(o) { return o.tab.id === tab.partOf; })[0];
+        var part = from && files.filter(function(g) { return g && g._partOf === from.f && g.name === tab.name; })[0];
+        if (part) opened.push({ f: part, tab: tab });
+        return next(k + 1);
+      }
+      if (tab.notKept || !tab.id) { notKept.push(tab.name); return next(k + 1); }
+      // the file as it is on disk (long.csv.zst for the tab long.csv), for messages
+      var onDisk = tab.disk || tab.name;
+      // A file that opens after the wait: checked, then shown as saved,
+      // without taking the front from the session's own front tab
+      var late = function(f) {
+        check(f, tab).then(function(same) {
+          if (!same) {
+            showToast(onDisk + " opened late, but is not the file the session was saved with (its contents differ), so it was closed.");
+            return;
+          }
+          applyTabState(f, tab);
+          opened.push({ f: f, tab: tab });
+          settleParts(f, tab, function(g, saved) { applyTabState(g, saved); opened.push({ f: g, tab: saved }); });
+          // It took the front as it opened: the session's own front tab
+          // goes there, when it is open; a tab the person chose stays
+          var shown = files[activeTab];
+          if (!shown || shown === f || shown._partOf === f) {
+            activeTab = -1;
+            switchTab(files.indexOf(front() || f));
+          }
+          showToast(onDisk + " has opened, as the session saved it.");
+        });
+      };
+      return sessionEntry(tab).then(function(entry) {
+        if (entry) onDisk = diskNameOf(entry);
+        if (!entry || (!entry.content && !entry.handle)) {
+          missing.push((entry ? diskNameOf(entry) : onDisk) + (entry && entry.companions && entry.companions.length ? " (with " + entry.companions.join(", ") + ")" : ""));
+          return null;
+        }
+        if (entry.content) {
+          // Text kept in this browser: the tab addFile makes there and then
+          var before = files.length;
+          addFile(entry.name, entry.size, entry.content, false);
+          var made = files.slice(before).filter(function(g) { return g && !g._partOf; })[0] || null;
+          if (!made) failedNames.push(onDisk);
+          return made;
+        }
+        return reopenFiles(entry).then(function(list) {
+          return waitForTab(list[0], function() { loadFiles(list); }, late);
+        }, function() { missing.push(diskNameOf(entry)); return null; }).then(function(f) {
+          if (f === SLOW) { slow.push(onDisk); return null; }
+          if (f === null && missing.indexOf(diskNameOf(entry)) === -1) failedNames.push(onDisk);
+          return f;
+        });
+      }).then(function(f) {
+        if (!f) return null;
+        return check(f, tab).then(function(same) {
+          if (!same) { (tab.print ? changed : unchecked).push(onDisk); return; }
+          opened.push({ f: f, tab: tab });
+          // A tab made with it that was closed before the session was saved
+          // stays closed
+          settleParts(f, tab, null);
+        });
+      }).then(function() {
+        return next(k + 1);
+      });
+    };
+    return next(0).then(function() {
+      var activeIdx = -1;
+      opened.forEach(function(o) {
+        var i = files.indexOf(o.f);
+        if (i < 0) return;
+        applyTabState(o.f, o.tab);
+        if (o.tab.active) activeIdx = i;
+      });
+      if (opened.length) {
+        // switchTab keeps the shown tab's state on it first; this one is new
+        var last = files.indexOf(opened[opened.length - 1].f);
+        if (last >= 0 && last === activeTab) files[last]._viewState = opened[opened.length - 1].tab.state || null;
+        activeTab = -1;
+        var first = opened.map(function(o) { return files.indexOf(o.f); }).filter(function(i) { return i !== -1; })[0];
+        switchTab(activeIdx >= 0 ? activeIdx : first !== undefined ? first : files.length - 1);
+      } else if (files.length && !files[activeTab]) { activeTab = -1; switchTab(files.length - 1); }
+      var said = [];
+      if (changed.length) said.push("Not opened, as the file of that name is not the one the session was saved with (its contents differ): " + changed.join(", ") + ".");
+      if (unchecked.length) said.push("Not opened, as the session was noted before BioPeek had read " + (unchecked.length === 1 ? "this file" : "these files") + " through, so cannot tell " + (unchecked.length === 1 ? "it is" : "they are") + " the same: " + unchecked.join(", ") + ". Open " + (unchecked.length === 1 ? "it" : "them") + " from the recent files.");
+      if (failedNames.length) said.push("Could not be opened: " + failedNames.join(", ") + ".");
+      if (slow.length) said.push("Still opening, and checked and shown as saved when " + (slow.length === 1 ? "it opens" : "they open") + ": " + slow.join(", ") + ".");
+      if (missing.length) said.push("Not kept in this browser, so choose " + (missing.length === 1 ? "it" : "them") + " again: " + missing.join(", ") + ".");
+      if (notKept.length) said.push("Made in the page, so not kept: " + notKept.join(", ") + ".");
+      if (said.length) showToast((opened.length ? "Session opened: " + opened.length + (opened.length === 1 ? " file. " : " files. ") : "") + said.join(" "));
+      else if (opened.length) showToast("Session opened: " + opened.length + (opened.length === 1 ? " file" : " files"));
+    });
+  }
+
+
+  // Saved sessions on the start screen
+  function renderSessions() {
+    var panel = document.getElementById("vw-sessions-panel");
+    if (!panel) {
+      var recent = document.getElementById("vw-recent-panel");
+      if (!recent) return;
+      panel = document.createElement("div");
+      panel.id = "vw-sessions-panel";
+      panel.className = "vw-recent-panel";
+      recent.parentNode.insertBefore(panel, recent);
+    }
+    var all = savedSessions(), names = Object.keys(all).sort(function(a, b) { return all[b].saved - all[a].saved; });
+    panel.style.display = names.length ? "" : "none";
+    panel.innerHTML = '<div class="vw-recent-header"><span>Sessions</span></div>';
+    var list = document.createElement("ul");
+    list.className = "vw-session-list";
+    names.forEach(function(name) {
+      var s = all[name], li = document.createElement("li");
+      var open = document.createElement("button");
+      open.type = "button";
+      open.className = "vw-session-open";
+      open.textContent = name;
+      open.title = s.tabs.map(function(t) { return t.name; }).join("\n");
+      open.addEventListener("click", function() { openSession(s); });
+      var about = document.createElement("span");
+      about.className = "vw-session-about";
+      about.textContent = s.tabs.length + (s.tabs.length === 1 ? " file" : " files") + ", " + new Date(s.saved).toLocaleDateString();
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "vw-session-delete";
+      del.textContent = "Delete";
+      del.setAttribute("aria-label", "Delete the session " + name);
+      del.addEventListener("click", function() { deleteSession(name); });
+      li.appendChild(open); li.appendChild(about); li.appendChild(del);
+      list.appendChild(li);
+    });
+    panel.appendChild(list);
+  }
+
+  // State kept per tab by its place: after a tab closes, the tabs after it
+  // move down one, and so does their state.
+  function shiftTabState(map, idx) {
+    var out = {};
+    Object.keys(map).forEach(function(k) {
+      var i = Number(k);
+      if (i < idx) out[i] = map[k];
+      else if (i > idx) out[i - 1] = map[k];
+    });
+    return out;
+  }
+
   function closeTab(idx) {
     dismissAllOverlays();
     var closingActive = idx === activeTab;
+    if (!closingActive && activeTab >= 0) tabSortState[activeTab] = { col: sortCol, asc: sortAsc, sortCols: sortCols.slice() };
     files.splice(idx, 1);
+    tabSortState = shiftTabState(tabSortState, idx);
+    hiddenCols = shiftTabState(hiddenCols, idx);
+    bookmarkedRows = shiftTabState(bookmarkedRows, idx);
     if (files.length === 0) {
       workspace.classList.remove("active");
       dropZone.style.display = "";
       activeTab = -1;
       store.remove("vw-last-session");
+      noteSession();
       renderRecentFiles();
-    } else {
-      if (activeTab >= files.length) activeTab = files.length - 1;
-      if (activeTab === idx) activeTab = Math.max(0, idx - 1);
-      else if (activeTab > idx) activeTab--;
+      renderSessions();
+    } else if (closingActive) {
+      // The tab before it opens, with its own filters and sort
+      activeTab = -1;
+      switchTab(Math.min(Math.max(0, idx - 1), files.length - 1));
+      return;
+    } else if (activeTab > idx) {
+      activeTab--;
     }
+    _cachedFile = null; _cachedAll = null; _filterCache = null;
     renderTabs();
-    if (activeTab >= 0 && closingActive) applyView(files[activeTab].view || "table");
     if (activeTab >= 0) { updateToolbar(); renderView(); }
   }
 
@@ -2217,7 +3172,10 @@
     if (!f) return;
     var info = FORMAT_MAP[f.parsed.format] || FORMAT_MAP.txt;
     formatChip.textContent = f.parsed.label || f.parsed.format.toUpperCase();
-    if (f.parsed._streaming && f.parsed._totalRecords) {
+    if (f._paged) {
+      var pageEnd = Math.min(f._paged.start + f.parsed.rows.length, f._paged.records);
+      countChip.textContent = "Records " + (f._paged.start + 1).toLocaleString() + "\u2013" + pageEnd.toLocaleString() + " of " + f._paged.records.toLocaleString();
+    } else if (f.parsed._streaming && f.parsed._totalRecords) {
       countChip.textContent = f.parsed.rows.length.toLocaleString() + " of " + f.parsed._totalRecords.toLocaleString() + " records";
     } else if (f.bam && f.truncated && f.bam.total !== null) {
       countChip.textContent = f.parsed.rows.length.toLocaleString() + " of " + f.bam.total.toLocaleString() + " records";
@@ -2225,7 +3183,7 @@
       countChip.textContent = f.parsed.rows.length.toLocaleString() + " records";
     }
     sizeChip.textContent = formatBytes(f.size);
-    footerParse.textContent = "parsed in " + f.parsed.parseTime + "s";
+    footerParse.textContent = f.parsed.parseTime != null ? "parsed in " + f.parsed.parseTime + "s" : "";
     // Show "Open in Browser" for coordinate-based formats
     browserBtn.style.display = "none"; // BioBrowser bridge disabled — needs more testing
     // Show motif search for formats with sequence columns
@@ -2236,6 +3194,10 @@
     document.getElementById("vw-view-tracks").style.display = hasTracks(f) ? "" : "none";
     document.getElementById("vw-view-structure").style.display = f.parsed.structure ? "" : "none";
     document.getElementById("vw-view-scatter").style.display = hasScatter(f) ? "" : "none";
+    document.getElementById("vw-view-trace").style.display = f.parsed.abif ? "" : "none";
+    document.getElementById("vw-view-align").style.display = alignmentOf(f) ? "" : "none";
+    document.getElementById("vw-view-tree").style.display = f.parsed.tree ? "" : "none";
+    document.getElementById("vw-view-compare").style.display = files.length >= 2 ? "" : "none";
 
     // Show diff button when 2+ same-format files are open
     var diffBtn = document.getElementById("vw-diff-btn");
@@ -2271,11 +3233,15 @@
           id: p.i, label: x.displayName || x.name, format: x.parsed.format, subtype: x.parsed.subtype, rows: x.parsed.rows,
           header: x.parsed.format === "sam" ? x.parsed.headerText : (x.text || x.rawPreview || "").slice(0, 500000),
           refs: b && b.head.refs, head: b && b.head, source: b && b.source, index: b && b.index, region: b && b.region,
-          note: b && b.index ? "" : b && b.region ? "Only the reads of " + b.region.label : x.truncated || x.parsed._streaming ? "Only the loaded part of the file" : ""
+          note: b && b.index ? "" : b && b.region ? "Only the reads of " + b.region.label
+            : x.bbi && x.bbi.region ? "Only " + x.bbi.region.label + (x.bbi.region.zoom ? ", in bins of " + x.bbi.region.zoom.reduction.toLocaleString() + " bases" : "")
+            : x.tabix && x.tabix.region ? "Only " + x.tabix.region.label : x.truncated || x.parsed._streaming ? "Only the loaded part of the file" : ""
         };
       }),
       active: shown.findIndex(function(p) { return p.i === activeTab; }),
-      state: trackState, cache: trackCache, bam: BamReader, toast: showToast, save: downloadBlob,
+      state: trackState, cache: trackCache, bam: BamReader, toast: showToast, save: downloadBlob, ask: askUser,
+      addTrack: function() { document.getElementById("vw-file-input").click(); },
+      reference: referenceFor(),
       showRow: function(id, row) { openAtRow(id, row); },
       showRegion: function(id, place, name) {
         showInTable(id);
@@ -2285,6 +3251,24 @@
         });
       }
     });
+  }
+
+  // The bases of a sequence from an open FASTA file, for the Tracks view's
+  // reference row and the mismatches of reads without an MD tag; null when
+  // no open FASTA file has it (names match as chr1 and 1 do).
+  function referenceFor() {
+    var fastas = files.filter(function(x) { return x.parsed.format === "fasta" && x.parsed.columns.indexOf("sequence") !== -1; });
+    if (!fastas.length) return null;
+    var find = function(seq) {
+      for (var i = 0; i < fastas.length; i++) {
+        var p = fastas[i].parsed, ids = p.rows.map(function(r) { return String(r[0]); }), own = core.sequenceMatcher(ids)(seq);
+        if (own !== null) return p.rows[ids.indexOf(own)][p.columns.indexOf("sequence")];
+      }
+      return null;
+    };
+    var cache = new Map(), ref = function(seq) { if (!cache.has(seq)) cache.set(seq, find(seq)); return cache.get(seq); };
+    ref.missing = function(seq) { return "The open FASTA " + (fastas.length === 1 ? "file has" : "files have") + " no sequence named " + seq + ", so there is no reference here."; };
+    return ref;
   }
 
   // ── 3D structures ──────────────────────────────────────────────
@@ -2300,12 +3284,556 @@
     });
   }
 
+  // ── 10x count matrices (Matrix Market) ─────────────────────────
+  // matrix.mtx(.gz), with barcodes.tsv and features.tsv when they come in
+  // the same drop: read a piece at a time, a row per cell.
+  async function smallText(file) {
+    if (!file) return null;
+    var buf = await file.arrayBuffer();
+    return isGzipped(buf) ? decompressGz(buf) : new TextDecoder().decode(buf);
+  }
+  async function openMtx(file, barcodesFile, featuresFile) {
+    showLoadingOverlay(file.name, file.size);
+    try {
+      var cells = barcodesFile ? Mtx.lines(await smallText(barcodesFile)) : null;
+      var genes = featuresFile ? Mtx.features(await smallText(featuresFile)) : null;
+      var r = Mtx.reader(Mtx.groupsOf(genes)), head = "", HEAD = 65536;
+      var take = function(text) { if (head.length < HEAD) head += text.slice(0, HEAD - head.length); r.push(text); };
+      var first = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+      if (first[0] === 0x1f && first[1] === 0x8b) {
+        var src = await openGzText(file), piece;
+        do {
+          piece = await src.next();
+          take(piece.text);
+          updateLoadingOverlay("Reading the matrix... " + Math.round(piece.frac * 100) + "%", 10 + Math.round(piece.frac * 85));
+        } while (!piece.done);
+      } else {
+        var reader = file.stream().pipeThrough(new TextDecoderStream()).getReader(), got;
+        while (!(got = await reader.read()).done) {
+          take(got.value);
+          updateLoadingOverlay("Reading the matrix... " + Math.round(r.progress() * 100) + "%", 10 + Math.round(r.progress() * 85));
+        }
+      }
+      var m = r.end(), s = Mtx.summarise(m, cells, genes);
+      var f = { name: file.name, size: file.size, text: null, fileRef: file, mtx: { top: s.top, cells: !!cells, genes: !!genes },
+        rawPreview: head + (head.length >= HEAD ? "\n…" : ""),
+        parsed: { format: "csv", label: "10x matrix", columns: s.columns, colTypes: s.colTypes, rows: s.rows, stats: s.stats, warnings: s.warnings, parseTime: "0.000" } };
+      hideLoadingOverlay();
+      openTab(f, null);
+    } catch (e) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Could not read this count matrix", String(e && e.message || e));
+      settled(e);
+    }
+  }
+
+  // ── Zstandard (.zst) ───────────────────────────────────────────
+  // Decompressed whole, then opened as the file inside (its name without
+  // .zst), as any other file is.
+  function openZstd(file) {
+    updateLoadingOverlay("Decompressing...", 30);
+    file.arrayBuffer().then(function(buf) {
+      var out = Zstd.decompress(new Uint8Array(buf), undefined, ZST_OUT_MOST);
+      var inner = new File([out], file.name.replace(/\.zst$/i, "") || "decompressed", { lastModified: file.lastModified });
+      inner._fromZst = file.name;
+      inner._from = file._from || file;
+      hideLoadingOverlay();
+      loadFiles([inner]);
+    }).catch(function(e) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Could not decompress this Zstandard file", String(e && e.message || e) + "\n\nDecompress it locally instead: unzstd " + file.name);
+      settled(e);
+    });
+  }
+
+  // ── Parquet ────────────────────────────────────────────────────
+  // parquet.js reads the footer, then whole row groups until about
+  // PQ_CELLS cells are loaded; the footer's figures cover the whole file.
+  var PQ_CELLS = 4000000;
+  function pqSource(file) {
+    return { size: file.size, read: function(at, len) { return file.slice(at, at + len).arrayBuffer().then(function(b) { return new Uint8Array(b); }); } };
+  }
+  function openParquet(file) {
+    updateLoadingOverlay("Reading the footer...", 20);
+    Parquet.open(pqSource(file)).then(function(pq) {
+      var f = { name: file.name, size: file.size, text: null, rawPreview: "", parsed: null, fileRef: file, pq: { reader: pq } };
+      var cols = Math.max(1, pq.leaves.length);
+      updateLoadingOverlay("Reading rows...", 50);
+      return setParquetRows(f, Math.max(1000, Math.floor(PQ_CELLS / cols))).then(function() { hideLoadingOverlay(); openTab(f, null); });
+    }).catch(function(e) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Could not read this Parquet file", String(e && e.message || e));
+      settled(e);
+    });
+  }
+  function setParquetRows(f, limit) {
+    var pq = f.pq.reader;
+    return Parquet.read(pq, { limit: limit }).then(function(got) {
+      var sum = Parquet.summary(pq), leafType = {};
+      pq.leaves.forEach(function(l, k) { leafType[l.name] = sum.types[k]; });
+      var types = got.leaves.map(function(l) {
+        var t = l.el.type, k = l.el.logical && l.el.logical.kind;
+        return !l.listed && (t === 1 || t === 2 || t === 4 || t === 5 || k === "DECIMAL" || k === "FLOAT16") && k !== "DATE" && k !== "TIME" && k !== "TIMESTAMP" ? "num" : "str";
+      });
+      // Numbers past 2^53 come as text; in a number column they stay text
+      var own = csvStatsOf(got.columns, types, got.rows), stats = Object.assign({}, sum.stats);
+      Object.keys(own).forEach(function(k) {
+        if (k === "Rows") { if (got.more) stats["Rows loaded"] = own[k]; }
+        else stats[k] = own[k];
+      });
+      var warnings = Object.keys(got.problems).map(function(name) {
+        return "Column " + name + " is " + got.problems[name] + (/^(a |the )/.test(got.problems[name]) ? ", which BioPeek does not show." : "-compressed, which this browser cannot decompress: its cells are left empty.");
+      });
+      f.pq.more = got.more;
+      f.truncated = got.more;
+      f.parsed = { format: "csv", label: "Parquet", columns: got.columns, colTypes: types, rows: got.rows, stats: stats, warnings: warnings, parseTime: "0.000" };
+      f.rawPreview = "Parquet schema (" + pq.rows.toLocaleString("en-US") + " rows in " + pq.groups.length.toLocaleString("en-US") + " row groups)\n\n" +
+        pq.leaves.map(function(l, k) { var n = sum.nulls[l.name]; return l.name + "\t" + sum.types[k] + (n ? "\t" + n.toLocaleString("en-US") + " empty" : "") + (l.unsupported ? "\t(not shown: " + l.unsupported + ")" : ""); }).join("\n") +
+        (Object.keys(pq.kv).length ? "\n\nKey-value metadata: " + Object.keys(pq.kv).join(", ") : "");
+    });
+  }
+  // ── Files BioLang reads (readers.js) ───────────────────────────
+  // BCF as VCF and CRAM as SAM text, which BioPeek's VCF and SAM views
+  // show as they show those files; AnnData and 10x .h5 as a cells table and
+  // a genes table; R's .rds and .RData as their tables. A BCF or CRAM is
+  // read a piece at a time (openPieces); a region of a CRAM gives at most
+  // CRAM_REGION_READS reads.
+  var CRAM_REGION_READS = 1000000;
+
+  function sharedFailed(file, what, err, hint) {
+    hideLoadingOverlay();
+    var message = String(err && err.message || err);
+    showFileError(file.name, "Could not read this " + what, message + (hint ? "\n\n" + hint : ""));
+  }
+
+  // A BCF or CRAM opens as a large compressed VCF or SAM does
+  // (loadGzStreaming): BioLang gives its text a piece at a time, the first
+  // pieces are shown, the rest are counted, and Compute Full-File Stats and
+  // Load All Records read it again from the start. Its text is never held
+  // whole unless Load All Records asks for it.
+  function openPieces(file, kind, with_, label, failed) {
+    var given = kind === "cram" ? cramFiles(file, with_) : {};
+    if (kind !== "cram") given[file.name] = file;
+    var args = { name: file.name, reference: with_ && with_.fasta ? with_.fasta.name : "" };
+    file._pieces = function() { return Readers.pieces(kind, given, args, file.size); };
+    file._piecesLabel = label;
+    file._piecesFail = failed;
+    file._piecesShared = { label: label, crai: with_ && with_.crai || null, fasta: with_ && with_.fasta || null, fai: with_ && with_.fai || null, region: null };
+    loadGzStreaming(file);
+  }
+
+  // The tab of a BCF or CRAM: its label, and what reading a region needs.
+  function piecesEntry(entry, file, whole) {
+    entry.parsed.label = file._piecesLabel;
+    if (entry.parsed.stats && entry.parsed.stats["Compressed size"]) {
+      entry.parsed.stats["File size"] = entry.parsed.stats["Compressed size"];
+      delete entry.parsed.stats["Compressed size"];
+    }
+    entry.fileRef = file;
+    entry._gz = true; // its text comes through BioLang (openGzText), never from its bytes
+    entry.size = file.size;
+    entry.shared = Object.assign({ complete: whole }, file._piecesShared);
+    if (!whole && file._piecesLabel === "CRAM" && !entry.shared.crai) {
+      showToast(file.name + " was opened without its .crai index: the first reads are shown, and a region cannot be read. Open it together with " + file.name + ".crai for regions.");
+    }
+    if (whole) { renderTabs(); updateToolbar(); renderView(); }
+  }
+
+  // All the text of a compressed file, or of a BCF or CRAM through BioLang.
+  async function allTextOf(file) {
+    if (!file._pieces) return decompressGz(await file.arrayBuffer());
+    var src = file._pieces(), out = [], piece;
+    do { piece = await src.next(); out.push(piece.text); } while (!piece.done);
+    return out.join("");
+  }
+
+  function openBcf(file) {
+    openPieces(file, "bcf", null, "BCF", function(e) {
+      sharedFailed(file, "BCF file", e, "To read it another way: bcftools view " + file.name + " > " + file.name.replace(/\.bcf$/i, "") + ".vcf");
+    });
+  }
+
+  // The files a CRAM is read with, by name: itself, its .crai and its reference.
+  function cramFiles(file, with_) {
+    var files = {}; files[file.name] = file;
+    if (with_.crai) files[file.name + ".crai"] = with_.crai;
+    if (with_.fasta) { files[with_.fasta.name] = with_.fasta; files[with_.fasta.name + ".fai"] = with_.fai; }
+    return files;
+  }
+
+  function openCram(file, with_) {
+    with_ = with_ || {};
+    openPieces(file, "cram", with_, "CRAM", function(e) {
+      var needs = /reference/i.test(String(e && e.message || e));
+      sharedFailed(file, "CRAM file", e, needs
+        ? "Open the CRAM together with the FASTA it was written against and that FASTA's .fai index (samtools faidx genome.fa makes one): select all three, or drop them at once."
+        : "To read it another way: samtools view -h -T genome.fa " + file.name + " > " + file.name.replace(/\.cram$/i, "") + ".sam");
+    });
+  }
+
+  // The reads of one region of a CRAM, through its .crai.
+  function showCramRegion(f, region) {
+    var s = f.shared;
+    showLoadingOverlay(f.name, f.size);
+    updateLoadingOverlay("Reading " + region + " with BioLang...", 30);
+    Readers.ask("cram", cramFiles(f.fileRef, s), { name: f.name, reference: s.fasta ? s.fasta.name : "", region: region, most: CRAM_REGION_READS }).then(function(res) {
+      if (!res.ok) throw new Error(res.error);
+      var parsed = parseFile(f.name, res.text);
+      validateParsed(parsed, f.name);
+      parsed.label = "CRAM";
+      f.parsed = parsed;
+      f.rawPreview = res.text.substring(0, 500000);
+      f.text = null;
+      f.truncated = true;
+      s.region = region; s.records = res.records; s.complete = res.complete; s.problem = res.problem;
+      hideLoadingOverlay();
+      redrawBam(f);
+    }).catch(function(e) {
+      hideLoadingOverlay();
+      showToast("Could not read " + region + ": " + String(e && e.message || e));
+    });
+  }
+
+  function sharedPartialCard(f) {
+    var s = f.shared, card = document.createElement("div");
+    card.className = "vw-stat-card vw-shared-card";
+    card.style.cssText = "border-color:var(--vw-amber);grid-column:1 / -1;";
+    var noun = s.label === "CRAM" ? "reads" : "records";
+    var what = s.region ? "The " + s.records.toLocaleString() + " " + noun + " of " + s.region + (s.complete ? "" : " that were read first")
+      : (f.truncated ? "The first " : "All ") + f.parsed.rows.length.toLocaleString() + " " + noun + " of the " + s.label + " file";
+    card.innerHTML = '<div class="vw-stat-label" style="color:var(--vw-amber)">' + (s.region ? "One region" : "Regions of this CRAM") + '</div>' +
+      '<div style="font-size:13px;color:var(--vw-text-dim);margin:6px 0">' + escapeHtml(what + ", read with BioLang" +
+      (s.label === "BCF" ? " (as the VCF lines bcftools view prints)" : " (as the SAM lines samtools view prints)") +
+      ": the figures and charts above cover these." + (s.label === "CRAM" ? " A region of it can be read on its own." : "")) + '</div>';
+    if (s.label === "CRAM") {
+      var row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;";
+      if (s.crai) {
+        var input = document.createElement("input");
+        input.type = "text";
+        input.className = "vw-shared-region";
+        input.placeholder = "chr1:1000000-1100000";
+        input.setAttribute("aria-label", "Region of the CRAM to read");
+        input.value = s.region || "";
+        var go = document.createElement("button");
+        go.type = "button";
+        go.className = "vw-tbtn";
+        go.textContent = "Read this region";
+        var read = function() { var r = input.value.trim().replace(/,/g, ""); if (r) showCramRegion(f, r); };
+        go.addEventListener("click", read);
+        input.addEventListener("keydown", function(e) { if (e.key === "Enter") read(); });
+        row.appendChild(input);
+        row.appendChild(go);
+      } else {
+        var hint = document.createElement("span");
+        hint.style.cssText = "font-size:12px;color:var(--vw-text-muted);";
+        hint.textContent = "No .crai index was opened with this CRAM, so only " + (f.truncated ? "the reads loaded" : "its reads in order") + " can be shown: open it together with " + f.name + ".crai (samtools index " + f.name + " makes one) to read any region of it.";
+        row.appendChild(hint);
+      }
+      card.appendChild(row);
+    }
+    return card;
+  }
+
+  // The first two dimensions of an embedding's CSV ("row,1,2,..."), by row.
+  function embeddingColumns(csv) {
+    var lines = csv.replace(/\n$/, "").split("\n").slice(1);
+    var a = [], b = [];
+    lines.forEach(function(l) { var p = l.split(","); a.push(Number(p[1])); b.push(Number(p[2])); });
+    return [a, b];
+  }
+
+  // AnnData and 10x .h5, as the .mtx view shows a count matrix: a row per
+  // cell with its counts (total, genes detected, mitochondrial and
+  // ribosomal shares), and for AnnData obs's columns and the first two
+  // dimensions of each embedding beside; and a second tab, a row per gene.
+  // A matrix with values below zero is scaled, not counts: then the cells
+  // tab has obs and the embeddings, and no counts.
+  function openCells(file, tenx) {
+    updateLoadingOverlay("Reading " + (tenx ? "the 10x matrix" : "the AnnData file") + " with BioLang...", 30);
+    var given = {}; given[file.name] = file;
+    Readers.ask("cells", given, { name: file.name, tenx: tenx }).then(function(out) {
+      var counts = !out.cellTotal.some(function(v) { return v < 0; });
+      var obs = parseFile("obs.csv", out.obs), vars = parseFile("var.csv", out.var);
+      var barcodes = obs.rows.map(function(r) { return String(r[0]); });
+      var columns, colTypes, rows, stats, warnings = [], top = [];
+      if (counts) {
+        var m = { rows: out.genes, cols: out.cells, entries: out.nnz, cellSum: out.cellTotal, cellGenes: out.cellGenes, geneSum: out.geneTotal, geneCells: out.geneCells,
+          problems: [], groupSums: out.cellMt || out.cellRibo ? { mt: out.cellMt || new Array(out.cells).fill(0), ribo: out.cellRibo || new Array(out.cells).fill(0) } : null };
+        var s = Mtx.summarise(m, barcodes.length === out.cells ? barcodes : null, out.geneList.length === out.genes ? out.geneList : null);
+        columns = s.columns.slice(); colTypes = s.colTypes.slice(); rows = s.rows; stats = s.stats; top = s.top;
+        warnings = s.warnings.filter(function(w) { return !/^Open (barcodes|features)/.test(w); });
+      } else {
+        columns = [obs.columns[0]]; colTypes = ["str"]; rows = barcodes.map(function(b) { return [b]; });
+        stats = { "Cells": out.cells.toLocaleString("en-US"), "Genes": out.genes.toLocaleString("en-US") };
+        warnings.push("The matrix (X) holds values below zero: it is scaled, not counts, so the counts per cell and per gene are not given.");
+      }
+      stats["Matrix (X)"] = out.matrix === "SparseMatrix" ? "Sparse" : "Dense";
+      if (obs.rows.length === out.cells) {
+        obs.columns.forEach(function(c, k) {
+          if (k === 0 || columns.indexOf(c) !== -1) return;
+          columns.push(c); colTypes.push(obs.colTypes[k]);
+          rows.forEach(function(r, i) { r.push(obs.rows[i][k]); });
+        });
+      } else if (!tenx) warnings.push("obs has " + obs.rows.length.toLocaleString() + " rows for " + out.cells.toLocaleString() + " cells, so its columns are not added.");
+      var drawn = [];
+      out.embeddings.forEach(function(e) {
+        var d = embeddingColumns(e.csv);
+        if (d[0].length !== out.cells) return;
+        var name = e.name.replace(/^X_/, "");
+        columns.push(name + "_1", name + "_2"); colTypes.push("num", "num");
+        rows.forEach(function(r, i) { r.push(d[0][i], d[1][i]); });
+        drawn.push(name);
+      });
+      var label = tenx ? "10x matrix" : "AnnData";
+      var cellsTab = { name: file.name, size: file.size, text: null, fileRef: file, mtx: { top: top, cells: true, genes: true },
+        rawPreview: "Read with BioLang (" + (tenx ? "read_10x_h5" : "read_h5ad") + "): " + out.cells.toLocaleString("en-US") + " cells \u00d7 " + out.genes.toLocaleString("en-US") + " genes, " + stats["Matrix (X)"].toLowerCase() + "\n\nobs:\n" + out.obs.slice(0, 20000) + "\n\nvar:\n" + out.var.slice(0, 20000),
+        parsed: { format: "csv", label: label, columns: columns, colTypes: colTypes, rows: rows, stats: stats, warnings: warnings, parseTime: "0.000" },
+        shared: { label: label, complete: true } };
+      // Genes: var, and scanpy's per-gene counts
+      var gCols = vars.columns.slice(), gTypes = vars.colTypes.slice(), gRows = vars.rows;
+      if (counts && gRows.length === out.genes) {
+        gCols.push("n_cells_by_counts", "mean_counts", "pct_dropout_by_counts", "total_counts"); gTypes.push("num", "num", "num", "num");
+        gRows.forEach(function(r, k) {
+          var tot = out.geneTotal[k], n = out.geneCells[k];
+          r.push(n, Math.round(tot / out.cells * 1e6) / 1e6, Math.round((1 - n / out.cells) * 100 * 1e4) / 1e4, tot);
+        });
+      }
+      var genesTab = { name: file.name + " genes", size: out.var.length, text: null, fileRef: null,
+        rawPreview: out.var.slice(0, 500000),
+        parsed: { format: "csv", label: label + " genes", columns: gCols, colTypes: gTypes, rows: gRows, stats: { "Genes": out.genes.toLocaleString("en-US") }, warnings: [], parseTime: "0.000" },
+        shared: { label: label, complete: true }, _partOf: cellsTab };
+      hideLoadingOverlay();
+      openTab(cellsTab, null);
+      openTab(genesTab, null);
+      switchTab(files.indexOf(cellsTab));
+      showToast(file.name + ": " + out.cells.toLocaleString() + " cells and " + out.genes.toLocaleString() + " genes, in two tabs" + (drawn.length ? "; Scatter draws " + drawn.join(", ") : ""));
+    }).catch(function(e) {
+      sharedFailed(file, tenx ? "10x Genomics .h5 file" : "AnnData file", e, tenx ? "BioPeek reads Cell Ranger's filtered_feature_bc_matrix.h5 and raw_feature_bc_matrix.h5." : "");
+    });
+  }
+
+  function files_last() { return files[files.length - 1]; }
+
+  function openRFile(file, rdata) {
+    updateLoadingOverlay("Reading the R file with BioLang...", 30);
+    var given = {}; given[file.name] = file;
+    Readers.ask("r", given, { name: file.name, rdata: rdata }).then(function(out) {
+      hideLoadingOverlay();
+      var tables = out.objects.filter(function(o) { return o.csv; }), others = out.objects.filter(function(o) { return !o.csv; });
+      tables.forEach(function(o) {
+        addingFrom = file._from || file;
+        try { addFile(file.name + (o.name ? " " + o.name : "") + ".csv", o.csv.length, o.csv, false, null); } finally { addingFrom = null; }
+        var f = files_last();
+        f.parsed.label = "R " + (rdata ? ".RData" : ".rds");
+        f.shared = { label: f.parsed.label, from: file.name, complete: true };
+      });
+      if (tables.length) { renderTabs(); updateToolbar(); renderView(); }
+      if (others.length) {
+        var text = others.map(function(o) { return (o.name ? o.name + " (" + o.kind + ")" : o.kind) + ":\n" + o.text; }).join("\n\n") + "\n";
+        if (!tables.length) {
+          addingFrom = file._from || file;
+          try { addFile(file.name + ".txt", text.length, text, false, null); } finally { addingFrom = null; }
+        }
+        else showToast(others.length + " other object" + (others.length === 1 ? "" : "s") + " in " + file.name + ": " + others.map(function(o) { return o.name; }).join(", ") + " (not tables)");
+      }
+    }).catch(function(e) {
+      sharedFailed(file, "R file", e, "BioPeek reads data frames, matrices, vectors and lists that R saved. For a Bioconductor object, save its parts: saveRDS(as.data.frame(assay(se)), \"counts.rds\").");
+    });
+  }
+
+  function openShared(kind, file, with_) {
+    if (!file.size || file.size <= 1024 * 1024) showLoadingOverlay(file.name, file.size);
+    if (kind === "bcf") openBcf(file);
+    else if (kind === "cram") openCram(file, with_);
+    else if (kind === "h5ad" || kind === "h5") openCells(file, kind === "h5");
+    else openRFile(file, kind === "rdata");
+  }
+
+  function parquetPartialCard(f) {
+    var pq = f.pq.reader, card = document.createElement("div"), msg = document.createElement("div"), label = document.createElement("div");
+    card.className = "vw-stat-card";
+    card.style.cssText = "border-color:var(--vw-amber);grid-column:1 / -1;";
+    label.className = "vw-stat-label";
+    label.style.color = "var(--vw-amber)";
+    label.textContent = "Partly loaded";
+    msg.style.cssText = "font-size:13px;color:var(--vw-text-dim);margin:6px 0";
+    msg.textContent = "The first " + f.parsed.rows.length.toLocaleString() + " of " + pq.rows.toLocaleString() + " rows are loaded. The figures marked whole file come from the file's footer; the rest cover the rows loaded.";
+    card.appendChild(label);
+    card.appendChild(msg);
+    if (pq.rows <= 3000000) {
+      var b = barButton("Load all " + pq.rows.toLocaleString() + " rows", "Read every row group into the table", function() {
+        showLoadingOverlay(f.name, f.size);
+        updateLoadingOverlay("Reading every row group...", 40);
+        setParquetRows(f, Infinity).then(function() { hideLoadingOverlay(); redrawBam(f); }, function(e) {
+          hideLoadingOverlay();
+          showFileError(f.name, "Could not read the rest of this file", String(e && e.message || e));
+        });
+      });
+      card.appendChild(b);
+    }
+    return card;
+  }
+
+  // ── Excel workbooks (.xlsx) ────────────────────────────────────
+  // A sheet opens as a table (xlsx.js reads the workbook in the page); a
+  // workbook of several sheets has a list above the table to change sheet.
+  function isXlsxName(name) { return /\.(xlsx|xlsm)$/i.test(name); }
+  function openXlsx(file) {
+    file.arrayBuffer().then(function(buffer) { return Xlsx.open(buffer); }).then(function(book) {
+      var f = { name: file.name, size: file.size, text: null, rawPreview: "", parsed: null, fileRef: file, xlsx: { book: book, sheet: 0 } };
+      // The first sheet that is shown in Excel and has cells
+      var tryAt = function(k) {
+        if (k >= book.sheets.length) return setXlsxSheet(f, 0);
+        if (book.sheets[k].hidden) return tryAt(k + 1);
+        return book.sheet(k).then(function(rows) { return rows.some(function(r) { return r && r.length; }) ? setXlsxSheet(f, k, rows) : tryAt(k + 1); });
+      };
+      return tryAt(0).then(function() { hideLoadingOverlay(); openTab(f, null); });
+    }).catch(function(e) {
+      hideLoadingOverlay();
+      showFileError(file.name, "Could not read this workbook", String(e && e.message || e) + "\n\nBioPeek reads Excel workbooks saved as .xlsx. An older .xls file: save it as .xlsx or CSV first.");
+      settled(e);
+    });
+  }
+  // rows: the sheet's cells, when already read
+  function setXlsxSheet(f, k, rows) {
+    var book = f.xlsx.book;
+    return (rows ? Promise.resolve(rows) : book.sheet(k)).then(function(cells) {
+      var t = Xlsx.table(cells), n = Math.min(t.rows.length, 100), asText = 0;
+      // A column is of numbers when most of its first 100 values are, also
+      // numbers saved as text (as CSV columns are read)
+      var numberLike = function(v) { return typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v))); };
+      var types = t.columns.map(function(_, ci) {
+        var nums = 0, seen = 0;
+        for (var ri = 0; ri < n; ri++) { var v = t.rows[ri][ci]; if (v === "") continue; seen++; if (numberLike(v)) nums++; }
+        return seen && nums > seen * 0.7 ? "num" : "str";
+      });
+      // Numbers in a number column, text in a text column
+      types.forEach(function(ty, ci) {
+        var converted = false;
+        t.rows.forEach(function(r) {
+          var v = r[ci];
+          if (ty === "num" && typeof v === "string" && numberLike(v)) { r[ci] = Number(v); converted = true; }
+          else if (ty === "str" && typeof v === "number") r[ci] = String(v);
+        });
+        if (converted) asText++;
+      });
+      var stats = csvStatsOf(t.columns, types, t.rows);
+      stats = Object.assign({ "Sheet": book.sheets[k].name + " (" + (k + 1) + " of " + book.sheets.length + ")" }, stats);
+      if (t.headerRow) stats["Column names from row"] = t.headerRow;
+      if (asText) stats["Columns of numbers saved as text"] = asText + " (read as numbers)";
+      if (book.date1904) stats["Date system"] = "1904";
+      var warnings = t.headerRow === null && t.rows.length ? ["The sheet's first row holds values, not column names, so the columns are named by their letters."] : [];
+      f.xlsx.sheet = k;
+      f.parsed = { format: "csv", label: "XLSX", columns: t.columns, colTypes: types, rows: t.rows, stats: stats, warnings: warnings, parseTime: "0.000" };
+      f.rawPreview = t.columns.join("\t") + "\n" + t.rows.slice(0, 200).map(function(r) { return r.join("\t"); }).join("\n");
+    });
+  }
+  function xlsxBanner(f) {
+    var book = f.xlsx.book;
+    if (book.sheets.length < 2) return null;
+    var bar = document.createElement("div"), label = document.createElement("label"), pick = document.createElement("select");
+    bar.className = "vw-bam-bar";
+    label.textContent = "Sheet ";
+    pick.className = "vw-xlsx-sheet";
+    pick.setAttribute("aria-label", "Sheet of the workbook");
+    book.sheets.forEach(function(s, k) { var o = document.createElement("option"); o.value = k; o.textContent = s.name + (s.hidden ? " (hidden)" : ""); pick.appendChild(o); });
+    pick.value = f.xlsx.sheet;
+    pick.addEventListener("change", function() {
+      setXlsxSheet(f, Number(pick.value)).then(function() {
+        // Another table in the same tab: as when a BAM region is read
+        redrawBam(f);
+        var again = document.querySelector(".vw-xlsx-sheet");
+        if (again) again.focus();
+      }, function(err) {
+        pick.value = f.xlsx.sheet;
+        showFileError(f.name, "Could not read this sheet", String(err && err.message || err));
+      });
+    });
+    label.appendChild(pick);
+    bar.appendChild(label);
+    var note = document.createElement("span");
+    note.textContent = "This workbook has " + book.sheets.length + " sheets.";
+    bar.appendChild(note);
+    return bar;
+  }
+
+  // ── Sanger traces ──────────────────────────────────────────────
+  // An ABIF file opens as a table of its base calls (position, base,
+  // quality, peak) and a Trace view of its chromatogram. It is binary, so
+  // the recent files keep a way back to it on disk, not its content.
+  function openAbif(file) {
+    file.arrayBuffer().then(function(buffer) {
+      var r;
+      try { r = Abif.read(buffer); } catch (e) {
+        hideLoadingOverlay();
+        showFileError(file.name, "Not a readable trace file", e.message + "\n\nBioPeek reads Applied Biosystems ABIF files (.ab1, .abi, .fsa).");
+        settled(e);
+        return;
+      }
+      var rows = r.fragment ? [] : r.sequence.split("").map(function(ch, i) { return [i + 1, ch, r.qualities[i], r.peaks[i] !== undefined ? r.peaks[i] : ""]; });
+      var stats = Abif.stats(r);
+      r.details.forEach(function(d) { stats[d[0]] = d[1]; });
+      var parsed = {
+        format: "abi", columns: ["position", "base", "quality", "peak"], colTypes: ["num", "str", "num", "num"], rows: rows,
+        stats: stats, abif: r, warnings: r.fragment ? ["A fragment analysis file: no base calls, so its table is empty. The Trace view shows its dye channels."] : []
+      };
+      var f = { name: file.name, size: file.size, text: null, rawPreview: abifSummary(file.name, r), parsed: parsed, fileRef: file };
+      hideLoadingOverlay();
+      openTab(f, null);
+      applyView("trace");
+      renderView();
+    }, function(e) { hideLoadingOverlay(); showFileError(file.name, "Could not read the file", String(e && e.message || e)); settled(e); });
+  }
+
+  // The Raw view of a trace file: its details, then the read as FASTQ
+  function abifSummary(name, r) {
+    var lines = r.details.map(function(d) { return d[0] + ": " + d[1]; });
+    lines.push("Channels: " + r.channels.map(function(c) { return c.name; }).join(", ") + " (" + (r.channels[0] ? r.channels[0].data.length : 0) + " points)");
+    if (!r.fragment) lines.push("Trimmed (Mott, as Biopython's abi-trim): bases " + (r.trim[0] + 1) + "\u2013" + r.trim[1], "", Abif.fastq(r, name.replace(/\.[^.]+$/, ""), false));
+    return lines.join("\n");
+  }
+
+  function renderTraceView(f) {
+    var r = f.parsed.abif, short = (f.displayName || f.name).replace(/\.[^.]+$/, "");
+    liveView = Trace.mount(contentEl, {
+      read: r, name: f.displayName || f.name, state: (f._trace = f._trace || {}), save: downloadBlob,
+      fastq: function(trimmed) { return Abif.fastq(r, short, trimmed); }
+    });
+  }
+
+  // ── Alignments ─────────────────────────────────────────────────
+  // A Clustal or Stockholm file, or a FASTA file whose sequences are aligned
+  // (two or more of one length, with gaps). Its alignment is made once.
+  function alignmentOf(f) {
+    var p = f.parsed;
+    if (p.msa) return p.msa;
+    if (p.format !== "fasta" || p._msaChecked) return p._msa || null;
+    p._msaChecked = true;
+    var s = p.columns.indexOf("sequence");
+    if (s === -1 || p.rows.length < 2 || p.rows.length > 100000) return null;
+    var seqs = p.rows.map(function(r) { return r[s]; });
+    if (!Msa.looksAligned(seqs)) return null;
+    p._msa = Msa.fromFasta(p.rows.map(function(r) { return String(r[0]); }), seqs);
+    return p._msa;
+  }
+  function renderAlignView(f) {
+    var a = alignmentOf(f);
+    if (f.truncated || f.parsed._streaming) {
+      var note = document.createElement("div");
+      note.className = "vw-msa-note";
+      note.textContent = "Only the loaded part of the file is drawn.";
+      contentEl.appendChild(note);
+    }
+    liveView = Msa.mount(contentEl, { msa: a, name: f.displayName || f.name, state: (f._align = f._align || {}), save: downloadBlob });
+  }
+
   // ── Scatter plot ───────────────────────────────────────────────
   // scatter.js draws two number columns of a CSV or TSV. The points selected
   // there are kept with the tab (f.picked) and narrow its table.
   function hasScatter(f) {
     var p = f.parsed;
-    if (p.format !== "csv" && p.format !== "tsv") return false;
+    if (p.format !== "csv" && p.format !== "tsv" && p.format !== "paf" && p.format !== "blast") return false;
     if (p._plots === undefined) p._plots = Scatter.numberColumns(p.columns, p.rows).length >= 2;
     return p._plots;
   }
@@ -2332,9 +3860,12 @@
   function pickedBanner(f) {
     var bar = document.createElement("div"), text = document.createElement("span");
     bar.className = "vw-bam-bar vw-picked-bar";
-    text.textContent = "Showing the " + f.picked.count.toLocaleString() + (f.picked.count === 1 ? " row" : " rows") + " selected in the scatter plot.";
+    var chart = f.picked.from === "chart", rows = f.picked.count.toLocaleString() + (f.picked.count === 1 ? " row" : " rows");
+    text.textContent = chart ? "Showing the " + rows + " in " + f.picked.label + (f.truncated ? ", of the records loaded." : ".")
+      : "Showing the " + rows + " selected in the scatter plot.";
     bar.appendChild(text);
-    [["Back to the plot", function() { applyView("scatter"); }], ["Show every row", function() { f.picked = null; currentPage = 0; }]].forEach(function(b) {
+    [chart ? ["Back to the stats", function() { applyView("stats"); }] : ["Back to the plot", function() { applyView("scatter"); }],
+      ["Show every row", function() { f.picked = null; currentPage = 0; }]].forEach(function(b) {
       var button = document.createElement("button");
       button.type = "button";
       button.className = "vw-tbtn";
@@ -2367,7 +3898,7 @@
   function applyView(v) {
     currentView = v;
     document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { b.classList.toggle("active", b.getAttribute("data-view") === v); });
-    searchInput.style.display = ["console", "tracks", "structure", "scatter"].indexOf(v) !== -1 ? "none" : "";
+    searchInput.style.display = ["console", "tracks", "structure", "scatter", "trace", "compare", "align", "tree"].indexOf(v) !== -1 ? "none" : "";
   }
   function syncModeButtons() {
     var tb = document.getElementById("vw-transpose-btn");
@@ -2377,12 +3908,25 @@
   }
   function renderView() {
     syncModeButtons();
+    noteSession();
     if (diffMode) {
       diffMode = false;
       var db = document.getElementById("vw-diff-btn");
       if (db) { db.classList.remove("vw-view-active"); db.setAttribute("aria-pressed", "false"); }
     }
     if (liveView) { liveView.destroy(); liveView = null; }
+    // A tab a session opened, while its file is checked: no data yet
+    var checking = files[activeTab];
+    if (checking && checking._checking) {
+      contentEl.innerHTML = "";
+      var wait = document.createElement("div");
+      wait.className = "vw-checking";
+      wait.setAttribute("role", "status");
+      wait.style.cssText = "padding:48px 24px;text-align:center;color:var(--vw-text-dim);";
+      wait.textContent = "Checking " + checking.name + " is the file the session was saved with...";
+      contentEl.appendChild(wait);
+      return;
+    }
     contentEl.innerHTML = "";
     selectedRows.clear();
     var f = files[activeTab];
@@ -2462,8 +4006,15 @@
       var bamBar = bamBanner(f);
       if (bamBar) contentEl.appendChild(bamBar);
     }
+    if (f.tabix) {
+      var tabixBar = tabixBanner(f);
+      if (tabixBar) contentEl.appendChild(tabixBar);
+    }
+    if (f.bbi && (currentView === "table" || currentView === "tracks")) contentEl.appendChild(bbiBanner(f));
+    if (f.xlsx && currentView === "table") { var sheetBar = xlsxBanner(f); if (sheetBar) contentEl.appendChild(sheetBar); }
 
     if (pickedOf(f) && currentView === "table") contentEl.appendChild(pickedBanner(f));
+    if (f.parsed.format === "vcf" && currentView === "table") contentEl.appendChild(vcfQuickBar(f));
 
     if (f._paged) {
       contentEl.appendChild(pagedBanner(f));
@@ -2524,9 +4075,10 @@
         if (entry._gz) {
           // All of it, as asked: decompressed whole, then parsed
           if (entry._scan && entry._scan.cancel) { entry._scan.state = "stopped"; entry._scan.cancel(); }
-          entry.fileRef.arrayBuffer().then(decompressGz).then(function(text) {
+          allTextOf(entry.fileRef).then(function(text) {
             if (activeTab !== idx) { hideLoadingOverlay(); return; }
             var fullParsed = parseFile(entry.name, text);
+            if (entry.fileRef._pieces) fullParsed.label = entry.fileRef._piecesLabel;
             validateParsed(fullParsed, entry.name);
             entry.parsed = fullParsed;
             entry.truncated = false;
@@ -2546,15 +4098,24 @@
         }
         if (entry.size > loadWholeLimit()) { hideLoadingOverlay(); startPagedView(entry); return; }
         var reader = new FileReader();
-        reader.onerror = function() {
+        // A read that fails or stops keeps the preview, and the button
+        // stays to try again
+        reader.onerror = reader.onabort = function() {
           hideLoadingOverlay();
-          showToast("Could not read the whole file: " + (reader.error && reader.error.message || "the browser refused"));
+          showToast("Could not read the whole file: " + (reader.error && reader.error.message || "the read stopped") + ". The preview is still shown.");
         };
         reader.onload = function() {
           if (activeTab !== idx) { hideLoadingOverlay(); return; }
           updateLoadingOverlay("Parsing " + Math.round(reader.result.length / 1024 / 1024) + " MB...", 50);
           setTimeout(function() {
-            var fullParsed = parseFile(entry.name, reader.result);
+            var fullParsed;
+            try {
+              fullParsed = parseFile(entry.name, reader.result);
+            } catch (e) {
+              hideLoadingOverlay();
+              showToast("Could not read the whole file: " + (e && e.message || e) + ". The preview is still shown.");
+              return;
+            }
             validateParsed(fullParsed, entry.name);
             entry.parsed = fullParsed;
             entry.truncated = false;
@@ -2624,6 +4185,19 @@
         case "tracks": renderTracksView(f); break;
         case "structure": renderStructureView(f); break;
         case "scatter": renderScatterView(f); break;
+        case "trace": renderTraceView(f); break;
+        case "tree":
+          if (f.parsed.tree) liveView = Tree.mount(contentEl, { tree: f.parsed.tree, name: f.displayName || f.name, state: (f._tree = f._tree || {}), save: downloadBlob, showRow: function(row) { openAtRow(activeTab, row); } });
+          else { applyView("table"); renderTableView(f); }
+          break;
+        case "align":
+          if (alignmentOf(f)) renderAlignView(f);
+          else { applyView("table"); renderTableView(f); }
+          break;
+        case "compare":
+          if (files.length >= 2) renderCompareView(f);
+          else { applyView("table"); renderTableView(f); }
+          break;
       }
     }
     updateFooter(f);
@@ -3144,7 +4718,8 @@
       if (isSorted) th.classList.add("sorted");
       if (hasFilter) th.style.borderBottom = "2px solid var(--vw-green)";
       if (f.parsed.colTypes[ci] === "num") th.classList.add("num-col");
-      th.title = "Click: sort | ▼ icon: filter | Double-click: column details";
+      var meaning = columnMeaning(f, col);
+      th.title = (meaning ? meaning + "\n\n" : "") + "Click: sort | \u25bc icon: filter";
       // A VCF's site fields end at INFO; FORMAT and the samples are per sample.
       if (vcfSampleStart(f) === ci) th.classList.add("vw-sample-start");
       if (f.parsed.format === "vcf" && ci >= 8 && ci < (f.parsed.vcfColumns || 8)) {
@@ -3495,11 +5070,14 @@
           }
         } else if (colType === "num") {
           td.className = "num-cell";
-          // Feature 11: numeric formatting toggle
-          if (formatNumbers && typeof val === "number") {
-            td.textContent = val.toLocaleString();
+          // Numbers with separators (1,234), or as in the file with the
+          // toggle off; every digit either way. The cell keeps the value
+          // itself for rules that compare it.
+          if (typeof val === "number") {
+            td.textContent = formatNumbers ? val.toLocaleString(undefined, { maximumFractionDigits: 20 }) : String(val);
+            td.dataset.value = String(val);
           } else {
-            td.textContent = typeof val === "number" ? val.toLocaleString() : val;
+            td.textContent = val;
           }
         } else if (colName === "strand" || colName === "Strand") {
           // Strand direction indicator for BED/GFF
@@ -3781,9 +5359,9 @@
         if (prevCell) { navigator.clipboard.writeText(prevCell.textContent); showToast("Copied: " + prevCell.textContent.substring(0, 40)); }
       }
       else if (e.key === "Escape") { closeDetailPanel(); if (prevCell) { prevCell.style.outline = ""; prevCell.style.background = ""; prevCell = null; } }
-      else if (e.key === "g" && !e.ctrlKey) { e.preventDefault(); highlightCell(0, selectedColIdx); }
-      else if (e.key === "G") { e.preventDefault(); var trs = tbody.querySelectorAll("tr:not(.vw-group-row)"); highlightCell(trs.length - 1, selectedColIdx); }
-      else if (e.key === "g" && e.ctrlKey) { e.preventDefault(); showGotoRow(pageRows, selectRow); }
+      else if (e.key === "g" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); highlightCell(0, selectedColIdx); }
+      else if (e.key === "G" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); var trs = tbody.querySelectorAll("tr:not(.vw-group-row)"); highlightCell(trs.length - 1, selectedColIdx); }
+      // Ctrl+G is the page's own (below), for every row, not only this page's
       else if (e.key === "/") { e.preventDefault(); searchInput.focus(); }
       // Ctrl+Z for undo
       else if (e.key === "z" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); popUndo(); }
@@ -3800,6 +5378,419 @@
     return el;
   }
 
+  // Ramachandran plot: phi across, psi up, each from -180 to 180 degrees;
+  // glycine and proline apart, as their regions differ. Click a point for
+  // its residue's row.
+  function svgRamachandran(points, info) {
+    var w = Math.min(chartWidth(420), 420), pad = { top: 10, right: 12, bottom: 36, left: 44 }, side = w - pad.left - pad.right, h = side + pad.top + pad.bottom;
+    var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, role: "img", "aria-label": "Ramachandran plot of " + points.length + " amino acids" });
+    var X = function(phi) { return pad.left + (phi + 180) / 360 * side; }, Y = function(psi) { return pad.top + (180 - psi) / 360 * side; };
+    svg.appendChild(svgEl("rect", { x: pad.left, y: pad.top, width: side, height: side, fill: "none", stroke: "var(--vw-border)" }));
+    [-180, -90, 0, 90, 180].forEach(function(v) {
+      if (v > -180 && v < 180) {
+        svg.appendChild(svgEl("line", { x1: X(v), x2: X(v), y1: pad.top, y2: pad.top + side, stroke: "var(--vw-border)", "stroke-dasharray": v ? "2,3" : "" }));
+        svg.appendChild(svgEl("line", { x1: pad.left, x2: pad.left + side, y1: Y(v), y2: Y(v), stroke: "var(--vw-border)", "stroke-dasharray": v ? "2,3" : "" }));
+      }
+      var tx = svgEl("text", { x: X(v), y: pad.top + side + 13, "text-anchor": "middle", "font-size": 9, style: "fill: var(--vw-text-dim)", "font-family": "var(--vw-mono)" });
+      tx.textContent = v;
+      svg.appendChild(tx);
+      var ty = svgEl("text", { x: pad.left - 5, y: Y(v) + 3, "text-anchor": "end", "font-size": 9, style: "fill: var(--vw-text-dim)", "font-family": "var(--vw-mono)" });
+      ty.textContent = v;
+      svg.appendChild(ty);
+    });
+    var lx = svgEl("text", { x: pad.left + side / 2, y: h - 6, "text-anchor": "middle", "font-size": 11, style: "fill: var(--vw-text-dim)" });
+    lx.textContent = "\u03c6 (degrees)";
+    svg.appendChild(lx);
+    var ly = svgEl("text", { x: 11, y: pad.top + side / 2, "text-anchor": "middle", "font-size": 11, style: "fill: var(--vw-text-dim)", transform: "rotate(-90 11 " + (pad.top + side / 2) + ")" });
+    ly.textContent = "\u03c8 (degrees)";
+    svg.appendChild(ly);
+    var KIND = [["Other amino acids", "#0072b2"], ["Glycine", "#e69f00"], ["Proline", "#009e73"]];
+    var big = points.length > 3000, r = big ? 1.3 : 2.2;
+    points.forEach(function(p) {
+      var res = info.residues[p.i], k = res.name === "GLY" ? 1 : res.name === "PRO" ? 2 : 0;
+      var c = svgEl("circle", { cx: X(p.phi).toFixed(1), cy: Y(p.psi).toFixed(1), r: r, fill: KIND[k][1], "fill-opacity": big ? 0.6 : 0.85, "data-row": p.i, style: "cursor:pointer" });
+      if (!big) c.innerHTML = "<title>" + escapeHtml(res.name + " " + res.num + (res.ins || "") + (res.chain ? " " + res.chain : "") + ": \u03c6 " + p.phi.toFixed(1) + ", \u03c8 " + p.psi.toFixed(1)) + "</title>";
+      svg.appendChild(c);
+    });
+    // The key, at the top left of the plot
+    KIND.forEach(function(kd, i) {
+      svg.appendChild(svgEl("circle", { cx: pad.left + 10, cy: pad.top + 10 + i * 13, r: 3.5, fill: kd[1] }));
+      var t = svgEl("text", { x: pad.left + 18, y: pad.top + 13 + i * 13, "font-size": 10, style: "fill: var(--vw-text)" });
+      t.textContent = kd[0];
+      svg.appendChild(t);
+    });
+    svg.addEventListener("click", function(e) { var row = e.target.getAttribute && e.target.getAttribute("data-row"); if (row !== null && row !== undefined && row !== "") openAtRow(activeTab, Number(row)); });
+    return svg;
+  }
+
+  // Contact map: a dot where two residues' alpha carbons (C1' for
+  // nucleotides) are within 8 Å; lines between chains. Drawn on a canvas,
+  // a pixel per residue up to 600 of them, then a pixel per few.
+  function svgContactMap(con, info) {
+    var n = con.order.length, size = Math.min(n, 600), scale = size / n;
+    var canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    var g = canvas.getContext("2d"), img = g.createImageData(size, size), d = img.data;
+    var dot = function(a, b) { var x = Math.floor(a * scale), y = Math.floor(b * scale), k = 4 * (y * size + x); d[k] = 124; d[k + 1] = 58; d[k + 2] = 237; d[k + 3] = 255; };
+    for (var i = 0; i < n; i++) dot(i, i);
+    for (var p = 0; p < con.pairs.length; p += 2) { dot(con.pairs[p], con.pairs[p + 1]); dot(con.pairs[p + 1], con.pairs[p]); }
+    g.putImageData(img, 0, 0);
+    var w = Math.min(chartWidth(420), 420), pad = { top: 10, right: 12, bottom: 22, left: 30 }, side = w - pad.left - pad.right, h = side + pad.top + pad.bottom;
+    var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, role: "img", "aria-label": "Contact map of " + n + " residues" });
+    var im = svgEl("image", { x: pad.left, y: pad.top, width: side, height: side, href: canvas.toDataURL("image/png"), preserveAspectRatio: "none", style: "image-rendering: pixelated" });
+    svg.appendChild(svgEl("rect", { x: pad.left, y: pad.top, width: side, height: side, fill: "none", stroke: "var(--vw-border)" }));
+    svg.appendChild(im);
+    // Chains: a line where one ends, and its name where there is room
+    var starts = [];
+    con.order.forEach(function(ri, k) { var c = info.residues[ri].chain; if (!starts.length || starts[starts.length - 1].c !== c) starts.push({ c: c, k: k }); });
+    starts.forEach(function(s, j) {
+      var y0 = pad.top + s.k / n * side, y1 = pad.top + (j + 1 < starts.length ? starts[j + 1].k : n) / n * side;
+      if (j > 0) {
+        svg.appendChild(svgEl("line", { x1: pad.left, x2: pad.left + side, y1: y0, y2: y0, stroke: "var(--vw-text-dim)", "stroke-width": 0.5 }));
+        svg.appendChild(svgEl("line", { x1: pad.left - pad.top + y0, x2: pad.left - pad.top + y0, y1: pad.top, y2: pad.top + side, stroke: "var(--vw-text-dim)", "stroke-width": 0.5 }));
+      }
+      if (y1 - y0 >= 11) {
+        var t = svgEl("text", { x: pad.left - 4, y: (y0 + y1) / 2 + 3, "text-anchor": "end", "font-size": 9, style: "fill: var(--vw-text-dim)", "font-family": "var(--vw-mono)" });
+        t.textContent = s.c || "\u2013";
+        svg.appendChild(t);
+      }
+    });
+    var lab = svgEl("text", { x: pad.left + side / 2, y: h - 6, "text-anchor": "middle", "font-size": 11, style: "fill: var(--vw-text-dim)" });
+    lab.textContent = n.toLocaleString() + " residues in file order" + (scale < 1 ? " (a pixel per " + (1 / scale).toFixed(1) + ")" : "");
+    svg.appendChild(lab);
+    return svg;
+  }
+
+  // ── Table charts: groups, correlation, clustered heatmap ──────────
+  // The numbers come from src/tablecharts.js (checked against matplotlib,
+  // SciPy, pandas and seaborn); these draw them.
+  var GROUP_COLOURS = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#f0e442", "#999999"];
+  // Blue to white to red, ColorBrewer's RdBu, for values around 0
+  function diverging(t) {
+    var stops = [[33, 102, 172], [103, 169, 207], [209, 229, 240], [247, 247, 247], [253, 219, 199], [239, 138, 98], [178, 24, 43]];
+    return rampOf(stops, (Math.max(-1, Math.min(1, t)) + 1) / 2);
+  }
+  // viridis, for values from low to high
+  function sequential(t) {
+    return rampOf([[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]], Math.max(0, Math.min(1, t)));
+  }
+  function rampOf(stops, t) {
+    var x = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), u = x - i, a = stops[i], b = stops[i + 1];
+    return [Math.round(a[0] + (b[0] - a[0]) * u), Math.round(a[1] + (b[1] - a[1]) * u), Math.round(a[2] + (b[2] - a[2]) * u)];
+  }
+  function rgbText(c) { return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")"; }
+  function svgText(svg, x, y, text, attrs) {
+    var t = svgEl("text", Object.assign({ x: x, y: y, "font-size": 10, style: "fill: var(--vw-text-dim)" }, attrs || {}));
+    t.textContent = text;
+    svg.appendChild(t);
+    return t;
+  }
+  function shortLabel(s, most) { s = String(s); return s.length > most ? s.slice(0, most - 1) + "\u2026" : s; }
+  function fmtNum(v) {
+    if (!isFinite(v)) return String(v);
+    var a = Math.abs(v);
+    return a !== 0 && (a >= 1e6 || a < 1e-3) ? v.toExponential(2) : Number(v.toPrecision(4)).toLocaleString("en-US", { maximumFractionDigits: 6 });
+  }
+
+  // Box and violin plots of one column of numbers by the groups of another
+  function svgGroupPlot(groups, opts) {
+    var w = chartWidth(Math.min(960, Math.max(420, 70 * groups.length + 90))), h = 300;
+    var rot = groups.length > 8 || groups.some(function(g) { return g.name.length > 10; });
+    var pad = { top: 14, right: 14, bottom: rot ? 86 : 44, left: 62 };
+    h += pad.bottom - 44;
+    var cw = w - pad.left - pad.right, ch = h - pad.top - pad.bottom;
+    var lo = Infinity, hi = -Infinity;
+    groups.forEach(function(g) { lo = Math.min(lo, g.box.min); hi = Math.max(hi, g.box.max); });
+    if (lo === hi) { lo -= 1; hi += 1; }
+    var span = hi - lo; lo -= span * 0.04; hi += span * 0.04;
+    var Y = function(v) { return pad.top + ch - (v - lo) / (hi - lo) * ch; };
+    var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, role: "img", "aria-label": (opts.violin ? "Violin" : "Box") + " plot of " + opts.value + " by " + opts.group });
+    // Round ticks: steps of 1, 2 or 5 times a power of ten
+    var raw = (hi - lo) / 5, pow = Math.pow(10, Math.floor(Math.log10(raw))), step = [1, 2, 5, 10].map(function(m) { return m * pow; }).filter(function(s) { return s >= raw; })[0];
+    for (var v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) {
+      var y = Y(v), tick = Math.abs(v) < step * 1e-9 ? 0 : Number(v.toPrecision(12));
+      svg.appendChild(svgEl("line", { x1: pad.left, x2: w - pad.right, y1: y, y2: y, stroke: "var(--vw-border)", "stroke-dasharray": "2,3" }));
+      svgText(svg, pad.left - 6, y + 3, fmtNum(tick), { "text-anchor": "end", "font-size": 9, "font-family": "var(--vw-mono)" });
+    }
+    var ly = pad.top + ch / 2;
+    svgText(svg, 13, ly, shortLabel(opts.value, 40), { "text-anchor": "middle", "font-size": 11, transform: "rotate(-90 13 " + ly + ")" });
+    var slot = cw / groups.length, half = Math.min(40, slot * 0.4);
+    groups.forEach(function(g, i) {
+      var cx = pad.left + slot * (i + 0.5), colour = GROUP_COLOURS[i % GROUP_COLOURS.length], b = g.box;
+      var mark = svgEl("g", { "data-label": g.name });
+      mark.innerHTML = "<title>" + escapeHtml(g.name) + ": " + b.n + "</title>";
+      // the hit area: the whole slot
+      mark.appendChild(svgEl("rect", { x: cx - slot / 2, y: pad.top, width: slot, height: ch, fill: "transparent" }));
+      if (opts.violin && g.violin) {
+        var dmax = 0, vi = g.violin;
+        for (var k = 0; k < vi.density.length; k++) dmax = Math.max(dmax, vi.density[k]);
+        var right = [], left = [];
+        for (var p = 0; p < vi.at.length; p++) {
+          var dx = dmax ? vi.density[p] / dmax * half : 0;
+          right.push((cx + dx).toFixed(1) + "," + Y(vi.at[p]).toFixed(1));
+          left.unshift((cx - dx).toFixed(1) + "," + Y(vi.at[p]).toFixed(1));
+        }
+        mark.appendChild(svgEl("path", { d: "M" + right.join("L") + "L" + left.join("L") + "Z", fill: colour, "fill-opacity": 0.35, stroke: colour, "stroke-width": 1 }));
+      }
+      var bw = opts.violin ? Math.min(8, half * 0.3) : half * 0.6;
+      // whiskers, box, median
+      mark.appendChild(svgEl("line", { x1: cx, x2: cx, y1: Y(b.whiskerLow), y2: Y(b.q1), stroke: "var(--vw-text-dim)" }));
+      mark.appendChild(svgEl("line", { x1: cx, x2: cx, y1: Y(b.q3), y2: Y(b.whiskerHigh), stroke: "var(--vw-text-dim)" }));
+      if (!opts.violin) {
+        mark.appendChild(svgEl("line", { x1: cx - bw / 2, x2: cx + bw / 2, y1: Y(b.whiskerLow), y2: Y(b.whiskerLow), stroke: "var(--vw-text-dim)" }));
+        mark.appendChild(svgEl("line", { x1: cx - bw / 2, x2: cx + bw / 2, y1: Y(b.whiskerHigh), y2: Y(b.whiskerHigh), stroke: "var(--vw-text-dim)" }));
+      }
+      mark.appendChild(svgEl("rect", { x: cx - bw, y: Y(b.q3), width: 2 * bw, height: Math.max(1, Y(b.q1) - Y(b.q3)), fill: opts.violin ? "var(--vw-text-dim)" : colour, "fill-opacity": opts.violin ? 0.9 : 0.55, stroke: opts.violin ? "none" : colour }));
+      mark.appendChild(svgEl("line", { x1: cx - bw, x2: cx + bw, y1: Y(b.median), y2: Y(b.median), stroke: opts.violin ? "var(--vw-bg)" : "var(--vw-text)", "stroke-width": 2 }));
+      // outliers: up to 300 per group
+      if (!opts.violin) b.outliers.slice(0, 300).forEach(function(o) { mark.appendChild(svgEl("circle", { cx: cx, cy: Y(o).toFixed(1), r: 2, fill: "none", stroke: colour })); });
+      svg.appendChild(mark);
+      var label = shortLabel(g.name, 18) + (rot ? " (" + b.n + ")" : "");
+      if (rot) svgText(svg, cx, pad.top + ch + 10, label, { "text-anchor": "end", transform: "rotate(-40 " + cx + " " + (pad.top + ch + 10) + ")", style: "fill: var(--vw-text)" });
+      else {
+        svgText(svg, cx, pad.top + ch + 14, label, { "text-anchor": "middle", style: "fill: var(--vw-text)" });
+        svgText(svg, cx, pad.top + ch + 27, "n = " + b.n.toLocaleString(), { "text-anchor": "middle", "font-size": 9 });
+      }
+      mark.querySelector("title").textContent = g.name + ": " + b.n;
+      var about = svgEl("desc");
+      about.textContent = "median " + fmtNum(b.median) + ", quartiles " + fmtNum(b.q1) + " to " + fmtNum(b.q3) + ", whiskers " + fmtNum(b.whiskerLow) + " to " + fmtNum(b.whiskerHigh) + ", " + b.outliers.length + " beyond";
+      mark.appendChild(about);
+    });
+    return svg;
+  }
+
+  // Correlation matrix: a square per pair of columns, blue for -1, red for 1
+  function svgCorrelation(names, corr, method) {
+    var m = names.length, labelW = Math.min(150, 8 + 6.2 * Math.max.apply(null, names.map(function(n) { return Math.min(22, String(n).length); })));
+    var cell = Math.max(12, Math.min(44, Math.floor((chartWidth(640) - labelW - 70) / m)));
+    var w = labelW + cell * m + 70, h = labelW + cell * m + 12;
+    var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, role: "img", "aria-label": method + " correlation of " + m + " columns" });
+    var x0 = labelW, y0 = labelW, dark = document.documentElement.classList.contains("dark");
+    for (var i = 0; i < m; i++) {
+      svgText(svg, x0 - 5, y0 + cell * i + cell / 2 + 3, shortLabel(names[i], 22), { "text-anchor": "end", style: "fill: var(--vw-text)" });
+      var tx = x0 + cell * i + cell / 2 + 3;
+      svgText(svg, tx, y0 - 5, shortLabel(names[i], 22), { "text-anchor": "start", transform: "rotate(-60 " + tx + " " + (y0 - 5) + ")", style: "fill: var(--vw-text)" });
+      for (var j = 0; j < m; j++) {
+        var r = corr.r[i][j], c = isNaN(r) ? null : diverging(r);
+        var sq = svgEl("rect", { x: x0 + cell * j, y: y0 + cell * i, width: cell - 1, height: cell - 1, fill: c ? rgbText(c) : (dark ? "#333" : "#ddd") });
+        sq.innerHTML = "<title>" + escapeHtml(names[i] + " and " + names[j] + ": " + (isNaN(r) ? "no value" : r.toFixed(3)) + " (" + corr.n[i][j].toLocaleString() + " rows)") + "</title>";
+        svg.appendChild(sq);
+        // The value on its square (its title says it to a screen reader)
+        if (cell >= 28 && !isNaN(r)) {
+          var light = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114 > 150;
+          svgText(svg, x0 + cell * j + cell / 2 - 0.5, y0 + cell * i + cell / 2 + 3, r.toFixed(2), { "text-anchor": "middle", "font-size": 9, "font-family": "var(--vw-mono)", style: "fill:" + (light ? "#111" : "#fff"), "pointer-events": "none", "aria-hidden": "true" });
+        }
+      }
+    }
+    // key
+    var kx = x0 + cell * m + 22, kh = Math.min(160, cell * m);
+    for (var s = 0; s < 40; s++) svg.appendChild(svgEl("rect", { x: kx, y: y0 + kh * s / 40, width: 10, height: kh / 40 + 0.5, fill: rgbText(diverging(1 - 2 * s / 39)) }));
+    svgText(svg, kx + 14, y0 + 8, "1", { "font-family": "var(--vw-mono)" });
+    svgText(svg, kx + 14, y0 + kh / 2 + 3, "0", { "font-family": "var(--vw-mono)" });
+    svgText(svg, kx + 14, y0 + kh, "\u22121", { "font-family": "var(--vw-mono)" });
+    return svg;
+  }
+
+  // Dendrogram of a linkage, its leaves at `pos(leaf position)`; `along`
+  // "x": leaves across, branches up; "y": leaves down, branches left
+  function drawDendrogram(svg, Z, n, order, along, x0, y0, length, depth) {
+    if (!Z.length) return;
+    var at = new Float64Array(2 * n - 1), height = new Float64Array(2 * n - 1), top = Z[Z.length - 1][2] || 1;
+    order.forEach(function(leaf, k) { at[leaf] = (k + 0.5) * length / n; });
+    var d = [];
+    Z.forEach(function(z, i) {
+      var c = n + i, a = z[0], b = z[1];
+      at[c] = (at[a] + at[b]) / 2;
+      height[c] = z[2];
+      var ha = height[a] / top * depth, hb = height[b] / top * depth, hc = z[2] / top * depth;
+      if (along === "x") d.push("M" + (x0 + at[a]).toFixed(1) + "," + (y0 + depth - ha).toFixed(1) + "V" + (y0 + depth - hc).toFixed(1) + "H" + (x0 + at[b]).toFixed(1) + "V" + (y0 + depth - hb).toFixed(1));
+      else d.push("M" + (x0 + depth - ha).toFixed(1) + "," + (y0 + at[a]).toFixed(1) + "H" + (x0 + depth - hc).toFixed(1) + "V" + (y0 + at[b]).toFixed(1) + "H" + (x0 + depth - hb).toFixed(1));
+    });
+    svg.appendChild(svgEl("path", { d: d.join(""), fill: "none", stroke: "var(--vw-text-dim)", "stroke-width": n > 200 ? 0.5 : 0.8 }));
+  }
+
+  // Clustered heatmap: rows and columns in dendrogram order, values as
+  // colour (z-scores blue to red; unscaled values in viridis)
+  function svgClusteredHeatmap(hm, colNames, rowNames, opts) {
+    var n = hm.values.length, m = colNames.length;
+    var showRows = rowNames && n <= 80, labelW = showRows ? 110 : 0, colLab = 8 + 6 * Math.max.apply(null, colNames.map(function(c) { return Math.min(22, String(c).length); }));
+    var dendW = 70, dendH = 50, keyW = 56;
+    var w = chartWidth(900), cellW = Math.max(6, Math.min(40, Math.floor((w - dendW - labelW - keyW - 20) / m)));
+    var gridW = cellW * m, gridH = Math.max(160, Math.min(440, n * (showRows ? 12 : 2)));
+    w = dendW + gridW + labelW + keyW + 20;
+    var h = dendH + gridH + colLab + 8;
+    var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, role: "img", "aria-label": "Clustered heatmap of " + n + " rows and " + m + " columns" });
+    var x0 = dendW + 4, y0 = dendH + 4;
+    // colour range
+    var lo = Infinity, hi = -Infinity;
+    hm.values.forEach(function(r) { r.forEach(function(v) { if (v < lo) lo = v; if (v > hi) hi = v; }); });
+    var scaled = opts.scale === "row" || opts.scale === "column", lim = scaled ? Math.min(3, Math.max(Math.abs(lo), Math.abs(hi))) || 1 : 0;
+    var colourOf = scaled ? function(v) { return diverging(v / lim); } : function(v) { return sequential(hi > lo ? (v - lo) / (hi - lo) : 0.5); };
+    // the cells, as a picture: a pixel per cell
+    var canvas = document.createElement("canvas");
+    canvas.width = m; canvas.height = n;
+    var g = canvas.getContext("2d"), img = g.createImageData(m, n);
+    hm.order.forEach(function(ri, y) {
+      hm.colOrder.forEach(function(ci, x) {
+        var c = colourOf(hm.values[ri][ci]), k = 4 * (y * m + x);
+        img.data[k] = c[0]; img.data[k + 1] = c[1]; img.data[k + 2] = c[2]; img.data[k + 3] = 255;
+      });
+    });
+    g.putImageData(img, 0, 0);
+    svg.appendChild(svgEl("image", { x: x0, y: y0, width: gridW, height: gridH, href: canvas.toDataURL("image/png"), preserveAspectRatio: "none", style: "image-rendering: pixelated" }));
+    // a row per hit area, for a click that opens it
+    var rowH = gridH / n;
+    hm.order.forEach(function(ri, y) {
+      var hit = svgEl("rect", { x: x0, y: (y0 + y * rowH).toFixed(2), width: gridW, height: Math.max(rowH, 0.5).toFixed(2), fill: "transparent", "data-row": hm.rows[ri], style: "cursor:pointer" });
+      hit.innerHTML = "<title>" + escapeHtml((rowNames ? rowNames[ri] + ": " : "row " + (hm.rows[ri] + 1).toLocaleString() + ": ") + "click to open it in the table") + "</title>";
+      svg.appendChild(hit);
+      if (showRows) svgText(svg, x0 + gridW + 4, y0 + (y + 0.5) * rowH + 3, shortLabel(rowNames[ri], 18), { "font-size": 9, style: "fill: var(--vw-text)" });
+    });
+    drawDendrogram(svg, hm.rowZ, n, hm.order, "y", 0, y0, gridH, dendW);
+    drawDendrogram(svg, hm.colZ, m, hm.colOrder, "x", x0, 0, gridW, dendH);
+    hm.colOrder.forEach(function(ci, x) {
+      var tx = x0 + (x + 0.5) * cellW + 3, ty = y0 + gridH + 6;
+      svgText(svg, tx, ty, shortLabel(colNames[ci], 22), { "text-anchor": "end", transform: "rotate(-60 " + tx + " " + ty + ")", style: "fill: var(--vw-text)" });
+    });
+    // key
+    var kx = x0 + gridW + labelW + 14, kh = Math.min(140, gridH);
+    for (var s = 0; s < 40; s++) {
+      var t = 1 - s / 39, c = scaled ? diverging(2 * t - 1) : sequential(t);
+      svg.appendChild(svgEl("rect", { x: kx, y: y0 + kh * s / 40, width: 10, height: kh / 40 + 0.5, fill: rgbText(c) }));
+    }
+    svgText(svg, kx + 14, y0 + 8, scaled ? "+" + fmtNum(lim) : fmtNum(hi), { "font-family": "var(--vw-mono)", "font-size": 9 });
+    svgText(svg, kx + 14, y0 + kh, scaled ? "\u2212" + fmtNum(lim) : fmtNum(lo), { "font-family": "var(--vw-mono)", "font-size": 9 });
+    if (scaled) svgText(svg, kx - 2, y0 + kh + 14, "z-score", { "font-size": 9 });
+    svg.addEventListener("click", function(e) { var row = e.target.getAttribute && e.target.getAttribute("data-row"); if (row) openAtRow(activeTab, Number(row)); });
+    return svg;
+  }
+
+  // A chart card with its own controls: `draw(state)` gives the chart (or a
+  // line of text), `title(state)` its heading
+  function addChartWithControls(container, f, key, controls, title, draw, pickOf) {
+    var state = f._tableCharts = f._tableCharts || {};
+    var s = state[key] = state[key] || {};
+    controls.forEach(function(c) { if (s[c.key] === undefined || !c.options.some(function(o) { return o[0] === s[c.key]; })) s[c.key] = c.options[0][0]; });
+    var place = document.createElement("div");
+    container.appendChild(place);
+    var paint = function() {
+      var holder = document.createElement("div");
+      var chart = draw(s); // first: the title may tell what it found
+      addChartCard(holder, title(s), chart, "full", pickOf ? pickOf(s) : null);
+      var card = holder.firstChild;
+      var bar = document.createElement("div");
+      bar.className = "vw-recognised-controls vw-chart-controls";
+      controls.forEach(function(c) {
+        var l = document.createElement("label"), sel = document.createElement("select");
+        l.textContent = c.label + " ";
+        c.options.forEach(function(o) { var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; sel.appendChild(op); });
+        sel.value = s[c.key];
+        sel.addEventListener("change", function() {
+          s[c.key] = sel.value;
+          paint();
+          var again = container.querySelector('[data-chart="' + key + '"] select[data-key="' + c.key + '"]');
+          if (again) again.focus();
+        });
+        sel.setAttribute("data-key", c.key);
+        l.appendChild(sel);
+        bar.appendChild(l);
+      });
+      card.insertBefore(bar, card.children[1]);
+      card.setAttribute("data-chart", key);
+      container.replaceChild(card, place);
+      place = card;
+    };
+    paint();
+  }
+
+  function addTableCharts(container, f, note) {
+    if (!Tables) return;
+    var rows = f.parsed.rows, columns = f.parsed.columns, types = f.parsed.colTypes;
+    if (rows.length < 3) return;
+    // Up to 200,000 rows, spread evenly over those loaded
+    var step = Math.max(1, rows.length / 200000), use = [];
+    for (var k = 0; k < rows.length; k += step) use.push(rows[Math.floor(k)]);
+    var scope = (step > 1 ? " (200,000 rows sampled evenly" + (note ? "; " + note.replace(/^ \(|\)$/g, "") : "") + ")" : note) || "";
+    var nums = [], groupsCols = [];
+    columns.forEach(function(c, ci) {
+      if (types[ci] === "num") {
+        var seen = 0;
+        for (var r = 0; r < use.length && seen < 3; r++) if (typeof use[r][ci] === "number" && isFinite(use[r][ci])) seen++;
+        if (seen >= 3) nums.push(ci);
+        return;
+      }
+      var distinct = new Map();
+      for (var q = 0; q < use.length; q++) {
+        var v = use[q][ci];
+        if (v === "" || v === null || v === undefined) continue;
+        distinct.set(String(v), (distinct.get(String(v)) || 0) + 1);
+        if (distinct.size > 30) break;
+      }
+      if (distinct.size >= 2 && distinct.size <= 30 && distinct.size <= use.length / 2) groupsCols.push(ci);
+    });
+    // Box and violin plots by group
+    if (nums.length && groupsCols.length) {
+      addChartWithControls(container, f, "groups", [
+        { key: "value", label: "Values", options: nums.map(function(ci) { return [String(ci), columns[ci]]; }) },
+        { key: "group", label: "by", options: groupsCols.map(function(ci) { return [String(ci), columns[ci]]; }) },
+        { key: "shape", label: "Show as", options: [["box", "Box plot"], ["violin", "Violin plot"]] }
+      ], function(s) { return (s.shape === "violin" ? "Violin plot" : "Box plot") + " of " + columns[s.value] + " by " + columns[s.group] + scope; },
+      function(s) {
+        var vi = Number(s.value), gi = Number(s.group), by = new Map();
+        use.forEach(function(r) {
+          var g = r[gi], v = r[vi];
+          if (g === "" || g === null || g === undefined || typeof v !== "number" || !isFinite(v)) return;
+          g = String(g);
+          if (!by.has(g)) by.set(g, []);
+          by.get(g).push(v);
+        });
+        var groups = [];
+        by.forEach(function(vals, name) { var b = Tables.boxStats(vals); groups.push({ name: name, box: b, violin: s.shape === "violin" ? Tables.violin(b.sorted, 64) : null }); });
+        if (!groups.length) return document.createTextNode("(no rows with both a value and a group)");
+        return svgGroupPlot(groups, { value: columns[vi], group: columns[gi], violin: s.shape === "violin" });
+      }, function(s) { var gi = Number(s.group); return { label: function(r) { var g = r[gi]; return g === "" || g === null || g === undefined ? null : String(g); } }; });
+    }
+    if (nums.length < 2) return;
+    var shown = nums.slice(0, 40);
+    var colsOf = function() { return shown.map(function(ci) { return use.map(function(r) { var v = r[ci]; return typeof v === "number" ? v : NaN; }); }); };
+    addChartWithControls(container, f, "corr", [{ key: "method", label: "Method", options: [["pearson", "Pearson"], ["spearman", "Spearman (ranks)"]] }],
+      function(s) { return (s.method === "spearman" ? "Spearman" : "Pearson") + " correlation of " + shown.length + " numeric columns" + (nums.length > shown.length ? " (the first 40)" : "") + scope; },
+      function(s) { return svgCorrelation(shown.map(function(ci) { return columns[ci]; }), Tables.correlation(colsOf(), s.method), s.method); });
+    // Clustered heatmap: rows with a value in every column, the 1,000 most
+    // variable when there are more
+    var textCol = -1;
+    for (var t = 0; t < columns.length; t++) if (types[t] !== "num") { textCol = t; break; }
+    // First choices: counts or intensities (all 0 or more, some over 100)
+    // are logged; six columns or more of one kind (medians within 10 times
+    // of each other: samples) are scaled by row, other columns each alone
+    var lowest = Infinity, highest = -Infinity, medians = shown.map(function(ci) {
+      var v = [];
+      use.forEach(function(r) { var x = r[ci]; if (typeof x === "number" && isFinite(x)) { v.push(x); if (x < lowest) lowest = x; if (x > highest) highest = x; } });
+      v.sort(function(a, b) { return a - b; });
+      return Math.abs(Tables.quantile(v, 0.5));
+    });
+    var counts = lowest >= 0 && highest > 100;
+    var spread = Math.max.apply(null, medians) / Math.max(1e-12, Math.min.apply(null, medians.map(function(m) { return m || Infinity; })));
+    var samples = shown.length >= 6 && spread <= 10;
+    addChartWithControls(container, f, "heatmap", [
+      { key: "log", label: "Values", options: counts ? [["log", "log2(x + 1)"], ["raw", "As they are"]] : [["raw", "As they are"], ["log", "log2(x + 1)"]] },
+      { key: "scale", label: "Scale", options: samples ? [["row", "Each row (z-score)"], ["column", "Each column (z-score)"], ["none", "None"]] : [["column", "Each column (z-score)"], ["row", "Each row (z-score)"], ["none", "None"]] },
+      { key: "method", label: "Linkage", options: [["complete", "Complete"], ["average", "Average"]] }
+    ], function(s) {
+      var hm = f._heatmapFor === JSON.stringify(s) ? f._heatmap : null;
+      return "Clustered heatmap of " + shown.length + " columns" + (hm ? " and " + hm.values.length.toLocaleString() + " rows" + (hm.kept > hm.values.length ? ", the most variable of " + hm.kept.toLocaleString() : "") : "") + scope;
+    }, function(s) {
+      var keyNow = JSON.stringify(s);
+      if (f._heatmapFor !== keyNow) {
+        f._heatmap = Tables.heatmap(use, shown, { scale: s.scale, method: s.method, log: s.log === "log", most: 1000 });
+        f._heatmapFor = keyNow;
+      }
+      var hm = f._heatmap;
+      if (hm.values.length < 2) return document.createTextNode("(fewer than 2 rows have a value in every numeric column)");
+      return svgClusteredHeatmap(hm, shown.map(function(ci) { return columns[ci]; }), textCol >= 0 ? hm.rows.map(function(ri) { return String(use[ri][textCol]); }) : null, { scale: s.scale });
+    });
+  }
+
   // Histogram: values → SVG bar chart
   function svgHistogram(values, opts) {
     opts = opts || {};
@@ -3814,14 +5805,22 @@
     if (!values.length) return document.createTextNode("(no numeric data)");
 
     var min = safeMin(values), max = safeMax(values);
-    if (min === max) { max = min + 1; }
-    var binW = (max - min) / bins;
+    // One value only: one bar, labelled with it
+    var constant = min === max;
+    if (constant) bins = 1;
+    var binW = constant ? 1 : (max - min) / bins;
     var counts = new Array(bins).fill(0);
-    values.forEach(function(v) { counts[Math.min(Math.floor((v - min) / binW), bins - 1)]++; });
+    values.forEach(function(v) { counts[constant ? 0 : Math.min(Math.floor((v - min) / binW), bins - 1)]++; });
     var maxC = safeMax(counts);
+    // Enough decimals to tell one bin's edges from the next
+    var whole = values.every(function(v) { return Math.floor(v) === v; });
+    var decimals = constant ? (whole ? 0 : 2) : whole && binW >= 1 ? 0 : Math.min(6, Math.max(1, Math.ceil(-Math.log10(binW)) + 1));
+    var edge = function(v) { return Number(v.toFixed(decimals)).toLocaleString("en-US", { maximumFractionDigits: decimals, minimumFractionDigits: whole ? 0 : Math.min(decimals, 1) }); };
 
     var cw = w - pad.left - pad.right, ch = h - pad.top - pad.bottom;
     var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h });
+    // How a value finds its bar, for a click that shows a bar's records
+    svg.setAttribute("data-hist", JSON.stringify({ min: min, max: max, binW: binW, bins: bins, constant: constant }));
 
     // Bars
     var bw = cw / bins;
@@ -3830,9 +5829,10 @@
       var bar = svgEl("rect", {
         x: pad.left + i * bw + 0.5, y: pad.top + ch - bh,
         width: Math.max(bw - 1, 1), height: bh,
-        fill: barColor, rx: 1
+        fill: barColor, rx: 1, "data-bin": i
       });
-      bar.innerHTML = "<title>" + (min + i * binW).toFixed(1) + "–" + (min + (i + 1) * binW).toFixed(1) + ": " + counts[i] + "</title>";
+      // Bins hold [start, end); the last one holds its end too
+      bar.innerHTML = "<title>" + (constant ? edge(min) : "[" + edge(min + i * binW) + ", " + edge(i === bins - 1 ? max : min + (i + 1) * binW) + (i === bins - 1 ? "]" : ")")) + ": " + counts[i] + "</title>";
       svg.appendChild(bar);
     }
 
@@ -3850,18 +5850,18 @@
       }
     }
 
-    // X-axis labels
-    var xSteps = [0, Math.floor(bins / 2), bins - 1];
-    // Millions shortened (123M), and the last label ends at the chart's edge
+    // X-axis labels: the lowest value at the left edge, the middle of the
+    // range in the middle and the highest at the right edge. Millions
+    // shortened (123M).
     var axisNum = function(v) {
       var a = Math.abs(v);
       if (a >= 1e6) return (v / 1e6).toFixed(a >= 1e8 ? 0 : 1) + "M";
-      return v.toFixed(1);
+      return edge(v);
     };
-    xSteps.forEach(function(xi, k) {
-      var last = k === xSteps.length - 1;
-      var xl = svgEl("text", { x: last ? w - 4 : pad.left + xi * bw + bw / 2, y: h - 6, style: "fill: var(--vw-text-dim)", "font-size": 9, "text-anchor": last ? "end" : "middle", "font-family": "var(--vw-mono)" });
-      xl.textContent = axisNum(min + xi * binW);
+    var xMarks = constant ? [[0.5, min, "middle"]] : [[0, min, "start"], [0.5, min + (max - min) / 2, "middle"], [1, max, "end"]];
+    xMarks.forEach(function(m) {
+      var xl = svgEl("text", { x: pad.left + m[0] * cw, y: h - 6, style: "fill: var(--vw-text-dim)", "font-size": 9, "text-anchor": m[2], "font-family": "var(--vw-mono)" });
+      xl.textContent = axisNum(m[1]);
       svg.appendChild(xl);
     });
 
@@ -3904,8 +5904,11 @@
       if (d.label.length > labelChars) lbl.innerHTML += "<title>" + escapeHtml(d.label) + "</title>";
       svg.appendChild(lbl);
 
-      // Bar
-      svg.appendChild(svgEl("rect", { x: pad.left, y: y, width: Math.max(bw, 2), height: barH, fill: color, rx: 3, opacity: 0.85 }));
+      // Bar, with its full label and value on hover
+      var rect = svgEl("rect", { x: pad.left, y: y, width: Math.max(bw, 2), height: barH, fill: color, rx: 3, opacity: 0.85 });
+      rect.setAttribute("data-label", d.label);
+      rect.innerHTML = "<title>" + escapeHtml(d.label) + ": " + d.value.toLocaleString("en-US") + "</title>";
+      svg.appendChild(rect);
 
       // Value
       var vt = svgEl("text", { x: pad.left + bw + 6, y: y + barH / 2 + 4, style: "fill: var(--vw-text)", "font-size": 10, "font-family": "var(--vw-mono)" });
@@ -3922,7 +5925,8 @@
     var w = opts.width || chartWidth(460), h = opts.height || 130;
     var pad = { top: 16, right: 12, bottom: 28, left: 40 };
     var maxPos = 0;
-    var sampleN = opts.totals ? 0 : Math.min(rows.length, 5000);
+    // Every loaded read (the chart's title says which records those are)
+    var sampleN = opts.totals ? 0 : rows.length;
     if (opts.totals) maxPos = opts.totals.sums.length;
 
     // Accumulate quality sums per position
@@ -3932,7 +5936,7 @@
     }
     if (maxPos === 0) return document.createTextNode("(no quality data)");
 
-    var posCount = Math.min(maxPos, 150); // cap at 150 positions
+    var posCount = Math.min(maxPos, MAX_QUALITY_POSITIONS);
     var sums = new Float64Array(posCount);
     var counts = new Uint32Array(posCount);
     if (opts.totals) {
@@ -3948,16 +5952,25 @@
       }
     }
 
-    var means = [];
-    for (var p = 0; p < posCount; p++) {
-      means.push(counts[p] ? sums[p] / counts[p] : 0);
+    // Up to 150 bars: longer reads put several positions in a bar, as
+    // FastQC groups them, each bar the mean over its bases.
+    var group = Math.max(1, Math.ceil(posCount / 150));
+    var bars = Math.ceil(posCount / group);
+    var means = [], firstPos = [], lastPos = [], top = 0;
+    for (var gi = 0; gi < bars; gi++) {
+      var gs = 0, gn = 0, from = gi * group, to = Math.min(posCount, from + group);
+      for (var gp = from; gp < to; gp++) { gs += sums[gp]; gn += counts[gp]; }
+      means.push(gn ? gs / gn : 0);
+      firstPos.push(from + 1); lastPos.push(to);
+      if (gn && gs / gn > top) top = gs / gn;
     }
 
     var cw = w - pad.left - pad.right, ch = h - pad.top - pad.bottom;
     var svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h });
 
-    // Quality zone backgrounds
-    var maxQ = 42;
+    // Quality zone backgrounds; the scale reaches the highest mean (long-read
+    // and binned qualities go past Q41)
+    var maxQ = Math.max(42, Math.ceil(top));
     var zones = [
       { y1: 0, y2: 10, color: "rgba(248,113,113,0.08)" },   // bad
       { y1: 10, y2: 20, color: "rgba(251,191,36,0.08)" },    // poor
@@ -3979,24 +5992,24 @@
       svg.appendChild(lt);
     });
 
-    // Bars per position
-    var barW = Math.max(cw / posCount - 0.5, 1);
-    for (var p = 0; p < posCount; p++) {
+    // Bars per position, or per group of positions
+    var barW = Math.max(cw / bars - 0.5, 1);
+    for (var p = 0; p < bars; p++) {
       var qval = means[p];
       var bh = (qval / maxQ) * ch;
       var color = qval >= 30 ? "#34d399" : qval >= 20 ? "#fbbf24" : qval >= 10 ? "#fb923c" : "#f87171";
       var bar = svgEl("rect", {
-        x: pad.left + (p / posCount) * cw, y: pad.top + ch - bh,
+        x: pad.left + (p / bars) * cw, y: pad.top + ch - bh,
         width: barW, height: bh, fill: color, rx: 0.5
       });
-      bar.innerHTML = "<title>Pos " + (p + 1) + ": Q" + qval.toFixed(1) + "</title>";
+      bar.innerHTML = "<title>" + (group > 1 ? "Positions " + firstPos[p] + "\u2013" + lastPos[p] : "Pos " + firstPos[p]) + ": mean Q" + qval.toFixed(1) + "</title>";
       svg.appendChild(bar);
     }
 
     // X-axis labels
     var xTicks = [1, Math.floor(posCount / 4), Math.floor(posCount / 2), Math.floor(posCount * 3 / 4), posCount];
     xTicks.forEach(function(pos) {
-      var xt = svgEl("text", { x: pad.left + ((pos - 1) / posCount) * cw, y: h - 6, style: "fill: var(--vw-text-dim)", "font-size": 9, "text-anchor": "middle", "font-family": "var(--vw-mono)" });
+      var xt = svgEl("text", { x: pad.left + ((pos - 0.5) / posCount) * cw, y: h - 6, style: "fill: var(--vw-text-dim)", "font-size": 9, "text-anchor": "middle", "font-family": "var(--vw-mono)" });
       xt.textContent = pos;
       svg.appendChild(xt);
     });
@@ -4007,26 +6020,41 @@
 
     // Label
     var lb = svgEl("text", { x: w / 2, y: h - 16, style: "fill: var(--vw-text-dim)", "font-size": 10, "text-anchor": "middle", "font-family": "var(--vw-sans)" });
-    lb.textContent = "Position in read";
+    lb.textContent = "Position in read" + (maxPos > posCount ? " (first " + posCount.toLocaleString() + " of " + maxPos.toLocaleString() + ")" : "") + ", mean quality";
     svg.appendChild(lb);
 
     return svg;
   }
 
-  // GC content per sequence (FASTA)
-  // GC% per sequence. DNA FASTA rows carry gc_pct; otherwise it is counted
-  // from the sequence column. (Column 3 was read as the sequence, but for
-  // DNA FASTA it is gc_pct, so the chart was always empty.)
+  // GC% per sequence, counted from the sequence column as the whole-file
+  // chart counts it (the gc_pct column is rounded to 0.1, which moves
+  // values across bar edges); gc_pct only when there is no sequence.
+  // A row's GC %, as svgGcContent works it out, for a click on its bar
+  function rowGc(parsed) {
+    var gcCol = parsed.columns.indexOf("gc_pct"), seqCol = parsed.colTypes.indexOf("seq");
+    if (gcCol >= 0 && seqCol < 0) return function(r) { return Number(r[gcCol]); };
+    if (seqCol < 0) return function() { return NaN; };
+    return function(r) {
+      var seq = String(r[seqCol] || ""), gc = 0, total = 0;
+      for (var j = 0; j < seq.length; j++) {
+        var c = seq.charAt(j).toUpperCase();
+        if (c === "G" || c === "C") { gc++; total++; }
+        else if (c === "A" || c === "T" || c === "U") total++;
+      }
+      return total > 0 ? (gc / total) * 100 : NaN;
+    };
+  }
+
   function svgGcContent(parsed) {
     var rows = parsed.rows;
     var gcCol = parsed.columns.indexOf("gc_pct");
-    if (gcCol >= 0) {
-      return svgHistogram(rows.slice(0, 5000).map(function(r) { return Number(r[gcCol]); }), { color: "#22d3ee", label: "GC %", bins: 30 });
+    if (gcCol >= 0 && parsed.colTypes.indexOf("seq") < 0) {
+      return svgHistogram(rows.map(function(r) { return Number(r[gcCol]); }), { color: "#22d3ee", label: "GC %", bins: 30 });
     }
     var seqCol = parsed.colTypes.indexOf("seq");
     if (seqCol < 0) return document.createTextNode("(no sequence column)");
     var gcValues = [];
-    var sampleN = Math.min(rows.length, 5000);
+    var sampleN = rows.length;
     for (var ri = 0; ri < sampleN; ri++) {
       var seq = String(rows[ri][seqCol] || "");
       if (!seq) continue;
@@ -4135,7 +6163,9 @@
   // 24, in order), cut into 100 bins shaded by how many records start in
   // each, or with o.value by the length-weighted mean value there. The
   // files don't give chromosome lengths, so each row ends at its last
-  // record, on a scale shared by all rows.
+  // record, on a scale shared by all rows. Positions are 0-based half-open
+  // as in BED; o.oneBased (VCF, SAM, GFF) moves 1-based starts there once,
+  // so the bins agree with the Tracks view.
   function svgPositionTrack(rows, o) {
     var BINS = 100;
     var per = {};
@@ -4144,6 +6174,7 @@
       if (!c || c === "*") return;
       var st = Number(r[o.start]), en = Number(r[o.end]);
       if (!isFinite(st)) return;
+      if (o.oneBased) st -= 1;
       if (!isFinite(en) || en < st) en = st;
       var v = o.value !== undefined ? Number(r[o.value]) : 1;
       if (isNaN(v)) return;
@@ -4312,6 +6343,7 @@
       var angle = (d.value / total) * Math.PI * 2;
       var endAngle = startAngle + angle;
       var p = svgEl("path", { d: donutSlicePath(cx, cy, r, ir, startAngle, endAngle), fill: d.color, opacity: 0.85 });
+      p.setAttribute("data-label", d.label);
       p.innerHTML = "<title>" + d.label + ": " + d.value.toLocaleString() + " (" + (d.value / total * 100).toFixed(1) + "%)</title>";
       svg.appendChild(p);
 
@@ -4388,8 +6420,165 @@
   // Compute Full-File Stats has run.
   function shownStats(f) {
     var stats = f.parsed.stats || {};
-    if (f._fullStats && f._fullStats.charts && f._fullStats.charts.cards) stats = Object.assign({}, stats, f._fullStats.charts.cards);
+    if (f._fullStats && f._fullStats.charts && f._fullStats.charts.cards) {
+      stats = Object.assign({}, stats, f._fullStats.charts.cards);
+      delete stats["Records loaded"];
+    }
+    // A BAM file read only in part, once every read is counted: the counts
+    // are the whole file's, as samtools flagstat gives them
+    var b = f.bam;
+    if (b && b.counts && !b.counts.problem && f.truncated && !b.region) {
+      var c = b.counts.counts, both = function(k) { return c[k][0] + c[k][1]; };
+      var total = both("total"), mapped = both("mapped");
+      stats = Object.assign({}, stats, {
+        "Alignments": total, "Mapped": mapped, "Unmapped": total - mapped,
+        "Map rate": total ? (mapped / total * 100).toFixed(1) + "%" : "0%"
+      });
+      // flagstat counts pairs among primary reads; the card counts every
+      // record, so it takes the whole-file count only when they are the same
+      if (both("secondary") + both("supplementary") === 0) stats["Paired"] = both("paired");
+      else delete stats["Paired"];
+    }
     return stats;
+  }
+
+  // ── Stats report: one HTML file with the figures and charts, no rows ──
+  // For a lab notebook or a supplement: the file's name, size and SHA-256,
+  // what each figure means and which tools it agrees with, the charts as
+  // drawn (in light colours), and what part of the file they cover.
+  function hashFile(f, progress) {
+    var src = f.fileRef;
+    if (!src || typeof src.slice !== "function") return Promise.resolve(null);
+    var h = core.sha256(), size = src.size, at = 0, piece = 8 * 1024 * 1024;
+    var step = function() {
+      if (at >= size) return Promise.resolve(h.hex());
+      return src.slice(at, at + piece).arrayBuffer().then(function(b) {
+        h.update(new Uint8Array(b));
+        at += b.byteLength;
+        if (progress) progress(at / size);
+        return step();
+      });
+    };
+    return step();
+  }
+
+  function statsReportHtml(f, sha, container) {
+    var esc = escapeHtml, stats = shownStats(f), fmt = f.bam ? "bam" : f.parsed.structure ? "structure" : f.parsed.format;
+    var when = new Date(), version = productVersion();
+    var scope = f._paged ? "The figures cover one page of the file, records " + (f._paged.start + 1).toLocaleString() + " to " + (f._paged.start + f.parsed.rows.length).toLocaleString() + "."
+      : f.truncated && !f._loadedInFull ? "Part of the file was read: the figures and charts cover the first " + f.parsed.rows.length.toLocaleString() + " records" + (f._fullStats ? ", except those marked as covering the whole file" : "") + "."
+      : "The whole file was read.";
+    var meta = [
+      ["File", esc(f.name)],
+      ["Size", esc(formatBytes(f.size)) + " (" + Number(f.size || 0).toLocaleString("en-US") + " bytes)"],
+      ["SHA-256", sha ? "<code>" + sha + "</code>" : "Not worked out: BioPeek did not have the file itself (it came from a link or an accession)"],
+      ["Format", esc(f.parsed.label || String(f.parsed.format || "").toUpperCase())],
+      ["Records read", esc(f.parsed.rows.length.toLocaleString("en-US"))],
+      ["Covers", esc(scope)],
+      ["Made", esc(when.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC"))],
+      ["By", "BioPeek " + esc(version) + " (" + esc(location.protocol === "chrome-extension:" || location.protocol === "moz-extension:" ? "browser extension" : "web app") + ")"]
+    ];
+    var figures = Object.keys(stats).map(function(k) {
+      var about = Metrics && Metrics.about(fmt, k);
+      return '<div><dt>' + esc(k) + '</dt><dd>' + esc(String(stats[k])) + '</dd>' +
+        (about ? '<p>' + esc(about.what) + (about.checked.length ? ' <span class="ok">Agrees with ' + esc(about.checked.join("; ")) + '.</span>' : '') + '</p>' : '') + '</div>';
+    }).join("");
+    // Charts in light colours: the page's own, for as long as they are copied
+    var root = document.documentElement, dark = root.classList.contains("dark"), charts = [], table = "";
+    if (dark) root.classList.remove("dark");
+    try {
+      container.querySelectorAll(".vw-stat-card").forEach(function(card) {
+        var label = card.querySelector(".vw-stat-label"), title = label ? label.textContent.trim() : "";
+        var svg = card.querySelector(":scope > svg"), canvas = card.querySelector(":scope > canvas");
+        var about = Metrics && Metrics.aboutChart(title), note = about ? '<p>' + esc(about.what) + '</p>' : "";
+        if (svg) {
+          var copy = svg.cloneNode(true);
+          inlineChartColors(svg, copy);
+          copy.setAttribute("xmlns", SVG_NS);
+          copy.setAttribute("style", "max-width:100%;height:auto");
+          // the page's click areas and their hints have no use on paper
+          copy.querySelectorAll('rect[fill="transparent"]').forEach(function(m) { m.remove(); });
+          copy.querySelectorAll("[tabindex],[role=button]").forEach(function(m) { m.removeAttribute("tabindex"); if (m.getAttribute("role") === "button") m.removeAttribute("role"); });
+          charts.push('<figure><figcaption>' + esc(title) + '</figcaption>' + new XMLSerializer().serializeToString(copy) + note + '</figure>');
+        } else if (canvas) {
+          var image = card._plot ? card._plot(2) : canvas;
+          charts.push('<figure><figcaption>' + esc(title) + '</figcaption><img alt="' + esc(title) + '" src="' + image.toDataURL("image/png") + '" width="' + (parseFloat(canvas.style.maxWidth) || canvas.width) + '">' + note + '</figure>');
+        }
+      });
+      var columns = container.querySelector(".vw-column-stats table, #vw-fullstats-results table");
+      if (columns) {
+        var t = columns.cloneNode(true);
+        t.querySelectorAll("[style]").forEach(function(x) { x.removeAttribute("style"); });
+        t.removeAttribute("style");
+        var head = columns.parentNode.firstChild;
+        table = '<h2>Columns</h2>' + (head && head !== columns ? '<p>' + esc(head.textContent) + '</p>' : '') + t.outerHTML;
+      }
+    } finally {
+      if (dark) root.classList.add("dark");
+    }
+    return '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+      '<meta name="generator" content="BioPeek ' + esc(version) + '">\n<title>' + esc(f.name) + ' \u2014 BioPeek report</title>\n<style>\n' +
+      'body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1f2328;background:#fff;max-width:1040px;margin:24px auto;padding:0 16px}\n' +
+      'h1{font-size:22px;margin:0 0 12px;word-break:break-all}h2{font-size:17px;margin:28px 0 10px;border-bottom:1px solid #d0d7de;padding-bottom:4px}\n' +
+      'table{border-collapse:collapse}td,th{padding:4px 10px;text-align:left;vertical-align:top;border-bottom:1px solid #eaeef2}th{color:#57606a;font-weight:600}\n' +
+      '.meta td:first-child{color:#57606a;white-space:nowrap}code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}\n' +
+      'dl.fig{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin:0}dl.fig div{border:1px solid #d0d7de;border-radius:6px;padding:8px 10px}\n' +
+      'dt{font-size:12px;color:#57606a}dd{margin:2px 0 0;font-size:17px;font-weight:600;word-break:break-word}dl.fig p,figure p{font-size:12px;color:#57606a;margin:6px 0 0}.ok{color:#1a7f37}\n' +
+      'figure{margin:0 0 16px;border:1px solid #d0d7de;border-radius:6px;padding:10px;break-inside:avoid}figcaption{font-weight:600;margin-bottom:6px}img{max-width:100%;height:auto}\n' +
+      'footer{margin-top:28px;font-size:12px;color:#57606a}@media print{body{margin:0}figure,dl.fig div{break-inside:avoid}}\n</style>\n</head>\n<body>\n' +
+      '<h1>' + esc(f.name) + '</h1>\n<table class="meta">' + meta.map(function(m) { return '<tr><td>' + m[0] + '</td><td>' + m[1] + '</td></tr>'; }).join("") + '</table>\n' +
+      (figures ? '<h2>Figures</h2>\n<dl class="fig">' + figures + '</dl>\n' : '') +
+      (charts.length ? '<h2>Charts</h2>\n' + charts.join("\n") + '\n' : '') + table +
+      '\n<footer>Made with BioPeek (https://peek.biolang.dev), which read the file in the browser. This report holds the file\u2019s figures and charts, not its records.</footer>\n</body>\n</html>\n';
+  }
+
+  function saveStatsReport(f, btn) {
+    var container = contentEl.querySelector(".vw-stats");
+    if (!container) return;
+    var label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Working\u2026";
+    hashFile(f, function(p) { btn.textContent = "SHA-256 " + Math.round(p * 100) + "%"; }).then(function(sha) {
+      var html = statsReportHtml(f, sha, container);
+      downloadBlob(new Blob([html], { type: "text/html" }), f.name.replace(/\.(gz|bgz|zst)$/i, "").replace(/\.[^.]+$/, "") + "_report.html");
+    }).catch(function(e) {
+      showToast("The report could not be made: " + (e && e.message || e));
+    }).then(function() {
+      btn.disabled = false;
+      btn.textContent = label;
+    });
+  }
+
+  // A BioLang notebook for the open file: the records shown, BioPeek's
+  // figures, and cells that summarise and chart them
+  function saveNotebook(f) {
+    var view = describeView(f);
+    if (!core.notebookFromView(view, { made: "", version: "", bytes: 0, size: "", shown: 0, total: 0 })) {
+      showToast("BioLang has no reader for " + (f.parsed.label || f.parsed.format) + " files, so no notebook can read this one");
+      return;
+    }
+    var fmt = f.bam ? "bam" : f.parsed.format, stats = shownStats(f);
+    var figures = Object.keys(stats).map(function(k) { var a = Metrics && Metrics.about(fmt, k); return [k, typeof stats[k] === "number" ? stats[k].toLocaleString("en-US") : String(stats[k]), a ? a.what : ""]; });
+    var groupCol = -1;
+    if (f.parsed.format === "csv" || f.parsed.format === "tsv") {
+      var sample = f.parsed.rows.slice(0, 5000);
+      for (var ci = 0; ci < f.parsed.columns.length && groupCol < 0; ci++) {
+        if (f.parsed.colTypes[ci] === "num") continue;
+        var seen = new Set();
+        for (var i = 0; i < sample.length && seen.size <= 30; i++) seen.add(String(sample[i][ci]));
+        if (seen.size >= 2 && seen.size <= 30 && seen.size < sample.length) groupCol = ci;
+      }
+    }
+    var whole = f.fileRef ? hashFile(f) : Promise.resolve(f.text && !f.truncated ? core.sha256().update(new TextEncoder().encode(f.text)).hex() : null);
+    whole.then(function(sha) {
+      var text = core.notebookFromView(view, {
+        sha256: sha, bytes: f.fileRef ? f.fileRef.size : f.size, size: formatBytes(f.size), version: productVersion(), made: new Date().toISOString(),
+        shown: getFilteredRows(f).length, total: f.parsed.rows.length, figures: figures, groupCol: groupCol,
+        partial: !!((f.truncated && !f._loadedInFull) || f._paged || f.parsed._streaming), protein: f.parsed.seqType === "protein", warnings: f.parsed.warnings || []
+      });
+      downloadBlob(new Blob([text], { type: "text/markdown" }), f.name.replace(/\.(gz|bgz|zst)$/i, "").replace(/\.[^.]+$/, "") + ".bln");
+      showToast("Notebook saved: open it with bl notebook, or in BioLang Studio");
+    }).catch(function(e) { showToast("The notebook could not be made: " + (e && e.message || e)); });
   }
 
   function downloadStats(f, format) {
@@ -4542,6 +6731,12 @@
     var btnCopy = document.createElement("button");
     btnCopy.className = "vw-stats-btn"; btnCopy.textContent = "Copy";
     btnCopy.addEventListener("click", function() { copyStats(f, btnCopy); });
+    var btnReport = document.createElement("button");
+    btnReport.className = "vw-stats-btn";
+    btnReport.textContent = "Save report";
+    btnReport.title = "One HTML page with the file's SHA-256, these figures and charts, and what they cover; no records";
+    btnReport.addEventListener("click", function() { saveStatsReport(f, btnReport); });
+    bar.appendChild(btnReport);
     bar.appendChild(btnJson);
     bar.appendChild(btnTsv);
     bar.appendChild(btnCopy);
@@ -4590,6 +6785,7 @@
         var spark = svgSparkline(sparkData[key], 50, 16, "#a78bfa");
         if (spark) valueDiv.appendChild(spark);
       }
+      addAbout(card, Metrics && Metrics.about(f.bam ? "bam" : f.parsed.structure ? "structure" : f.parsed.format, key), figureScope(f, key));
       container.appendChild(card);
     });
 
@@ -4617,12 +6813,17 @@
       return v && v.seen > v.kept.length ? " (" + v.kept.length.toLocaleString() + " of " + v.seen.toLocaleString() + " records, sampled from the whole file)" : " (whole file)";
     };
 
+    // What a click on a bar picks: by chromosome, by width
+    var byChromPick = function(col) { return { label: function(r) { var c = String(r[col] || ""); return c && c !== "*" ? c : null; } }; };
+    var widthPick = { value: function(r) { return r[2] - r[1]; } };
+
     // FASTA: Length distribution + GC content
     if (f.parsed.format === "fasta") {
       var lenVals = valuesOf("length", function() { return f.parsed.rows.map(function(r) { return r[2]; }); });
-      addChartCard(container, "Length Distribution" + valueNote("length"), svgHistogram(lenVals, { color: "#34d399", label: "Sequence length (bp)" }), 3);
+      addChartCard(container, "Length Distribution" + valueNote("length"), svgHistogram(lenVals, { color: "#34d399", label: "Sequence length (bp)" }), 3,
+        { value: function(r) { return r[2]; } });
       if (f.parsed.seqType !== "protein") addChartCard(container, "GC Content Distribution" + valueNote("gc"),
-        whole ? svgHistogram(valuesOf("gc"), { color: "#22d3ee", label: "GC %", bins: 30 }) : svgGcContent(f.parsed), 3);
+        whole ? svgHistogram(valuesOf("gc"), { color: "#22d3ee", label: "GC %", bins: 30 }) : svgGcContent(f.parsed), 3, { value: rowGc(f.parsed) });
 
       // GC sliding window plot (first sequence only, if long enough)
       if (f.parsed.seqType !== "protein") {
@@ -4648,16 +6849,19 @@
       addChartCard(container, "Per-Base Quality" + (whole ? " (whole file)" : firstOnly),
         whole ? svgPerBaseQuality([], { totals: whole.perBase }) : svgPerBaseQuality(f.parsed.rows), 3);
       var fqLens = valuesOf("length", function() { return f.parsed.rows.map(function(r) { return r[1]; }); });
-      addChartCard(container, "Read Length Distribution" + valueNote("length"), svgHistogram(fqLens, { color: "#60a5fa", label: "Read length (bp)" }), 3);
+      addChartCard(container, "Read Length Distribution" + valueNote("length"), svgHistogram(fqLens, { color: "#60a5fa", label: "Read length (bp)" }), 3,
+        { value: function(r) { return r[1]; } });
       var fqQuals = valuesOf("quality", function() { return f.parsed.rows.map(function(r) { return parseFloat(r[2]); }); });
-      addChartCard(container, "Mean Quality Distribution" + valueNote("quality"), svgHistogram(fqQuals, { color: "#34d399", label: "Mean Phred score" }), 3);
+      addChartCard(container, "Mean Quality Distribution" + valueNote("quality"), svgHistogram(fqQuals, { color: "#34d399", label: "Mean Phred score" }), 3,
+        { value: function(r) { return parseFloat(r[2]); } });
     }
 
     // VCF: Variant type donut + Chromosome distribution
     if (f.parsed.format === "vcf") {
-      addChartCard(container, "Variant Types" + exactly, svgVariantDonut(whole ? whole.cards : f.parsed.stats), 2);
-      addChartCard(container, "Variants by Chromosome" + exactly, byChrom(f.parsed.rows, 0), 3);
-      addChartCard(container, "Variants along Chromosomes" + exactly, along(f.parsed.rows, { chrom: 0, start: 1, end: 1, noun: "variants" }), "full");
+      addChartCard(container, "Variant Types" + exactly, svgVariantDonut(whole ? whole.cards : f.parsed.stats), 2, { label: function(r) { return core.vcfKind(r); } });
+      var variantRows = f.parsed.rows.filter(core.vcfHasAlt);
+      addChartCard(container, "Variants by Chromosome" + exactly, byChrom(variantRows, 0), 3, { label: function(r) { return core.vcfHasAlt(r) ? r[0] : null; } });
+      addChartCard(container, "Variants along Chromosomes" + exactly, along(variantRows, { chrom: 0, start: 1, end: 1, oneBased: true, noun: "variants" }), "full");
     }
 
     // BED and its relatives: sizes, chromosomes and positions; bedGraph
@@ -4667,20 +6871,38 @@
       var bedSizes = chartRows.map(function(r) { return r[2] - r[1]; });
       if (bedSub === "bedgraph") {
         addChartCard(container, "Signal along Chromosomes" + exactly, along(bedRows, { chrom: 0, start: 1, end: 2, value: 3, noun: "intervals" }), "full");
-        addChartCard(container, "Value Distribution" + sampled, svgHistogram(chartRows.map(function(r) { return r[3]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "Value" }), 3);
-        addChartCard(container, "Intervals by Chromosome" + exactly, byChrom(bedRows, 0), 3);
+        addChartCard(container, "Value Distribution" + sampled, svgHistogram(chartRows.map(function(r) { return r[3]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "Value" }), 3,
+          { value: function(r) { return r[3]; } });
+        addChartCard(container, "Intervals by Chromosome" + exactly, byChrom(bedRows, 0), 3, byChromPick(0));
       } else if (bedSub === "narrowpeak" || bedSub === "broadpeak") {
         addChartCard(container, "Peaks along Chromosomes" + exactly, along(bedRows, { chrom: 0, start: 1, end: 2, noun: "peaks" }), "full");
-        addChartCard(container, "Peak Width Distribution" + sampled, svgHistogram(bedSizes, { color: "#fbbf24", label: "Peak width (bp)" }), 3);
-        addChartCard(container, "Signal Value Distribution" + sampled, svgHistogram(chartRows.map(function(r) { return r[6]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "signalValue" }), 3);
+        addChartCard(container, "Peak Width Distribution" + sampled, svgHistogram(bedSizes, { color: "#fbbf24", label: "Peak width (bp)" }), 3, widthPick);
+        addChartCard(container, "Signal Value Distribution" + sampled, svgHistogram(chartRows.map(function(r) { return r[6]; }).filter(function(v) { return !isNaN(v); }), { color: "#7c3aed", label: "signalValue" }), 3,
+          { value: function(r) { return r[6]; } });
         var qs = chartRows.map(function(r) { return r[8]; }).filter(function(v) { return !isNaN(v) && v >= 0; });
-        if (qs.length) addChartCard(container, "q-value Distribution (-log10)" + sampled, svgHistogram(qs, { color: "#22d3ee", label: "-log10 q" }), 3);
-        addChartCard(container, "Peaks by Chromosome" + exactly, byChrom(bedRows, 0), 3);
+        if (qs.length) addChartCard(container, "q-value Distribution (-log10)" + sampled, svgHistogram(qs, { color: "#22d3ee", label: "-log10 q" }), 3,
+          { value: function(r) { return r[8] >= 0 ? r[8] : NaN; } });
+        addChartCard(container, "Peaks by Chromosome" + exactly, byChrom(bedRows, 0), 3, byChromPick(0));
       } else {
-        addChartCard(container, "Region Size Distribution" + sampled, svgHistogram(bedSizes, { color: "#fbbf24", label: "Region size (bp)" }), 3);
-        addChartCard(container, "Regions by Chromosome" + exactly, byChrom(bedRows, 0), 3);
+        addChartCard(container, "Region Size Distribution" + sampled, svgHistogram(bedSizes, { color: "#fbbf24", label: "Region size (bp)" }), 3, widthPick);
+        addChartCard(container, "Regions by Chromosome" + exactly, byChrom(bedRows, 0), 3, byChromPick(0));
         addChartCard(container, "Regions along Chromosomes" + exactly, along(bedRows, { chrom: 0, start: 1, end: 2, noun: "regions" }), "full");
       }
+    }
+
+    // PAF: a dot plot, and each alignment's identity and MAPQ
+    if (f.parsed.format === "paf" && f.parsed.paf) {
+      var dot = document.createElement("div");
+      dot.innerHTML = Hits.dotPlot(f.parsed.paf.rows);
+      addChartCard(container, "Dot plot (targets across, queries up)" + (f.truncated || f.parsed._streaming ? " \u2014 loaded part" : ""), dot.firstChild, "full");
+      addChartCard(container, "Identity of each alignment (matches / block)", svgHistogram(f.parsed.paf.rows.map(function(r) { return r[10] ? r[9] / r[10] * 100 : NaN; }), { color: "#fb7185", label: "Identity %", bins: 40 }), 3);
+      addChartCard(container, "MAPQ", svgHistogram(f.parsed.paf.rows.map(function(r) { return r[11]; }), { color: "#a78bfa", label: "MAPQ", bins: 30 }), 3);
+    }
+    // BLAST tabular: % identity and bit scores
+    if (f.parsed.format === "blast" && f.parsed.blast) {
+      var bc = f.parsed.columns, pi = bc.indexOf("pident"), bs = bc.indexOf("bitscore");
+      if (pi !== -1) addChartCard(container, "% identity of each hit", svgHistogram(f.parsed.rows.map(function(r) { return r[pi]; }), { color: "#facc15", label: "% identity", bins: 40 }), 3);
+      if (bs !== -1) addChartCard(container, "Bit score of each hit", svgHistogram(f.parsed.rows.map(function(r) { return r[bs]; }), { color: "#22d3ee", label: "Bit score", bins: 40 }), 3);
     }
 
     // GenBank/EMBL: a map of each record's features, and feature types
@@ -4691,36 +6913,73 @@
       var gbEntries = Object.entries(gbTypes).sort(function(a, b) { return b[1] - a[1]; }).slice(0, 12);
       if (gbEntries.length) addChartCard(container, "Feature Types", svgBarChart(gbEntries.map(function(e) {
         return { label: e[0], value: e[1], color: featureColour(e[0]) };
-      }), { labelWidth: 100 }), 3);
+      }), { labelWidth: 100 }), 3, { label: function(r) { return r[1] !== "source" ? r[1] : null; } });
       var gbLens = f.parsed.rows.filter(function(r) { return r[1] !== "source"; }).map(function(r) { return r[5]; });
-      if (gbLens.length) addChartCard(container, "Feature Lengths", svgHistogram(gbLens, { color: "#7c3aed", label: "Length (bp)" }), 3);
+      if (gbLens.length) addChartCard(container, "Feature Lengths", svgHistogram(gbLens, { color: "#7c3aed", label: "Length (bp)" }), 3,
+        { value: function(r) { return r[1] !== "source" ? r[5] : NaN; } });
     }
 
     // GFF: Feature types + Chromosome distribution
     if (f.parsed.format === "gff") {
-      addChartCard(container, "Feature Types" + exactly, whole ? svgFeatureTypeBars(whole.types) : svgFeatureTypes(f.parsed.rows), 3);
-      addChartCard(container, "Features by Chromosome" + exactly, byChrom(f.parsed.rows, 0), 3);
-      addChartCard(container, "Features along Chromosomes" + exactly, along(f.parsed.rows, { chrom: 0, start: 3, end: 4, noun: "features" }), "full");
+      addChartCard(container, "Feature Types" + exactly, whole ? svgFeatureTypeBars(whole.types) : svgFeatureTypes(f.parsed.rows), 3, { label: function(r) { return r[2]; } });
+      addChartCard(container, "Features by Chromosome" + exactly, byChrom(f.parsed.rows, 0), 3, byChromPick(0));
+      addChartCard(container, "Features along Chromosomes" + exactly, along(f.parsed.rows, { chrom: 0, start: 3, end: 4, oneBased: true, noun: "features" }), "full");
     }
 
     // SAM: MAPQ distribution + Chromosome distribution + Read length distribution
     if (f.parsed.format === "sam") {
       var samWhole = whole && !f.bam;
       var mapqs = (samWhole ? chartRows : f.parsed.rows).map(function(r) { return r[4]; });
-      addChartCard(container, "Mapping Quality Distribution" + (samWhole ? sampled : firstOnly), svgHistogram(mapqs, { color: "#a78bfa", label: "MAPQ", bins: 30 }), 3);
-      addChartCard(container, "Alignments by Chromosome" + (samWhole ? exactly : firstOnly), samWhole ? svgChromBars(whole.chrom) : svgChromDistribution(f.parsed.rows, 2), 3);
+      addChartCard(container, "Mapping Quality Distribution" + (samWhole ? sampled : firstOnly), svgHistogram(mapqs, { color: "#a78bfa", label: "MAPQ", bins: 30 }), 3,
+        { value: function(r) { return r[4]; } });
+      addChartCard(container, "Alignments by Chromosome" + (samWhole ? exactly : firstOnly), samWhole ? svgChromBars(whole.chrom) : svgChromDistribution(f.parsed.rows, 2), 3, byChromPick(2));
       var readLens = (samWhole ? chartRows : f.parsed.rows).filter(function(r) { return r[9] && r[9] !== "*"; }).map(function(r) { return r[9].length; });
-      if (readLens.length) addChartCard(container, "Read Length Distribution" + (samWhole ? sampled : firstOnly), svgHistogram(readLens, { color: "#22d3ee", label: "Read length (bp)" }), 3);
-      addChartCard(container, "Alignments along Chromosomes" + (samWhole ? exactly : firstOnly), samWhole ? svgPositionTrackFromBins(whole.positions, { chrom: 2, start: 3, end: 3, noun: "alignments" }) : svgPositionTrack(f.parsed.rows, { chrom: 2, start: 3, end: 3, noun: "alignments" }), "full");
+      if (readLens.length) addChartCard(container, "Read Length Distribution" + (samWhole ? sampled : firstOnly), svgHistogram(readLens, { color: "#22d3ee", label: "Read length (bp)" }), 3,
+        { value: function(r) { return r[9] && r[9] !== "*" ? r[9].length : NaN; } });
+      addChartCard(container, "Alignments along Chromosomes" + (samWhole ? exactly : firstOnly), samWhole ? svgPositionTrackFromBins(whole.positions, { chrom: 2, start: 3, end: 3, noun: "alignments" }) : svgPositionTrack(f.parsed.rows, { chrom: 2, start: 3, end: 3, oneBased: true, noun: "alignments" }), "full");
       if (f.bam) addBamCharts(container, f);
     }
 
-    // CSV/TSV: Histograms for numeric columns (up to 4)
+    // 10x matrix: the genes with the most counts, as Scanpy's highest_expr_genes
+    if (f.mtx && f.mtx.top.length) {
+      addChartCard(container, "Genes with the most counts (% of all counts)", svgBarChart(f.mtx.top.map(function(g) { return { label: g.name, value: Number(g.share.toFixed(2)), color: "#7c3aed" }; }), { labelWidth: 110 }), 3);
+    }
+
+    // Structures: backbone angles and contacts of the first model
+    var sInfo = f.parsed.structure;
+    if (sInfo && sInfo.kind !== "molecules" && sInfo.residues) {
+      if (!f._geometry) {
+        var angles = Structure.phiPsi(sInfo).filter(function(a) { return a.phi !== null && a.psi !== null; });
+        f._geometry = { angles: angles, contacts: Structure.contacts(sInfo, 8) };
+      }
+      var geo = f._geometry, ofModel = sInfo.models.length > 1 ? ", model " + sInfo.models[0] : "";
+      if (geo.angles.length) addChartCard(container, "Ramachandran plot: \u03c6 and \u03c8 of " + geo.angles.length.toLocaleString() + " amino acids" + ofModel, svgRamachandran(geo.angles, sInfo), 3);
+      if (geo.contacts.order.length > 1) addChartCard(container, "Contact map: " + (geo.contacts.pairs.length / 2).toLocaleString() + " pairs within 8 \u00c5 (C\u03b1; C1\u2032 for nucleotides)" + ofModel, svgContactMap(geo.contacts, sInfo), 3);
+    }
+
+    // Small molecules: weights and sizes
+    if (f.parsed.structure && f.parsed.structure.kind === "molecules" && f.parsed.rows.length > 1) {
+      var wCol = f.parsed.columns.indexOf("weight"), hCol = f.parsed.columns.indexOf("heavy_atoms");
+      addChartCard(container, "Molecular weight (g/mol)", svgHistogram(f.parsed.rows.map(function(r) { return r[wCol]; }), { color: "#2dd4bf", label: "g/mol", bins: 30 }), 3,
+        { value: function(r) { return r[wCol]; } });
+      addChartCard(container, "Heavy atoms per molecule", svgHistogram(f.parsed.rows.map(function(r) { return r[hCol]; }), { color: "#a78bfa", label: "heavy atoms", bins: 30 }), 3,
+        { value: function(r) { return r[hCol]; } });
+    }
+
+    // CSV/TSV: plots for a table BioPeek recognises, then histograms for
+    // numeric columns (up to 4)
+    if ((f.parsed.format === "csv" || f.parsed.format === "tsv") && Plots && f._recognised !== "off") {
+      var known = Plots.recognise(f.parsed.columns, f.parsed.colTypes);
+      if (known) addRecognisedPlots(container, f, known, whole && whole.plots ? " (whole file)" : firstOnly, whole && whole.plots);
+    }
     if (f.parsed.format === "csv" || f.parsed.format === "tsv") {
       var numCharts = svgNumericColumns(whole ? { parsed: { columns: f.parsed.columns, colTypes: f.parsed.colTypes, rows: chartRows } } : f);
       numCharts.slice(0, 4).forEach(function(nc) {
-        addChartCard(container, nc.col + " Distribution" + (whole ? sampled : (nc.sampled ? " (10,000 rows sampled evenly)" : "") + firstOnly), nc.svg, 2);
+        var ci = f.parsed.columns.indexOf(nc.col);
+        addChartCard(container, nc.col + " Distribution" + (whole ? sampled : (nc.sampled ? " (10,000 rows sampled evenly)" : "") + firstOnly), nc.svg, 2,
+          ci < 0 ? null : { value: function(r) { return typeof r[ci] === "number" ? r[ci] : NaN; } });
       });
+      addTableCharts(container, f, firstOnly);
     }
 
     // Feature 8: Stats comparison across tabs
@@ -4730,8 +6989,15 @@
     // a preview keeps the card: the stats above then cover every record, but
     // the per-column table (count, unique, min, max, median, stdev) is only
     // here, so it stays, along with any table already computed.
-    if (f.bam && f.truncated) {
+    // A CRAM opened with its .crai: any region of it
+    // A CRAM: any region of it through its .crai, or how to get one
+    if (f.shared && f.shared.label === "CRAM" && !f.shared.region) container.appendChild(sharedPartialCard(f));
+    if (f.pq && f.truncated) {
+      container.appendChild(parquetPartialCard(f));
+    } else if (f.bam && f.truncated) {
       container.appendChild(bamPartialCard(f));
+    } else if (f.shared && f.shared.region) {
+      container.appendChild(sharedPartialCard(f));
     } else if (f.truncated || f._loadedInFull) {
       var warn = document.createElement("div");
       warn.className = "vw-stat-card";
@@ -4748,7 +7014,8 @@
         '</div>' +
         '<div style="font-size:13px;color:var(--vw-text-dim);margin:6px 0">' + (f._paged ? loadedRows + ' records on this page of ' + f._paged.records.toLocaleString() +
           (f._fullStats && f._fullStats.charts ? ' — the charts above that say so cover the whole file; the rest reflect this page.' : ' — stats above reflect this page; Compute Full-File Stats covers the whole file.') + '</div>' : loadedRows + ' records loaded' +
-        (f._fullStats && f._fullStats.charts && isReallyPartial ? ' — the charts above that say so cover the whole file; the rest reflect the loaded portion.'
+        (f._fullStats && f._fullStats.charts && f._fullStats.charts.cards && isReallyPartial ? ' — the figures above and the charts that say so cover the whole file; the rest reflect the loaded portion.'
+          : f._fullStats && f._fullStats.charts && isReallyPartial ? ' — the charts above that say so cover the whole file; the rest reflect the loaded portion.'
           : isReallyPartial ? ' — stats above reflect only the loaded portion.' : f._loadedInFull ? ' — stats above cover the whole file.' : '.') + '</div>');
 
       // Full-file stats button (only if we have the File reference)
@@ -4799,6 +7066,8 @@
               if (barEl) barEl.style.width = pct + "%";
             }, function(stats) {
               f._fullStats = stats;
+              // The figures now cover the whole record, not its loaded part
+              if (f.parsed._cutRecord && f.parsed.stats) delete f.parsed.stats["Cut record"];
               // Update summary cache with full stats
               updateSummaryCacheFromFullStats(f, stats);
               computeBtn.style.display = "none";
@@ -4862,8 +7131,8 @@
       case "sam": return c !== 64;
       case "bed":
         if (c === 35) return false;
-        var word = String.fromCharCode.apply(null, buf.subarray(i, i + 7));
-        return !/^(track|browser)\b/.test(word);
+        var word = String.fromCharCode.apply(null, buf.subarray(i, i + 8));
+        return !/^(track|browser)(\s|$)/.test(word);
       case "csv": case "tsv": return n > 0;
       case "fasta": return c === 62;
       case "fastq": return n % 4 === 0;
@@ -4949,7 +7218,7 @@
     entry.parsed.rows = rows;
     _cachedFile = null; _cachedAll = null; _filterCache = null;
     currentPage = 0;
-    if (files[activeTab] === entry) { renderView(); updateFooter(entry); }
+    if (files[activeTab] === entry) { renderView(); updateToolbar(); updateFooter(entry); }
   }
 
   async function startPagedView(entry) {
@@ -5095,20 +7364,39 @@
   // feature type and position (in POSITION_BIN bins), a VCF's variant types,
   // and a uniform sample of records (CHART_SAMPLE) for the distributions.
   var CHART_SAMPLE = 10000;
+  // A VCF's site columns (CHROM to INFO): all the whole-file pass needs. A
+  // file with thousands of samples (1000 Genomes: 2,504) would otherwise be
+  // split into every genotype and keep them for the chart sample, which ran
+  // the page out of memory.
+  var VCF_SITE = 8;
+  function vcfSiteText(text) {
+    var out = [], at = 0;
+    while (at < text.length) {
+      var nl = text.indexOf("\n", at), end = nl === -1 ? text.length : nl, cut = at;
+      for (var k = 0; k < VCF_SITE && cut !== -1 && cut < end; k++) { cut = text.indexOf("\t", cut) ; if (cut === -1 || cut >= end) { cut = -1; break; } cut++; }
+      out.push(text.substring(at, cut === -1 ? end : cut - 1));
+      at = end + 1;
+    }
+    return out.join("\n") + (text.charAt(text.length - 1) === "\n" ? "\n" : "");
+  }
+  var MAX_QUALITY_POSITIONS = 50000;
   var POSITION_BIN = 5000;
+  // Starts of VCF, GFF and SAM are 1-based; BED's are 0-based.
   var CHART_LAYOUT = {
-    vcf: { chrom: 0, start: 1, end: 1 },
+    vcf: { chrom: 0, start: 1, end: 1, oneBased: true },
     bed: { chrom: 0, start: 1, end: 2 },
-    gff: { chrom: 0, start: 3, end: 4, type: 2 },
-    sam: { chrom: 2, start: 3, end: 3 }
+    gff: { chrom: 0, start: 3, end: 4, type: 2, oneBased: true },
+    sam: { chrom: 2, start: 3, end: 3, oneBased: true }
   };
   function chartAccumulator(f) {
     var fmt = f.parsed.format, layout = CHART_LAYOUT[fmt];
     var tabular = !!layout || fmt === "csv" || fmt === "tsv";
     var valueTrack = fmt === "bed" && f.parsed.subtype === "bedgraph";
-    var header = null, seen = 0, sample = [], chrom = {}, types = {}, positions = {};
+    var header = null, seen = 0, sample = [], chrom = {}, allChroms = {}, types = {}, positions = {};
     var variants = { snps: 0, indels: 0, other: 0, refOnly: 0, ti: 0, tv: 0 };
     var values = {}, perBase = { sums: [], counts: [] };
+    // The summary cards of the whole file (VCF's are counted below)
+    var summary = fmt === "vcf" ? null : core.wholeFileSummary(f.parsed);
     function keepRow(row) {
       seen++;
       if (sample.length < CHART_SAMPLE) sample.push(row);
@@ -5119,10 +7407,14 @@
     function place(r) {
       var c = String(r[layout.chrom] || "");
       if (!c || c === "*") return;
+      allChroms[c] = true;
+      // The charts count a VCF's variants, as its summary does
+      if (fmt === "vcf" && !core.vcfHasAlt(r)) return;
       chrom[c] = (chrom[c] || 0) + 1;
       if (layout.type !== undefined) { var t = String(r[layout.type] || ""); if (t) types[t] = (types[t] || 0) + 1; }
       var st = Number(r[layout.start]), en = Number(r[layout.end]);
       if (!isFinite(st)) return;
+      if (layout.oneBased) st -= 1;
       if (!isFinite(en) || en < st) en = st;
       var v = valueTrack ? Number(r[3]) : 1;
       if (isNaN(v)) return;
@@ -5167,7 +7459,7 @@
           text = text.substring(at);
           if (!text) return;
         }
-        var parsed = parseFile(f.name, header + text);
+        var parsed = parseFile(f.name, fmt === "vcf" ? vcfSiteText(header + text) : header + text);
         var rows = parsed.rows;
         if (fmt === "vcf") {
           var v = vcfVariantStats(rows);
@@ -5175,9 +7467,14 @@
         }
         for (var i = 0; i < rows.length; i++) {
           if (layout) place(rows[i]);
+          if (summary) summary.row(rows[i]);
           keepRow(rows[i]);
         }
       },
+      // A FASTA line and a FASTQ read, for the summary cards.
+      fastaLine: function(line) { if (summary) summary.fastaLine(line); },
+      flatLine: function(line) { if (summary) summary.flatLine(line); },
+      fastqRead: function(len, qual) { if (summary) summary.fastqRead(len, qual); },
       // One record's number for a distribution (FASTA and FASTQ).
       value: function(key, v) {
         if (typeof v !== "number" || isNaN(v)) return;
@@ -5186,9 +7483,9 @@
         if (r.kept.length < CHART_SAMPLE) r.kept.push(v);
         else { var j = Math.floor(Math.random() * r.seen); if (j < CHART_SAMPLE) r.kept[j] = v; }
       },
-      // A FASTQ quality line, for the per-base chart (first 150 positions).
+      // A FASTQ quality line, for the per-base chart.
       quality: function(q) {
-        var n = Math.min(q.length, 150);
+        var n = Math.min(q.length, MAX_QUALITY_POSITIONS);
         for (var p = 0; p < n; p++) {
           perBase.sums[p] = (perBase.sums[p] || 0) + q.charCodeAt(p) - 33;
           perBase.counts[p] = (perBase.counts[p] || 0) + 1;
@@ -5196,12 +7493,12 @@
       },
       result: function() {
         var out = { sample: sample, sampled: seen > sample.length, records: seen, chrom: chrom, types: types,
-          positions: positions, values: values, perBase: perBase, cards: null };
+          positions: positions, values: values, perBase: perBase, cards: summary ? summary.result() : null };
         if (fmt === "vcf") {
           out.cards = {
             "Variants": seen - variants.refOnly, "SNPs": variants.snps, "Indels": variants.indels, "Other": variants.other,
             "Ti/Tv ratio": variants.tv ? (variants.ti / variants.tv).toFixed(2) : "N/A",
-            "Chromosomes": Object.keys(chrom).length
+            "Chromosomes": Object.keys(allChroms).length
           };
           if (variants.refOnly) out.cards["No-variant records"] = variants.refOnly;
         }
@@ -5214,7 +7511,13 @@
   // A compressed file is read through its decompressor, a plain one in
   // slices decoded as one stream, so no character is split between pieces.
   async function fileTextPieces(f, chunk) {
-    if (f._gz) return openGzText(f.fileRef);
+    if (f._gz) {
+      // Whole-file figures of a VCF read its first eight columns
+      // (VCF_SITE): a BCF's genotypes are not written for them
+      var gz = await openGzText(f.fileRef);
+      if (gz.sitesOnly && f.parsed.format === "vcf") gz.sitesOnly();
+      return gz;
+    }
     var file = f.fileRef, pos = 0, dec = new TextDecoder();
     return {
       next: async function() {
@@ -5241,6 +7544,10 @@
     var totalRows = 0;
     var headerSkipped = false;
 
+    // A recognised table's plot columns (volcano, Manhattan, QQ)
+    var plotKnown = (fmt === "csv" || fmt === "tsv") && Plots && f._recognised !== "off" ? Plots.recognise(f.parsed.columns, colTypes) : null;
+    var plotRows = plotKnown ? Plots.collector(plotKnown) : null;
+
     // Per-column accumulators
     var colStats = [];
     for (var ci = 0; ci < colCount; ci++) {
@@ -5248,7 +7555,8 @@
         count: 0,
         numCount: 0,
         sum: 0,
-        sumSq: 0, // for Welford's variance
+        mean: 0, // running mean and sum of squared differences (Welford),
+        m2: 0,   // so large coordinates keep their variance
         min: Infinity,
         max: -Infinity,
         // Reservoir sample for median approximation (keep 10000)
@@ -5264,6 +7572,8 @@
       if (fmt === "sam") return line.charAt(0) === "@";
       if (fmt === "fasta") return line.charAt(0) === ">";
       if (fmt === "fastq") return false; // handled differently
+      // BED and its kinds: comments and UCSC track / browser lines
+      if (fmt === "bed") return line.charAt(0) === "#" || /^(track|browser)(\s|$)/.test(line);
       return false;
     }
 
@@ -5277,12 +7587,26 @@
     var isFasta = (fmt === "fasta");
     var isFastq = (fmt === "fastq");
     var fastqLineInRecord = 0; // 0=header, 1=seq, 2=plus, 3=qual
-    var fastaSeqLen = 0, fastaGc = 0, fastaAt = 0;
+    var fastqSeqLen = 0;
+    var fastaSeqLen = 0, fastaGc = 0, fastaAt = 0, fastaOpen = false;
     var charts = chartAccumulator(f);
+    // Each column by its name: the FASTA and FASTQ readers give
+    // [id, description, length, (gc_pct,) sequence] and
+    // [id, length, avg_qual, sequence, quality].
+    function columnOf(name) { return f.parsed.columns.indexOf(name); }
+    var COL = {
+      id: columnOf("id"), description: columnOf("description"), length: columnOf("length"),
+      gc: columnOf("gc_pct"), avgQual: columnOf("avg_qual"), sequence: columnOf("sequence"), quality: columnOf("quality")
+    };
     function finishFasta() {
-      accumulateValue(1, fastaSeqLen); // col 1 = sequence (track length)
+      accumulateValue(COL.length, fastaSeqLen);
+      if (fastaGc + fastaAt > 0) {
+        var gcPct = Math.round(fastaGc / (fastaGc + fastaAt) * 1000) / 10;
+        accumulateValue(COL.gc, gcPct);
+        charts.value("gc", fastaGc / (fastaGc + fastaAt) * 100);
+      }
+      countValue(COL.sequence);
       charts.value("length", fastaSeqLen);
-      if (fastaGc + fastaAt > 0) charts.value("gc", fastaGc / (fastaGc + fastaAt) * 100);
       totalRows++;
     }
 
@@ -5291,13 +7615,16 @@
 
       // FASTA: special handling — track sequence lengths
       if (isFasta) {
+        charts.fastaLine(line);
         if (line.charAt(0) === ">") {
-          if (fastaSeqLen > 0) finishFasta();
+          if (fastaOpen) finishFasta(); // also a record with no sequence
+          fastaOpen = true;
           fastaSeqLen = 0; fastaGc = 0; fastaAt = 0;
-          // col 0 = name
-          var fastaName = line.substring(1).split(/\s/)[0];
-          accumulateValue(0, fastaName);
+          var fastaHeader = line.substring(1);
+          accumulateValue(COL.id, fastaHeader.split(/\s/)[0]);
+          accumulateValue(COL.description, fastaHeader);
         } else {
+          fastaOpen = true;
           fastaSeqLen += line.length;
           for (var gi = 0; gi < line.length; gi++) {
             var ch = line.charCodeAt(gi) | 32; // lower case
@@ -5313,39 +7640,49 @@
         if (fastqLineInRecord === 0) {
           // header line
           if (line.charAt(0) === "@") {
-            accumulateValue(0, line.substring(1).split(/\s/)[0]);
+            accumulateValue(COL.id, line.substring(1).split(/\s/)[0]);
           }
         } else if (fastqLineInRecord === 1) {
           // sequence
-          accumulateValue(1, line);
-          accumulateValue(1, line.length); // also track length as numeric
+          accumulateValue(COL.sequence, line);
+          accumulateValue(COL.length, line.length);
           charts.value("length", line.length);
+          fastqSeqLen = line.length;
         } else if (fastqLineInRecord === 3) {
           // quality
-          accumulateValue(3, line);
-          // Compute mean quality
+          countValue(COL.quality);
+          // Mean quality, as the table's avg_qual (one decimal)
           var qSum = 0;
           for (var qi = 0; qi < line.length; qi++) qSum += line.charCodeAt(qi) - 33;
           var meanQ = line.length > 0 ? qSum / line.length : 0;
-          accumulateValue(3, meanQ);
+          accumulateValue(COL.avgQual, Math.round(meanQ * 10) / 10);
           charts.value("quality", meanQ);
           charts.quality(line);
+          charts.fastqRead(fastqSeqLen, line);
           totalRows++;
         }
         fastqLineInRecord = (fastqLineInRecord + 1) % 4;
         return;
       }
 
+      // GenBank and EMBL: the summary reads them; they are not tables
+      if (fmt === "genbank") {
+        charts.flatLine(line);
+        return;
+      }
+
       // Tabular formats: split by delimiter
-      if (!headerSkipped && (fmt === "csv" || fmt === "tsv")) {
+      if (!headerSkipped && (fmt === "csv" || fmt === "tsv") && !f.parsed.noHeader) {
         headerSkipped = true;
         return; // skip header row
       }
       if (isHeaderLine(line)) return;
 
-      var fields = line.split(delim);
+      // CSV cells may be quoted and hold commas
+      var fields = fmt === "csv" ? splitCsvLine(line, ",") : fmt === "vcf" ? line.split(delim, VCF_SITE) : line.split(delim);
       if (fmt === "sam" && fields.length > 12) fields = fields.slice(0, 11).concat(fields.slice(11).join(" "));
       totalRows++;
+      if (plotRows) plotRows.row(fields);
 
       for (var ci = 0; ci < Math.min(fields.length, colCount); ci++) {
         var raw = fields[ci];
@@ -5358,15 +7695,22 @@
       }
     }
 
+    // A value seen, without keeping it (a whole sequence or quality string).
+    function countValue(ci) {
+      if (ci >= 0 && ci < colStats.length) { colStats[ci].count++; colStats[ci].onlyCounted = true; }
+    }
+
     function accumulateValue(ci, val) {
-      if (ci >= colStats.length) return;
+      if (ci < 0 || ci >= colStats.length) return;
       var cs = colStats[ci];
       cs.count++;
 
       if (typeof val === "number" && !isNaN(val)) {
         cs.numCount++;
         cs.sum += val;
-        cs.sumSq += val * val;
+        var delta = val - cs.mean;
+        cs.mean += delta / cs.numCount;
+        cs.m2 += delta * (val - cs.mean);
         if (val < cs.min) cs.min = val;
         if (val > cs.max) cs.max = val;
 
@@ -5423,24 +7767,24 @@
         columns: []
       };
       results.charts = charts.result();
+      if (plotRows) results.charts.plots = plotRows.result();
+      // A VCF's FORMAT and sample columns are counted, not summarised
+      if (fmt === "vcf") for (var vc = VCF_SITE; vc < colStats.length; vc++) { colStats[vc].count = totalRows; colStats[vc].onlyCounted = true; }
       for (var ci = 0; ci < colStats.length; ci++) {
         var cs = colStats[ci];
         var col = {
           name: f.parsed.columns[ci],
           type: colTypes[ci],
           count: cs.count,
-          unique: cs.uniq.result()
+          unique: cs.onlyCounted ? undefined : cs.uniq.result()
         };
         if (cs.numCount > 0) {
           col.numCount = cs.numCount;
           col.sum = cs.sum;
-          col.mean = cs.sum / cs.numCount;
+          col.mean = cs.mean;
           col.min = cs.min;
           col.max = cs.max;
-          // Variance via E[X^2] - (E[X])^2
-          var meanSq = cs.sumSq / cs.numCount;
-          var sqMean = col.mean * col.mean;
-          col.variance = Math.max(0, meanSq - sqMean);
+          col.variance = Math.max(0, cs.m2 / cs.numCount);
           col.stdev = Math.sqrt(col.variance);
           // Approximate median from reservoir
           if (cs.reservoir.length > 0) {
@@ -5460,6 +7804,8 @@
     // Start
     onProgress("Starting stream...", 0);
     readAll().catch(function(e) {
+      // also a failure while the view is drawn again with the results
+      if (window.console) console.error(e);
       var problem = e && e.message || String(e);
       onProgress("Stopped: " + problem, 100);
       if (onError) onError(problem);
@@ -5480,7 +7826,7 @@
     table.style.cssText = "width:100%;border-collapse:collapse;font-family:var(--vw-mono);font-size:12px;";
     var thead = document.createElement("thead");
     var htr = document.createElement("tr");
-    var heads = ["Column", "Type", "Count", "Unique", "Min", "Max", "Mean", "Median", "Stdev"];
+    var heads = ["Column", "Type", "Count", "Unique", "Min", "Max", "Mean", "Median", "SD (population)"];
     heads.forEach(function(h) {
       var th = document.createElement("th");
       th.textContent = h;
@@ -5521,8 +7867,8 @@
     var note = document.createElement("div");
     note.style.cssText = "font-size:12px;color:var(--vw-text-muted);margin-top:6px;font-family:var(--vw-sans);";
     note.textContent = exact
-      ? "Worked out from every row of the file. All values are exact."
-      : "Median values marked with ~ are approximated via reservoir sampling (10,000 samples). All other stats are exact.";
+      ? "Worked out from every row of the file. The standard deviation divides by n (population SD; R's sd() and pandas' std() divide by n \u2212 1)."
+      : "Median values marked with ~ are approximated via reservoir sampling (10,000 samples). The standard deviation divides by n (population SD; R's sd() and pandas' std() divide by n \u2212 1).";
     container.appendChild(note);
   }
 
@@ -5532,7 +7878,7 @@
     var rows = f.parsed.rows, columns = f.parsed.columns, colTypes = f.parsed.colTypes || [];
     var result = { totalRows: rows.length, fileSize: f.size || 0, columns: [] };
     for (var ci = 0; ci < columns.length; ci++) {
-      var count = 0, nums = [], sum = 0, sumSq = 0, min = Infinity, max = -Infinity;
+      var count = 0, nums = [], sum = 0, min = Infinity, max = -Infinity;
       var uniq = core.distinctCounter(Infinity); // the values are in memory already
       for (var ri = 0; ri < rows.length; ri++) {
         var v = rows[ri] ? rows[ri][ci] : undefined;
@@ -5541,7 +7887,7 @@
         if (colTypes[ci] === "num") {
           var n = typeof v === "number" ? v : parseFloat(v);
           if (!isNaN(n)) {
-            nums.push(n); sum += n; sumSq += n * n;
+            nums.push(n); sum += n;
             if (n < min) min = n;
             if (n > max) max = n;
           }
@@ -5552,10 +7898,11 @@
       if (nums.length > 0) {
         col.numCount = nums.length;
         col.sum = sum;
-        col.mean = sum / nums.length;
+        var moments = core.meanAndVariance(nums);
+        col.mean = moments.mean;
         col.min = min;
         col.max = max;
-        col.variance = Math.max(0, sumSq / nums.length - col.mean * col.mean);
+        col.variance = moments.variance;
         col.stdev = Math.sqrt(col.variance);
         nums.sort(function(a, b) { return a - b; });
         var mid = Math.floor(nums.length / 2);
@@ -5594,7 +7941,10 @@
     });
   }
 
-  function addChartCard(container, title, svgNode, span) {
+  // pick, when given, lets a click on a bar show its records in the table:
+  // { value: row -> number } for a histogram, { label: row -> text } for bars
+  // and slices; null or NaN for a record the chart leaves out.
+  function addChartCard(container, title, svgNode, span, pick) {
     var card = document.createElement("div");
     card.className = "vw-stat-card";
     // span "full": the whole row, whatever the number of grid columns
@@ -5602,7 +7952,9 @@
     card.innerHTML = '<div class="vw-stat-label">' + escapeHtml(title) + '</div>';
     // Fill the card: scale with it, up to 1.35 times the drawn size (the
     // width/height attributes stay, for Save PNG and screenshots)
-    var w0 = parseFloat(svgNode.getAttribute("width")), h0 = parseFloat(svgNode.getAttribute("height"));
+    // A chart with nothing to draw is a line of text ("(no positions)")
+    var drawn = svgNode.nodeType === 1;
+    var w0 = drawn ? parseFloat(svgNode.getAttribute("width")) : 0, h0 = drawn ? parseFloat(svgNode.getAttribute("height")) : 0;
     if (w0 > 0 && h0 > 0) {
       if (!svgNode.getAttribute("viewBox")) svgNode.setAttribute("viewBox", "0 0 " + w0 + " " + h0);
       svgNode.style.width = "100%";
@@ -5612,38 +7964,308 @@
       svgNode.style.margin = "0 auto";
     }
     card.appendChild(svgNode);
-    // Individual chart save button
+    // Save: PNG at twice or four times the size, or SVG to edit
     var saveBtn = document.createElement("button");
+    saveBtn.type = "button";
     saveBtn.className = "vw-chart-save";
-    saveBtn.textContent = "Save PNG";
-    saveBtn.title = "Save this chart as PNG image";
-    saveBtn.addEventListener("click", function() {
+    saveBtn.textContent = "Save \u25be";
+    saveBtn.title = "Save this chart as a PNG picture or as SVG";
+    var chartName = title.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "").toLowerCase();
+    core.saveMenu(saveBtn, function() {
       var svg = card.querySelector("svg");
-      if (!svg) return;
-      saveSingleChartPng(svg, title.replace(/[^a-zA-Z0-9]+/g, "_").toLowerCase());
+      if (!svg) return [];
+      return core.pngChoices(function(scale) { saveSingleChartPng(svg, chartName, scale); }).concat([{ label: "SVG (to edit)", run: function() { saveChartSvg(svg, chartName); } }]);
     });
     card.appendChild(saveBtn);
+    if (pick) pickable(svgNode, title, pick);
+    var scope = /\(([^()]*)\)\s*$/.exec(title);
+    addAbout(card, Metrics && Metrics.aboutChart(title), scope ? scope[1].charAt(0).toUpperCase() + scope[1].slice(1) : "The records loaded", true);
     container.appendChild(card);
+  }
+
+  // ── Recognised tables ─────────────────────────────────────────
+  // Differential expression results get a volcano and an MA plot, GWAS
+  // results a Manhattan and a QQ plot. A note says which columns led to the
+  // guess, with the thresholds to change and a way to turn the plots off.
+  function addRecognisedPlots(container, f, known, scopeNote, wholeFile) {
+    var o = f._plotOptions = f._plotOptions || { alpha: 0.05, lfc: 1 };
+    var cols = known.cols, columns = f.parsed.columns;
+    // the whole file's columns once Compute Full-File Stats has read them
+    var src = wholeFile || Plots.fromRows(f.parsed.rows, cols);
+    var note = document.createElement("div");
+    note.className = "vw-stat-card vw-recognised";
+    note.style.gridColumn = "1 / -1";
+    var text = document.createElement("p");
+    text.textContent = (known.kind === "de" ? "This table looks like differential expression results" : "This table looks like GWAS results") +
+      ", from " + known.why + ". The plots below follow from that; they are a first look, not a finding.";
+    note.appendChild(text);
+    var controls = document.createElement("div");
+    controls.className = "vw-recognised-controls";
+    var number = function(label, key, step) {
+      var l = document.createElement("label"), input = document.createElement("input");
+      l.textContent = label + " ";
+      input.type = "number"; input.step = step; input.value = o[key]; input.min = "0";
+      input.addEventListener("change", function() { var v = Number(input.value); if (isFinite(v) && v >= 0) { o[key] = v; renderView(); } });
+      l.appendChild(input);
+      controls.appendChild(l);
+    };
+    if (known.kind === "de") {
+      number((cols.adjusted ? "Adjusted p below" : "p below"), "alpha", "0.01");
+      number("|log2 fold change| at least", "lfc", "0.5");
+    }
+    var off = document.createElement("button");
+    off.type = "button";
+    off.className = "vw-tbtn";
+    off.textContent = "Not this kind of table";
+    off.addEventListener("click", function() { f._recognised = "off"; renderView(); });
+    controls.appendChild(off);
+    note.appendChild(controls);
+    if (f.truncated && !wholeFile) {
+      var partial = document.createElement("p");
+      partial.className = "vw-recognised-partial";
+      partial.textContent = "These plots cover the records loaded. Compute Full-File Stats, at the end of this page, draws them from the whole file.";
+      note.appendChild(partial);
+    }
+    container.appendChild(note);
+
+    var name = function(d) {
+      var g = src.name(d.i);
+      return (g ? String(g) + "  " : "") + (d.p !== undefined ? "p = " + Number(d.p).toPrecision(3) : "");
+    };
+    // a point opens its row in the table, when that row is loaded
+    var pick = function(d) { if (d.row >= 0) openAtRow(activeTab, d.row); };
+    var w = chartWidth(560);
+    if (known.kind === "de") {
+      var v = Plots.volcano(src, o);
+      var labels = Plots.topRows(v.points, 10).map(function(d) { return { x: d.x, y: d.y, text: String(src.name(d.i) || "") }; });
+      var pLabel = cols.adjusted ? "adjusted p" : "p";
+      addCanvasCard(container, "Volcano Plot" + scopeNote, {
+        points: v.points, xLabel: "log2 fold change (" + columns[cols.lfc] + ")", yLabel: "\u2212log10 " + pLabel + " (" + columns[cols.p] + ")", yFromZero: true,
+        hlines: [[-Math.log10(o.alpha), pLabel + " = " + o.alpha]], vlines: o.lfc > 0 ? [[-o.lfc], [o.lfc]] : [], labels: labels, name: name, pick: pick,
+        summary: "Volcano plot: " + v.counts.up + " up, " + v.counts.down + " down, " + v.counts.ns + " not significant"
+      }, w, 340, [["Up", v.counts.up], ["Down", v.counts.down], ["Not significant", v.counts.ns], ["Left out (NA)", v.counts.missing]]);
+      if (cols.mean >= 0) {
+        var m = Plots.ma(src, cols.meanLog, { alpha: o.alpha });
+        addCanvasCard(container, "MA Plot" + scopeNote, {
+          points: m.points, xLabel: (cols.meanLog ? "" : "log10 ") + columns[cols.mean], yLabel: "log2 fold change", hlines: [[0, ""]], name: name, pick: pick,
+          summary: "MA plot of " + m.points.length + " genes"
+        }, w, 300, [["Significant up", m.counts.up], ["Significant down", m.counts.down], ["Left out", m.counts.missing]]);
+      }
+    } else {
+      var man = Plots.manhattan(src);
+      addCanvasCard(container, "Manhattan Plot" + scopeNote, {
+        points: man.points, xLabel: "Chromosome", yLabel: "\u2212log10 p", yFromZero: true, xMin: 0,
+        xTicks: man.chroms.map(function(c) { return [(c.start + c.end) / 2, c.name.replace(/^chr/i, "")]; }),
+        hlines: [[-Math.log10(5e-8), "5\u00d710\u207b\u2078"], [5, "10\u207b\u2075"]], name: name, pick: pick,
+        summary: "Manhattan plot: " + man.genomeWide + " variants below 5e-8"
+      }, w, 320, [["p < 5\u00d710\u207b\u2078", man.genomeWide], ["p < 10\u207b\u2075", man.suggestive], ["Left out", man.missing]]);
+      var q = Plots.qq(src);
+      addCanvasCard(container, "QQ Plot" + scopeNote, {
+        points: q.points.map(function(d) { return { x: d.x, y: d.y, group: "one" }; }), xLabel: "Expected \u2212log10 p", yLabel: "Observed \u2212log10 p",
+        yFromZero: true, xMin: 0, diagonal: true, summary: "QQ plot, lambda " + q.lambda.toFixed(3)
+      }, Math.min(w, 380), 320, [["\u03bb (genomic inflation)", Number.isFinite(q.lambda) ? q.lambda.toFixed(3) : "N/A"], ["p-values", q.n]]);
+    }
+  }
+
+  // A canvas plot in a card, with its figures under it and a Save PNG
+  function addCanvasCard(container, title, spec, width, height, figures) {
+    var canvas = Plots.draw(spec, width, height);
+    var redraw = function(scale) { return Plots.draw(Object.assign({}, spec, { dpr: scale }), width, height); };
+    var card = document.createElement("div");
+    card.className = "vw-stat-card";
+    card.style.gridColumn = "span 3";
+    var label = document.createElement("div");
+    label.className = "vw-stat-label";
+    label.textContent = title;
+    card.appendChild(label);
+    card.appendChild(canvas);
+    var list = document.createElement("dl");
+    list.className = "vw-plot-figures";
+    (figures || []).forEach(function(fg) {
+      var dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = fg[0];
+      dd.textContent = typeof fg[1] === "number" ? fg[1].toLocaleString("en-US") : fg[1];
+      list.appendChild(dt);
+      list.appendChild(dd);
+    });
+    card.appendChild(list);
+    var save = document.createElement("button");
+    save.type = "button";
+    save.className = "vw-chart-save";
+    save.textContent = "Save \u25be";
+    save.title = "Save this plot as a PNG picture";
+    // drawn again at the size asked for
+    card._plot = redraw;
+    core.saveMenu(save, core.pngChoices(function(scale) {
+      redraw(scale).toBlob(function(b) {
+        if (b) downloadBlob(b, title.replace(/\s*\(.*$/, "").replace(/[^a-zA-Z0-9]+/g, "_").toLowerCase() + (scale > 2 ? "_large" : "") + ".png");
+      });
+    }));
+    card.appendChild(save);
+    addAbout(card, Metrics && Metrics.aboutChart(title), (/\(([^()]*)\)\s*$/.exec(title) || [0, "The records loaded"])[1], true);
+    container.appendChild(card);
+  }
+
+  // ── Chart to table ────────────────────────────────────────────
+  // A bar's records, the same ones the bar counts (the histogram's own rule
+  // finds each value's bar), shown in the table with a note saying so.
+  function pickable(svg, title, pick) {
+    if (!svg || svg.nodeType !== 1) return;
+    var marks = svg.querySelectorAll(pick.value ? "[data-bin]" : "[data-label]");
+    if (!marks.length) return;
+    var chart = title.replace(/\s*\(.*$/, "");
+    var nameOf = function(m) { var t = m.querySelector("title"); return t ? t.textContent.replace(/: [\d,.]+( \([^)]*\))?$/, "") : ""; };
+    marks.forEach(function(m) {
+      m.classList.add("vw-pickable");
+      m.setAttribute("tabindex", "0");
+      m.setAttribute("role", "button");
+      m.setAttribute("aria-label", chart + ", " + (m.querySelector("title") || { textContent: "" }).textContent + ": show these records in the table");
+    });
+    var show = function(m) {
+      var f = files[activeTab];
+      if (!f) return;
+      var test;
+      if (pick.value) {
+        var h = JSON.parse(svg.getAttribute("data-hist")), bin = Number(m.getAttribute("data-bin"));
+        test = function(r) {
+          var v = pick.value(r);
+          if (typeof v !== "number" || isNaN(v) || v < h.min || v > h.max) return false;
+          return h.constant ? v === h.min : Math.min(Math.floor((v - h.min) / h.binW), h.bins - 1) === bin;
+        };
+      } else {
+        var want = m.getAttribute("data-label");
+        test = function(r) { var l = pick.label(r); return l !== null && l !== undefined && String(l) === want; };
+      }
+      var rows = f.parsed.rows, mask = new Uint8Array(rows.length), count = 0;
+      for (var i = 0; i < rows.length; i++) if (test(rows[i])) { mask[i] = 1; count++; }
+      var name = nameOf(m);
+      if (!count) { showToast("None of the loaded records are in " + name + "."); return; }
+      f.picked = { rows: rows, mask: mask, count: count, id: ++pickCount, from: "chart", label: chart + ": " + name };
+      currentPage = 0;
+      applyView("table");
+      renderView();
+    };
+    svg.addEventListener("click", function(e) { var m = e.target.closest && e.target.closest(".vw-pickable"); if (m) show(m); });
+    svg.addEventListener("keydown", function(e) {
+      if ((e.key === "Enter" || e.key === " ") && e.target.classList && e.target.classList.contains("vw-pickable")) { e.preventDefault(); show(e.target); }
+    });
+  }
+
+  // ── About this metric ─────────────────────────────────────────
+  // Figures read from the header are the whole file's, however much of it
+  // is loaded.
+  var HEADER_FIGURES = { "Samples": 1, "Meta lines": 1, "Header lines": 1, "Columns": 1, "Comment lines": 1, "Entry": 1, "Method": 1,
+    "Resolution": 1, "File size": 1, "Compressed size": 1, "Topology": 1, "Organism": 1 };
+  var FOOTER_FIGURES = { "Rows (whole file)": 1, "Row groups": 1, "Written by": 1, "Compression": 1, "Encodings": 1, "Column data": 1, "Columns with empty cells": 1 };
+  function figureScope(f, key) {
+    if (key === "Records loaded") return "";
+    if (HEADER_FIGURES[key]) return "The whole file (from its header)";
+    if (f.pq && FOOTER_FIGURES[key]) return "The whole file (from its footer)";
+    var b = f.bam, full = f._fullStats && f._fullStats.charts && f._fullStats.charts.cards;
+    if (b && b.region) return "The region read through the index";
+    if (b && b.counts && !b.counts.problem && /^(Alignments|Mapped|Unmapped|Map rate|Paired)$/.test(key)) return "The whole file: every read counted";
+    if (full && key in full) return "The whole file (Compute Full-File Stats)";
+    if (f._paged) return "Records " + (f._paged.start + 1).toLocaleString() + "\u2013" + (f._paged.start + f.parsed.rows.length).toLocaleString() + ", the page loaded";
+    if (f.truncated) return "The first " + f.parsed.rows.length.toLocaleString() + " records, the part loaded; Compute Full-File Stats counts the whole file";
+    return "The whole file";
+  }
+
+  // A ? beside a card's title opens what the figure means, how it is worked
+  // out, what part of the file it covers and what it has been checked
+  // against. It sits beside the title, not in it, so the title's text stays
+  // the figure's name.
+  var aboutCount = 0;
+  function addAbout(card, info, scope, chart) {
+    if (!info) return;
+    var btn = document.createElement("button"), id = "vw-about-" + (++aboutCount), panel = null, span = card.style.gridColumn;
+    btn.type = "button";
+    btn.className = "vw-about-btn" + (chart ? " vw-about-chart" : "");
+    btn.textContent = "?";
+    btn.title = "How " + info.key + " is worked out";
+    btn.setAttribute("aria-label", "About " + info.key);
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-controls", id);
+    btn.addEventListener("click", function() {
+      if (panel) {
+        panel.remove();
+        panel = null;
+        card.style.gridColumn = span;
+        btn.setAttribute("aria-expanded", "false");
+        return;
+      }
+      panel = document.createElement("div");
+      panel.className = "vw-about";
+      panel.id = id;
+      var list = document.createElement("dl");
+      var add = function(term, text) {
+        if (!text) return;
+        var dt = document.createElement("dt"), dd = document.createElement("dd");
+        dt.textContent = term;
+        dd.textContent = text;
+        list.appendChild(dt);
+        list.appendChild(dd);
+      };
+      add("What", info.what);
+      add("Worked out", info.how);
+      add("Covers", scope);
+      add("Agrees with", info.checked.length ? info.checked.join("; ") : "Not yet checked against another tool");
+      add("Note", info.note);
+      panel.appendChild(list);
+      if (info.checked.length) {
+        var foot = document.createElement("p");
+        foot.textContent = "Checked on test and public files: this is how BioPeek counts, not a check of this file's content.";
+        panel.appendChild(foot);
+      }
+      card.appendChild(panel);
+      if (!chart) card.style.gridColumn = "span 2";
+      btn.setAttribute("aria-expanded", "true");
+    });
+    card.appendChild(btn);
   }
 
   // Chart labels are coloured by the theme (fill: var(--vw-text...)); a saved
   // image has no stylesheet, so copy each label's colour as it is drawn now,
   // and paint the theme's background behind the chart.
+  // A chart's copy, saved on its own, has none of the page's CSS: colours and
+  // fonts given as the theme's variables are written in as they are now
   function inlineChartColors(original, clone) {
-    var src = original.querySelectorAll("text, tspan"), dst = clone.querySelectorAll("text, tspan");
+    var src = original.querySelectorAll("*"), dst = clone.querySelectorAll("*");
     for (var i = 0; i < src.length && i < dst.length; i++) {
-      dst[i].setAttribute("fill", getComputedStyle(src[i]).fill);
-      dst[i].removeAttribute("style");
+      var s = src[i], d = dst[i], cs = null, style = d.getAttribute("style") || "";
+      var text = s.tagName === "text" || s.tagName === "tspan";
+      ["fill", "stroke", "font-family"].forEach(function(a) {
+        var v = d.getAttribute(a);
+        if ((v && v.indexOf("var(") !== -1) || style.indexOf(a + ":") !== -1 && /var\(/.test(style) || (text && a === "fill")) {
+          cs = cs || getComputedStyle(s);
+          d.setAttribute(a, a === "font-family" ? cs.fontFamily : cs.getPropertyValue(a));
+        }
+      });
+      if (style.indexOf("var(") !== -1) {
+        style = style.replace(/(^|;)\s*[a-z-]+\s*:\s*[^;]*var\([^;]*/g, "$1").replace(/^;+|;+$/g, "").trim();
+        if (style) d.setAttribute("style", style); else d.removeAttribute("style");
+      }
     }
+  }
+  function saveChartSvg(svg, filename) {
+    var clone = svg.cloneNode(true);
+    inlineChartColors(svg, clone);
+    clone.setAttribute("xmlns", SVG_NS);
+    clone.removeAttribute("style");
+    var bg = document.createElementNS(SVG_NS, "rect");
+    bg.setAttribute("width", "100%");
+    bg.setAttribute("height", "100%");
+    bg.setAttribute("fill", chartBackground());
+    clone.insertBefore(bg, clone.firstChild);
+    downloadBlob(new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }), filename + ".svg");
   }
   function chartBackground() {
     return getComputedStyle(document.documentElement).getPropertyValue("--vw-panel").trim() || "#ffffff";
   }
 
-  function saveSingleChartPng(svg, filename) {
+  function saveSingleChartPng(svg, filename, scale) {
     var w = parseInt(svg.getAttribute("width")) || svg.getBoundingClientRect().width || 500;
     var h = parseInt(svg.getAttribute("height")) || svg.getBoundingClientRect().height || 200;
-    var scale = 2;
+    scale = scale || 2;
     var canvas = document.createElement("canvas");
     canvas.width = w * scale;
     canvas.height = h * scale;
@@ -5662,7 +8284,7 @@
       URL.revokeObjectURL(url);
       var a = document.createElement("a");
       a.href = canvas.toDataURL("image/png");
-      a.download = filename + ".png";
+      a.download = filename + (scale > 2 ? "_large" : "") + ".png";
       a.click();
     };
     img.src = url;
@@ -5698,19 +8320,49 @@
     var out = document.createElement("div");
     out.className = "vw-console-output";
     out.id = "vw-console-output";
+    out.setAttribute("role", "log");
+    out.setAttribute("aria-label", "Console output");
+    var shown = consoleRows(f);
     out.innerHTML = '<span style="color:var(--vw-green)">BioLang Console</span>\n' +
-      '<span style="color:var(--vw-text-dim)">File loaded as variable: data (Table with ' + f.parsed.rows.length + ' rows)</span>\n' +
-      '<span style="color:var(--vw-text-dim)">Columns: ' + f.parsed.columns.join(", ") + '</span>\n' +
-      '<span style="color:var(--vw-text-dim)">Try: data |> head(5), mean(col(data, "' + (f.parsed.columns.find(function(c) { return f.parsed.colTypes[f.parsed.columns.indexOf(c)] === "num"; }) || f.parsed.columns[0]) + '")), etc.</span>\n\n';
+      '<span style="color:var(--vw-text-dim)">The file is the table data (' + f.parsed.rows.length.toLocaleString() + ' rows)' +
+      (shown ? '; the rows the table shows, with its filters, are filtered (' + shown.length.toLocaleString() + ')' : '') + '.</span>\n' +
+      '<span style="color:var(--vw-text-dim)">Columns: ' + escapeHtml(core.uniqueNames(f.parsed.columns).join(", ")) + '</span>\n';
     con.appendChild(out);
+
+    var snips = document.createElement("div");
+    snips.className = "vw-console-snippets";
+    snips.setAttribute("role", "group");
+    snips.setAttribute("aria-label", "Starter lines");
+    core.consoleSnippets(f.parsed.format, f.parsed.columns, f.parsed.colTypes, !!shown).forEach(function(s) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = s.label;
+      b.title = s.code + "\n(click to run; Shift+click to edit first)";
+      b.addEventListener("click", function(e) {
+        var input = document.getElementById("vw-console-input");
+        input.value = s.code;
+        if (e.shiftKey) { input.focus(); return; }
+        runConsoleExpr();
+      });
+      snips.appendChild(b);
+    });
+    con.appendChild(snips);
 
     var inputRow = document.createElement("div");
     inputRow.className = "vw-console-input";
     var input = document.createElement("input");
     input.id = "vw-console-input";
     input.placeholder = "BioLang expression...";
+    input.setAttribute("aria-label", "BioLang expression (Up and Down go through earlier lines)");
     input.addEventListener("keydown", function(e) {
       if (e.key === "Enter") runConsoleExpr();
+      else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        var h = consoleHistory;
+        if (!h.length) return;
+        e.preventDefault();
+        consoleAt = Math.max(0, Math.min(h.length, consoleAt + (e.key === "ArrowUp" ? -1 : 1)));
+        input.value = consoleAt < h.length ? h[consoleAt] : "";
+      }
     });
     var runBtn = document.createElement("button");
     runBtn.textContent = "Run";
@@ -5721,44 +8373,40 @@
     contentEl.appendChild(con);
 
     // Pre-load the data into WASM
-    injectDataIntoWasm(f);
+    injectDataIntoWasm(f, shown);
+  }
+  var consoleHistory = [], consoleAt = 0;
+
+  // The rows the table shows, in its order, when its filters or search
+  // leave some out (null when it shows them all)
+  function consoleRows(f) {
+    var items = core.sortView(describeView(f), getFilteredRows(f));
+    if (items.length === f.parsed.rows.length) return null;
+    return items.map(function(it) { return f.parsed.rows[it.idx]; });
   }
 
-  function injectDataIntoWasm(f) {
+  function injectDataIntoWasm(f, shown) {
     loadWasm(function(err) {
+      // Another tab's console may be open by now: it loads its own file
+      if (files[activeTab] !== f || currentView !== "console") return;
       if (err) {
         appendConsole("Error loading WASM: " + String(err), "error");
         return;
       }
-      // Build a BioLang table expression from the parsed data
-      var cols = f.parsed.columns;
-      var numCols = f.parsed.colTypes.map(function(t) { return t === "num"; });
-
-      // For large datasets, only inject first 10000 rows
+      // The parsed table as BioLang code (first 10,000 rows, for memory).
       var maxRows = Math.min(f.parsed.rows.length, 10000);
-      var code = "let data = table({\n";
-      cols.forEach(function(col, ci) {
-        var vals = [];
-        for (var ri = 0; ri < maxRows; ri++) {
-          var v = f.parsed.rows[ri][ci];
-          if (numCols[ci]) {
-            vals.push(v === undefined || v === "" ? "0" : String(v));
-          } else {
-            vals.push('"' + String(v || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"').substring(0, 200) + '"');
-          }
-        }
-        code += '  "' + col + '": [' + vals.join(", ") + ']';
-        if (ci < cols.length - 1) code += ",";
-        code += "\n";
-      });
-      code += "})\n";
+      var code = core.bioLangTable("data", f.parsed.columns, f.parsed.colTypes, f.parsed.rows, maxRows);
+      if (shown) code += "\n" + core.bioLangTable("filtered", f.parsed.columns, f.parsed.colTypes, shown, 10000);
+      var names = core.uniqueNames(f.parsed.columns);
+      var renamed = names.filter(function(n, i) { return n !== String(f.parsed.columns[i]); });
 
       try {
         var result = JSON.parse(wasm.evaluate(code));
         if (result.ok) {
-          appendConsole("Loaded " + maxRows + " rows into 'data' variable", "info");
-          if (maxRows < f.parsed.rows.length) {
-            appendConsole("(BioLang console limited to first " + maxRows.toLocaleString() + " of " + f.parsed.rows.length.toLocaleString() + " rows for memory safety. Use CSV export for full data.)", "dim");
+          appendConsole("Loaded " + maxRows.toLocaleString() + " rows into data" + (shown ? " and " + Math.min(shown.length, 10000).toLocaleString() + " into filtered" : ""), "info");
+          if (renamed.length) appendConsole("Columns with a name used before are named " + renamed.join(", ") + ".", "dim");
+          if (maxRows < f.parsed.rows.length || (shown && shown.length > 10000)) {
+            appendConsole("(The console holds the first 10,000 rows of each, for memory; the table and Stats use all " + f.parsed.rows.length.toLocaleString() + ".)", "dim");
           }
         } else {
           appendConsole("Error loading data: " + (result.error || "unknown"), "error");
@@ -5774,6 +8422,9 @@
     var expr = input.value.trim();
     if (!expr) return;
     input.value = "";
+    if (consoleHistory[consoleHistory.length - 1] !== expr) consoleHistory.push(expr);
+    if (consoleHistory.length > 100) consoleHistory.shift();
+    consoleAt = consoleHistory.length;
 
     appendConsole("bl> " + expr, "cmd");
 
@@ -5788,7 +8439,9 @@
         appendConsole(result.output.trimEnd(), "out");
       }
       if (result.ok) {
-        if (result.value && result.value !== "nil" && result.value !== "Nil") {
+        var s = result.structured;
+        if (s && (s.kind === "table" || s.kind === "record")) appendConsoleResult(s, expr);
+        else if (result.value && result.value !== "nil" && result.value !== "Nil") {
           appendConsole(result.value, "value");
         }
       } else {
@@ -5797,6 +8450,106 @@
     } catch (e) {
       appendConsole("Runtime error: " + String(e), "error");
     }
+  }
+
+  // A table or record result, as a table; a table also gets Chart and
+  // Open as a tab
+  var CONSOLE_ROWS_SHOWN = 50;
+  function appendConsoleResult(s, expr) {
+    var out = document.getElementById("vw-console-output");
+    if (!out) return;
+    var box = document.createElement("div");
+    box.className = "vw-console-result";
+    var columns = s.kind === "record" ? ["field", "value"] : s.columns;
+    var rows = s.kind === "record" ? Object.keys(s.value).map(function(k) { return [k, s.value[k]]; }) : s.rows;
+    var cell = function(v) {
+      if (v === null || v === undefined) return "nil";
+      if (typeof v === "number") return Number.isInteger(v) ? v.toLocaleString() : String(Math.round(v * 1e6) / 1e6);
+      return typeof v === "object" ? JSON.stringify(v) : String(v);
+    };
+    var table = document.createElement("table");
+    table.className = "vw-console-table";
+    var thead = table.createTHead().insertRow();
+    columns.forEach(function(c) { var th = document.createElement("th"); th.textContent = c; thead.appendChild(th); });
+    var body = table.createTBody();
+    rows.slice(0, CONSOLE_ROWS_SHOWN).forEach(function(r) {
+      var tr = body.insertRow();
+      r.forEach(function(v) { var td = tr.insertCell(); td.textContent = cell(v); if (typeof v === "number") td.className = "num"; });
+    });
+    box.appendChild(table);
+    if (s.kind === "table") {
+      var total = s.totalRows || rows.length;
+      var foot = document.createElement("div");
+      foot.className = "vw-console-result-bar";
+      var note = document.createElement("span");
+      note.textContent = total.toLocaleString() + (total === 1 ? " row" : " rows") + " \u00d7 " + columns.length + (columns.length === 1 ? " column" : " columns") +
+        (rows.length > CONSOLE_ROWS_SHOWN ? "; the first " + CONSOLE_ROWS_SHOWN + " shown" : "") + (s.truncated ? "; the console received " + rows.length.toLocaleString() : "");
+      foot.appendChild(note);
+      var chart = consoleChartOf(columns, rows);
+      if (chart) {
+        var cb = document.createElement("button");
+        cb.type = "button";
+        cb.textContent = "Chart";
+        cb.title = chart.what;
+        cb.addEventListener("click", function() {
+          cb.remove();
+          var holder = document.createElement("div");
+          holder.className = "vw-console-chart";
+          var cap = document.createElement("div");
+          cap.className = "vw-console-chart-title";
+          cap.textContent = chart.what;
+          holder.appendChild(cap);
+          holder.appendChild(chart.draw());
+          box.appendChild(holder);
+          holder.scrollIntoView({ block: "nearest" });
+        });
+        foot.appendChild(cb);
+      }
+      var ob = document.createElement("button");
+      ob.type = "button";
+      ob.textContent = "Open as a tab";
+      ob.title = "The result as a CSV table in its own tab: sort, filter, chart it and save it";
+      ob.addEventListener("click", function() {
+        var q = function(v) { var t = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+        var csv = [columns.map(q).join(",")].concat(rows.map(function(r) { return r.map(q).join(","); })).join("\n") + "\n";
+        addFile("console_result_" + (++consoleResults) + ".csv", csv.length, csv, false);
+      });
+      foot.appendChild(ob);
+      box.appendChild(foot);
+    }
+    out.appendChild(box);
+    out.scrollTop = out.scrollHeight;
+  }
+  var consoleResults = 0;
+
+  // Which chart a result table suits: labels and one number make bars
+  // (value_counts, count_by, summaries by group); one numeric column a
+  // histogram; two or more a scatter of the first two
+  function consoleChartOf(columns, rows) {
+    if (!rows.length) return null;
+    var numeric = columns.map(function(c, i) { return rows.every(function(r) { return r[i] === null || typeof r[i] === "number"; }) && rows.some(function(r) { return typeof r[i] === "number"; }); });
+    var nums = [], labels = [];
+    numeric.forEach(function(isNum, i) { (isNum ? nums : labels).push(i); });
+    if (labels.length && nums.length && rows.length <= 60) {
+      var li = labels[0], vi = nums[nums.length - 1];
+      return { what: "Bars of " + columns[vi] + " by " + columns[li], draw: function() {
+        var items = rows.filter(function(r) { return typeof r[vi] === "number"; }).map(function(r) { return { label: String(r[li]), value: r[vi] }; });
+        return svgBarChart(items, { labelWidth: 120 });
+      } };
+    }
+    if (nums.length >= 2) {
+      var xi = nums[0], yi = nums[1];
+      return { what: "Scatter of " + columns[yi] + " against " + columns[xi], draw: function() {
+        var pts = [];
+        rows.forEach(function(r) { if (typeof r[xi] === "number" && typeof r[yi] === "number" && isFinite(r[xi]) && isFinite(r[yi])) pts.push({ x: r[xi], y: r[yi] }); });
+        return Plots.draw({ points: pts, xLabel: columns[xi], yLabel: columns[yi], summary: "Scatter of " + columns[yi] + " against " + columns[xi] + ": " + pts.length + " points" }, Math.min(640, chartWidth(640)), 320);
+      } };
+    }
+    if (nums.length === 1) {
+      var ni = nums[0];
+      return { what: "Histogram of " + columns[ni], draw: function() { return svgHistogram(rows.map(function(r) { return r[ni]; }), { label: columns[ni] }); } };
+    }
+    return null;
   }
 
   function appendConsole(text, type) {
@@ -5813,7 +8566,7 @@
 
   // ── Motif highlighting ─────────────────────────────────────────
   function colorSequenceWithMotif(seq, pattern) {
-    if (!seqColorEnabled) return seq;
+    if (!seqColorEnabled) return escapeHtml(seq);
     try {
       var re = new RegExp(pattern, "gi");
     } catch (e) {
@@ -5839,9 +8592,9 @@
       var ntClass = (c === "A" || c === "T" || c === "C" || c === "G" || c === "U" || c === "N")
         ? ' class="nt-' + (c === "U" ? "T" : c) + '"' : "";
       if (inMotif) {
-        parts.push('<span' + ntClass + ' style="background:rgba(52,211,153,0.3);border-radius:2px">' + seq.charAt(i) + '</span>');
+        parts.push('<span' + ntClass + ' style="background:rgba(52,211,153,0.3);border-radius:2px">' + htmlChar(seq.charAt(i)) + '</span>');
       } else {
-        parts.push(ntClass ? '<span' + ntClass + '>' + seq.charAt(i) + '</span>' : seq.charAt(i));
+        parts.push(ntClass ? '<span' + ntClass + '>' + seq.charAt(i) + '</span>' : htmlChar(seq.charAt(i)));
       }
     }
     return parts.join("");
@@ -5889,7 +8642,7 @@
   function exportBookmarked(f) {
     var bms = bookmarkedRows[activeTab];
     if (!bms || bms.size === 0) {
-      alert("No bookmarked rows. Click ☆ stars to bookmark rows first.");
+      tellUser("No bookmarked rows", "Click the ☆ star beside a row to bookmark it, then export.");
       return;
     }
     var lines = [f.parsed.columns.join("\t")];
@@ -6112,15 +8865,9 @@
         showToast("Copied as FASTA");
       }});
     }
-    // BLAST option for sequence columns
-    if (colType === "seq" && cellVal.length >= 10) {
-      items.push({ label: "BLAST this sequence", key: "", action: function() { openBLAST(cellVal); } });
-    }
-    // Also offer BLAST for FASTA sequence column
-    if (f.parsed.format === "fasta" && colIndex === 1 && cellVal.length >= 10) {
-      if (colType !== "seq") { // avoid duplicate if already added above
-        items.push({ label: "BLAST this sequence", key: "", action: function() { openBLAST(cellVal); } });
-      }
+    // BLAST for sequence columns: blastn for DNA, blastp for protein
+    if ((colType === "seq" || colType === "pseq") && cellVal.length >= 10) {
+      items.push({ label: "BLAST this sequence", key: "", action: function() { openBLAST(cellVal, colType === "pseq"); } });
     }
 
     // Genome browser links, on the file's own assembly
@@ -6131,16 +8878,16 @@
     }
 
     // Feature 13: dbSNP Lookup for rs IDs in VCF
-    if (f.parsed.format === "vcf" && /^rs\d+/.test(cellVal)) {
+    if (f.parsed.format === "vcf" && /^rs\d+$/.test(cellVal)) {
       items.push({ label: "Lookup in dbSNP: " + cellVal, key: "", action: function() {
-        window.open("https://www.ncbi.nlm.nih.gov/snp/" + cellVal, "_blank");
+        window.open("https://www.ncbi.nlm.nih.gov/snp/" + encodeURIComponent(cellVal), "_blank", "noopener");
       }});
     }
 
     // Feature 14: GeneCards link for gene names
     if (/^[A-Z][A-Z0-9]{1,9}$/.test(cellVal)) {
       items.push({ label: "GeneCards: " + cellVal, key: "", action: function() {
-        window.open("https://www.genecards.org/cgi-bin/carddisp.pl?gene=" + encodeURIComponent(cellVal), "_blank");
+        window.open("https://www.genecards.org/cgi-bin/carddisp.pl?gene=" + encodeURIComponent(cellVal), "_blank", "noopener");
       }});
     }
 
@@ -6225,13 +8972,15 @@
   }
 
   // ── Feature 5: FASTQ QC verdict ──────────────────────────────
+  // Illumina's measure: the share of bases at Q30 or more (not of reads).
   function fastqQcVerdict(stats) {
-    var q30str = String(stats["Q30+ reads"] || "0");
+    var q30str = String(stats["Q30 bases"] || stats["Q30+ reads"] || "0");
     var q30 = parseFloat(q30str);
     var meanQ = parseFloat(stats["Mean quality"] || 0);
-    if (q30 >= 80 && meanQ >= 25) return { verdict: "PASS", cls: "vw-qc-pass", detail: "Q30 " + q30str + ", Mean Q" + meanQ };
-    if (q30 >= 60 && meanQ >= 20) return { verdict: "WARN", cls: "vw-qc-warn", detail: "Q30 " + q30str + ", Mean Q" + meanQ };
-    return { verdict: "FAIL", cls: "vw-qc-fail", detail: "Q30 " + q30str + ", Mean Q" + meanQ };
+    var detail = "Q30 bases " + q30str + ", Mean Q" + meanQ;
+    if (q30 >= 80 && meanQ >= 25) return { verdict: "PASS", cls: "vw-qc-pass", detail: detail };
+    if (q30 >= 60 && meanQ >= 20) return { verdict: "WARN", cls: "vw-qc-warn", detail: detail };
+    return { verdict: "FAIL", cls: "vw-qc-fail", detail: detail };
   }
 
   // ── Feature 6: VCF INFO field parsing ────────────────────────
@@ -6244,68 +8993,466 @@
     });
   }
 
-  // ── Feature 8: Stats comparison across tabs ──────────────────
+  // Several open files of this format: a way to the Compare view
   function renderStatsComparison(container, currentFormat) {
-    var sameFormatFiles = [];
-    files.forEach(function(f, i) {
-      if (f.parsed.format === currentFormat) sameFormatFiles.push({ idx: i, file: f });
-    });
-    if (sameFormatFiles.length < 2) return;
-
+    var same = files.filter(function(o) { return o.parsed.format === currentFormat; }).length;
+    if (same < 2) return;
     var card = document.createElement("div");
     card.className = "vw-stat-card";
-    card.style.gridColumn = "span " + Math.min(sameFormatFiles.length + 1, 4);
-    card.innerHTML = '<div class="vw-stat-label">Comparison — ' + currentFormat.toUpperCase() + ' files</div>';
-
-    var table = document.createElement("table");
-    table.className = "vw-compare-table";
-    var thead = document.createElement("thead");
-    var htr = document.createElement("tr");
-    htr.innerHTML = '<th>Metric</th>';
-    sameFormatFiles.forEach(function(sf) {
-      var th = document.createElement("th");
-      th.textContent = sf.file.name.length > 18 ? sf.file.name.substring(0, 17) + "\u2026" : sf.file.name;
-      th.title = sf.file.name;
-      if (sf.idx === activeTab) th.style.color = "var(--vw-accent)";
-      htr.appendChild(th);
-    });
-    thead.appendChild(htr);
-    table.appendChild(thead);
-
-    // Collect all stat keys
-    var allKeys = {};
-    sameFormatFiles.forEach(function(sf) {
-      Object.keys(sf.file.parsed.stats || {}).forEach(function(k) { allKeys[k] = 1; });
-    });
-
-    var tbody = document.createElement("tbody");
-    Object.keys(allKeys).forEach(function(key) {
-      var tr = document.createElement("tr");
-      var keyTd = document.createElement("td");
-      keyTd.textContent = key;
-      keyTd.style.color = "var(--vw-text-dim)";
-      tr.appendChild(keyTd);
-      sameFormatFiles.forEach(function(sf) {
-        var td = document.createElement("td");
-        td.textContent = String((sf.file.parsed.stats || {})[key] || "—");
-        tr.appendChild(td);
-      });
-      tbody.appendChild(tr);
-    });
-    table.appendChild(tbody);
-    card.appendChild(table);
+    card.style.gridColumn = "1 / -1";
+    card.innerHTML = '<div class="vw-stat-label">' + same + ' open ' + escapeHtml(currentFormat.toUpperCase()) + ' files</div>';
+    card.appendChild(barButton("Compare them side by side", "Their figures in one table and their charts on common axes (9)", function() {
+      compareChosen = null;
+      applyView("compare");
+      renderView();
+    }));
     container.appendChild(card);
   }
 
+  // ── Compare view ───────────────────────────────────────────────
+  // Open files side by side (compare.js): their figures in one table and,
+  // for FASTQ, FastQC's curves overlaid on common axes; for other files, a
+  // number column's distribution on common bins. Each file says whether its
+  // figures are the whole file's or the loaded part's, and a mix is said.
+  var compareChosen = null; // the files ticked; null: those of the active tab's format
+  function compareFiles() {
+    var f = files[activeTab];
+    if (compareChosen) {
+      var kept = compareChosen.filter(function(c) { return files.indexOf(c) !== -1; });
+      if (kept.length >= 1) return kept;
+    }
+    return files.filter(function(o) { return o.parsed.format === f.parsed.format; }).slice(0, Compare.COLOURS.length);
+  }
+  function figuresWhole(f) { return !f.truncated || !!(f._fullStats && f._fullStats.charts && f._fullStats.charts.cards); }
+  function loadedNote(f) { return "loaded part: " + f.parsed.rows.length.toLocaleString() + (f.parsed.format === "fastq" ? " reads" : " records"); }
+
+  function fastqProfileOf(f) {
+    if (f._cmp && (f._cmp.whole || f._cmp.rows === f.parsed.rows)) return f._cmp;
+    var rows = f.parsed.rows, pr = Compare.profiler();
+    for (var i = 0; i < rows.length; i++) pr.add(rows[i][3] || "", rows[i][4] || "");
+    return (f._cmp = { rows: rows, whole: !f.truncated, profile: pr.result() });
+  }
+
+  // Reads the whole file once, not kept, for FastQC's figures of all its reads
+  async function profileWholeFastq(f, progress) {
+    var src = await fileTextPieces(f, 8 * 1024 * 1024), pr = Compare.profiler(), leftover = "", k = 0, seq = "";
+    for (;;) {
+      var piece = await src.next(), text = leftover + piece.text;
+      if (!piece.done) {
+        var cut = text.lastIndexOf("\n");
+        leftover = cut === -1 ? text : text.substring(cut + 1);
+        text = cut === -1 ? "" : text.substring(0, cut + 1);
+      } else leftover = "";
+      var lines = text.split("\n");
+      for (var i = 0; i < lines.length; i++) {
+        var ln = lines[i];
+        if (ln.charCodeAt(ln.length - 1) === 13) ln = ln.substring(0, ln.length - 1);
+        if (!ln && k % 4 === 0) continue; // blank lines between records
+        if (k % 4 === 1) seq = ln;
+        else if (k % 4 === 3) pr.add(seq, ln);
+        k++;
+      }
+      progress(piece.frac);
+      if (piece.done) break;
+      await new Promise(function(r) { setTimeout(r, 0); });
+    }
+    f._cmp = { rows: f.parsed.rows, whole: true, profile: pr.result() };
+  }
+
+  function renderCompareView(f) {
+    var chosen = compareFiles();
+    var wrap = document.createElement("div");
+    wrap.className = "vw-compare";
+    contentEl.appendChild(wrap);
+    var h = document.createElement("h2");
+    h.className = "vw-compare-title";
+    h.textContent = "Compare open files";
+    wrap.appendChild(h);
+
+    // Which files
+    var pick = document.createElement("fieldset");
+    pick.className = "vw-compare-pick";
+    pick.innerHTML = "<legend>Files</legend>";
+    files.forEach(function(o) {
+      var k = chosen.indexOf(o), label = document.createElement("label"), box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = k !== -1;
+      box.disabled = k === -1 && chosen.length >= Compare.COLOURS.length;
+      box.addEventListener("change", function() {
+        var next = compareFiles().slice();
+        if (box.checked) next.push(o); else next.splice(next.indexOf(o), 1);
+        compareChosen = next.length ? files.filter(function(x) { return next.indexOf(x) !== -1; }) : [];
+        renderView();
+      });
+      label.appendChild(box);
+      var sw = document.createElement("span");
+      sw.className = "vw-compare-swatch";
+      if (k !== -1) sw.style.background = Compare.COLOURS[k];
+      label.appendChild(sw);
+      label.appendChild(document.createTextNode(" " + (o.displayName || o.name)));
+      pick.appendChild(label);
+    });
+    wrap.appendChild(pick);
+    if (chosen.length < 2) {
+      var none = document.createElement("p");
+      none.className = "vw-compare-note";
+      none.textContent = "Tick two files or more to compare them.";
+      wrap.appendChild(none);
+      return;
+    }
+
+    // Whole file or loaded part, never mixed without saying so
+    var partial = chosen.filter(function(o) { return !figuresWhole(o); });
+    if (partial.length && partial.length < chosen.length) {
+      var mixed = document.createElement("p");
+      mixed.className = "vw-compare-note vw-compare-warn";
+      mixed.textContent = "Some figures are of a whole file and some of a loaded part: " + partial.map(function(o) { return o.displayName || o.name; }).join(", ") +
+        " " + (partial.length === 1 ? "is" : "are") + " partly loaded. Compute Full-File Stats in their Stats view gives their whole-file figures.";
+      wrap.appendChild(mixed);
+    }
+
+    // Figures, one column per file
+    var table = document.createElement("table");
+    table.className = "vw-compare-table";
+    var head = document.createElement("tr");
+    head.appendChild(document.createElement("th")).textContent = "Figure";
+    chosen.forEach(function(o, k) {
+      var th = document.createElement("th");
+      th.style.borderTop = "3px solid " + Compare.COLOURS[k];
+      th.textContent = o.displayName || o.name;
+      var scope = document.createElement("div");
+      scope.className = "vw-compare-scope";
+      scope.textContent = figuresWhole(o) ? "whole file" : loadedNote(o);
+      th.appendChild(scope);
+      head.appendChild(th);
+    });
+    var thead = document.createElement("thead");
+    thead.appendChild(head);
+    table.appendChild(thead);
+    var stats = chosen.map(shownStats), keys = [];
+    stats.forEach(function(s) { Object.keys(s).forEach(function(key) { if (keys.indexOf(key) === -1) keys.push(key); }); });
+    var tbody = document.createElement("tbody");
+    keys.forEach(function(key) {
+      var tr = document.createElement("tr");
+      tr.appendChild(document.createElement("td")).textContent = key;
+      stats.forEach(function(s) { tr.appendChild(document.createElement("td")).textContent = s[key] === undefined ? "\u2014" : String(s[key]); });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    var tableBox = document.createElement("div");
+    tableBox.className = "vw-compare-figures";
+    tableBox.appendChild(table);
+    wrap.appendChild(tableBox);
+
+    var grid = document.createElement("div");
+    grid.className = "vw-stat-grid vw-compare-charts";
+    wrap.appendChild(grid);
+    var names = chosen.map(function(o) { return o.displayName || o.name; });
+    if (chosen.every(function(o) { return o.parsed.format === "fastq"; })) compareFastq(wrap, grid, chosen, names);
+    else {
+      if (chosen.length === 2) compareOverlap(grid, chosen[0], chosen[1], names);
+      compareDistribution(wrap, grid, chosen, names);
+    }
+  }
+
+  function compareFastq(wrap, grid, chosen, names) {
+    var profiles = chosen.map(fastqProfileOf);
+    var part = chosen.filter(function(o, k) { return !profiles[k].whole; });
+    var note = document.createElement("p");
+    note.className = "vw-compare-note";
+    note.textContent = "The charts below are FastQC's, worked out as its manual describes them, and agree with FastQC 0.13 on whole files (scripts/check-compare.mjs). " +
+      (part.length ? "For " + part.map(function(o) { return o.displayName || o.name; }).join(", ") + " they cover the loaded reads only." : "They cover every read of each file.");
+    wrap.insertBefore(note, grid);
+    if (part.length && part.every(function(o) { return o.fileRef; })) {
+      var size = part.reduce(function(s, o) { return s + o.size; }, 0);
+      var btn = barButton("Read the whole files (" + formatBytes(size) + ")", "Reads each file once, without keeping it in memory", async function() {
+        btn.disabled = true;
+        try {
+          for (var i = 0; i < part.length; i++) {
+            await profileWholeFastq(part[i], function(frac) { btn.textContent = "Reading " + (part[i].displayName || part[i].name) + "... " + Math.round(frac * 100) + "%"; });
+          }
+          if (currentView === "compare") renderView();
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "Read the whole files";
+          showFileError(part[i].name, "Could not read the whole file", String(err && err.message || err));
+        }
+      });
+      wrap.insertBefore(btn, grid);
+    }
+    var scope = function(k) { return profiles[k].whole ? "" : " (loaded reads)"; };
+    var series = function(pick) { return profiles.map(function(r, k) { return { name: names[k] + scope(k), points: pick(r.profile) }; }); };
+    var chart = function(title, s, opts) {
+      opts.title = title;
+      addChartCard(grid, title, Compare.lineChart(s, opts), 3);
+      grid.lastChild.appendChild(compareLegend(s));
+    };
+    chart("Mean quality by position", series(function(p) { return p.meanQuality; }), { x: "Position in read (bp)", y: "Mean Phred score" });
+    chart("GC content of each read", series(function(p) { return p.gc; }), { x: "GC (%)", y: "Reads (%)" });
+    chart("Read length", Compare.sharedCounts(profiles.map(function(r, k) { return { name: names[k] + scope(k), counts: r.profile.lengths }; }), 40).series,
+      { x: "Length (bp)", y: "Reads (%)" });
+    chart("Duplication levels", series(function(p) {
+      return p.duplication.levels.map(function(l, i) { return [i, l.ofTotal]; });
+    }), { x: "Copies of a sequence", y: "Reads (%)", xLabels: Compare.LEVELS, yMax: 100 });
+    // Adapters: each file's highest
+    var top = profiles.map(function(r) { return r.profile.adapters.slice().sort(function(a, b) { return b.max - a.max; })[0]; });
+    chart("Adapter content (each file's highest)", profiles.map(function(r, k) {
+      return { name: names[k] + scope(k) + ": " + (top[k] ? top[k].name : "none"), points: top[k] ? top[k].curve : [] };
+    }), { x: "Position in read (bp)", y: "Reads with the adapter by here (%)" });
+
+    // FastQC's table figures
+    var t = document.createElement("table");
+    t.className = "vw-compare-table";
+    var rows = [["Reads profiled", function(p) { return p.reads.toLocaleString(); }],
+      ["Deduplicated (% of reads left)", function(p) { return p.duplication.deduplicatedPercent.toFixed(2) + "%"; }],
+      ["Overrepresented sequences (> 0.1%)", function(p) { return String(p.overrepresented.length); }],
+      ["Most common of them", function(p) { var o = p.overrepresented[0]; return o ? o.sequence + " (" + o.percent.toFixed(2) + "%)" : "\u2014"; }]];
+    Compare.ADAPTERS.forEach(function(ad, a) { rows.push([ad.name + " (highest %)", function(p) { return p.adapters[a].max.toFixed(2) + "%"; }]); });
+    var hr = document.createElement("tr");
+    hr.appendChild(document.createElement("th")).textContent = "FastQC figure";
+    names.forEach(function(n, k) { var th = hr.appendChild(document.createElement("th")); th.textContent = n + scope(k); th.style.borderTop = "3px solid " + Compare.COLOURS[k]; });
+    t.appendChild(document.createElement("thead")).appendChild(hr);
+    var tb = t.appendChild(document.createElement("tbody"));
+    rows.forEach(function(r) {
+      var tr = tb.appendChild(document.createElement("tr"));
+      tr.appendChild(document.createElement("td")).textContent = r[0];
+      profiles.forEach(function(x) { var td = tr.appendChild(document.createElement("td")); td.textContent = r[1](x.profile); td.className = "vw-compare-cell"; });
+    });
+    var card = document.createElement("div");
+    card.className = "vw-stat-card";
+    card.style.gridColumn = "1 / -1";
+    card.innerHTML = '<div class="vw-stat-label">FastQC figures</div>';
+    var box = document.createElement("div");
+    box.className = "vw-compare-figures";
+    box.appendChild(t);
+    card.appendChild(box);
+    grid.appendChild(card);
+  }
+
+  function compareLegend(series) {
+    var ul = document.createElement("ul");
+    ul.className = "vw-compare-legend";
+    series.forEach(function(s, k) {
+      var li = ul.appendChild(document.createElement("li"));
+      var sw = li.appendChild(document.createElement("span"));
+      sw.className = "vw-compare-swatch";
+      sw.style.background = Compare.COLOURS[k % Compare.COLOURS.length];
+      li.appendChild(document.createTextNode(" " + s.name));
+    });
+    return ul;
+  }
+
+  // ── Overlap of two files (intersect.js) ────────────────────────
+  // Intervals: as bedtools intersect -u / -v and bedtools jaccard; VCFs:
+  // as bcftools isec; tables: by a key column of each. Each set opens as a
+  // tab of its own, in the file's format.
+  function intervalsOf(o) {
+    var fmt = o.parsed.format, rows = o.parsed.rows;
+    if (fmt === "bed") return rows.map(function(r) { return { chrom: String(r[0]), start: Number(r[1]), end: Number(r[2]) }; });
+    if (fmt === "gff") return rows.map(function(r) { return { chrom: String(r[0]), start: Number(r[3]) - 1, end: Number(r[4]) }; });
+    if (fmt === "vcf") return rows.map(function(r) { var p = Number(r[1]) - 1; return { chrom: String(r[0]), start: p, end: p + String(r[3]).length }; });
+    if (fmt === "sam") return null;
+    return null;
+  }
+
+  var overlapKeys = {}; // the key column chosen for each table, by tab
+  function compareOverlap(wrap, a, b, names) {
+    var card = document.createElement("div");
+    card.className = "vw-stat-card vw-overlap";
+    card.style.gridColumn = "1 / -1";
+    var label = card.appendChild(document.createElement("div"));
+    label.className = "vw-stat-label";
+    label.textContent = "Overlap of the two files";
+    var body = card.appendChild(document.createElement("div"));
+    wrap.appendChild(card);
+    var kind, res, how;
+    var bothVcf = a.parsed.format === "vcf" && b.parsed.format === "vcf";
+    var ia = bothVcf ? null : intervalsOf(a), ib = bothVcf ? null : intervalsOf(b);
+    if (bothVcf) {
+      kind = "variants";
+      res = Intersect.variants(a.parsed.rows, b.parsed.rows);
+      how = "Records with the same CHROM, POS, REF and ALT alleles (in any order), as bcftools isec gives them.";
+    } else if (ia && ib) {
+      kind = "intervals";
+      res = Intersect.intervals(ia, ib);
+      how = "A record is shared when it overlaps one of the other file's by a base or more, as bedtools intersect -u gives them; the rest are bedtools intersect -v.";
+    } else {
+      kind = "keys";
+      var pickKey = function(o, other) {
+        var cols = o.parsed.columns, saved = overlapKeys[files.indexOf(o)];
+        if (saved !== undefined && cols[saved] !== undefined) return saved;
+        var same = cols.findIndex(function(c) { return other.parsed.columns.indexOf(c) !== -1; });
+        return same === -1 ? 0 : same;
+      };
+      var ka = pickKey(a, b), kb = pickKey(b, a);
+      var keyOf = function(o, k) { return o.parsed.rows.map(function(r) { return r[k] === null || r[k] === undefined ? "" : String(r[k]); }); };
+      res = Intersect.byKey(keyOf(a, ka), keyOf(b, kb));
+      how = "A row is shared when its key is also a key of the other file.";
+      var keys = body.appendChild(document.createElement("p"));
+      keys.className = "vw-compare-note";
+      [[a, ka, names[0]], [b, kb, names[1]]].forEach(function(x, n) {
+        var lab = keys.appendChild(document.createElement("label"));
+        lab.textContent = (n ? "  Key of " : "Key of ") + x[2] + " ";
+        var sel = lab.appendChild(document.createElement("select"));
+        x[0].parsed.columns.forEach(function(c, ci) {
+          var op = sel.appendChild(document.createElement("option"));
+          op.value = ci; op.textContent = c; op.selected = ci === x[1];
+        });
+        sel.addEventListener("change", function() { overlapKeys[files.indexOf(x[0])] = Number(sel.value); renderView(); });
+      });
+    }
+    var note = body.appendChild(document.createElement("p"));
+    note.className = "vw-compare-note";
+    note.textContent = how + (a.truncated || b.truncated ? " Of the loaded part of " + [a, b].filter(function(o) { return o.truncated; }).map(function(o) { return o.displayName || o.name; }).join(" and ") + "." : "");
+
+    var count = function(flags, v) { var n = 0; for (var i = 0; i < flags.length; i++) if (flags[i] === v) n++; return n; };
+    var pct = function(n, all) { return all ? " (" + (n / all * 100).toFixed(1) + "%)" : ""; };
+    var t = document.createElement("table");
+    t.className = "vw-compare-table";
+    var hr = t.appendChild(document.createElement("thead")).appendChild(document.createElement("tr"));
+    hr.appendChild(document.createElement("th")).textContent = kind === "variants" ? "Variants" : kind === "intervals" ? "Records" : "Rows";
+    [a, b].forEach(function(o, k) { var th = hr.appendChild(document.createElement("th")); th.textContent = names[k]; th.style.borderTop = "3px solid " + Compare.COLOURS[k]; });
+    var tb = t.appendChild(document.createElement("tbody"));
+    var sets = [res.aShared, res.bShared], files2 = [a, b];
+    var line = function(title, cells) {
+      var tr = tb.appendChild(document.createElement("tr"));
+      tr.appendChild(document.createElement("td")).textContent = title;
+      cells.forEach(function(c) { tr.appendChild(document.createElement("td")).appendChild(c); });
+    };
+    var openBtn = function(o, flags, v, what) {
+      var span = document.createElement("span"), n = count(flags, v);
+      span.textContent = n.toLocaleString() + pct(n, flags.length) + " ";
+      if (n && rowsAsFileText(o, [])) {
+        var btn = barButton("Open", "Open these " + n.toLocaleString() + " rows as a tab of their own", function() {
+          var rows = o.parsed.rows.filter(function(r, i) { return flags[i] === v; });
+          var text = rowsAsFileText(o, rows), name = setName(o, what);
+          addFile(name, text.length, text, false);
+        });
+        span.appendChild(btn);
+      }
+      return span;
+    };
+    line(kind === "intervals" ? "Overlapping the other file" : "In the other file too", files2.map(function(o, k) { return openBtn(o, sets[k], 1, "shared"); }));
+    line("Only in this file", files2.map(function(o, k) { return openBtn(o, sets[k], 0, "only"); }));
+    if (kind === "variants") {
+      var titv = function(o, flags, v) {
+        var st = core.vcfVariantStats(o.parsed.rows.filter(function(r, i) { return flags[i] === v; }));
+        return document.createTextNode((st.tv ? (st.ti / st.tv).toFixed(2) : "N/A") + "  (" + st.snps.toLocaleString() + " SNPs, " + st.indels.toLocaleString() + " indels)");
+      };
+      line("Ti/Tv of the shared ones", files2.map(function(o, k) { return titv(o, sets[k], 1); }));
+      line("Ti/Tv of the rest", files2.map(function(o, k) { return titv(o, sets[k], 0); }));
+    }
+    var box = body.appendChild(document.createElement("div"));
+    box.className = "vw-compare-figures";
+    box.appendChild(t);
+    if (kind === "intervals") {
+      var j = res.jaccard, jp = body.appendChild(document.createElement("p"));
+      jp.className = "vw-compare-note vw-overlap-jaccard";
+      jp.textContent = "Jaccard " + j.jaccard.toFixed(6) + ": " + j.intersection.toLocaleString() + " bases covered by both, of " + j.union.toLocaleString() +
+        " covered by either (each file's intervals merged first; " + j.intersections.toLocaleString() + " overlapping pieces), as bedtools jaccard gives it.";
+    }
+  }
+
+  // A set's name: x.narrowPeak → x.shared.narrowPeak
+  function setName(o, what) {
+    var n = o.displayName || o.name, dot = n.lastIndexOf(".");
+    return dot > 0 ? n.substring(0, dot) + "." + what + n.substring(dot) : n + "." + what;
+  }
+
+  // Rows as text in the file's own format, to open as a tab; null for
+  // formats that cannot be written back from their rows
+  function rowsAsFileText(o, rows) {
+    var p = o.parsed, fmt = p.format;
+    if (fmt === "bed") return rows.map(function(r) { return r.join("\t"); }).join("\n") + "\n";
+    if (fmt === "gff") return "##gff-version 3\n" + rows.map(function(r) { return r.slice(0, 9).join("\t"); }).join("\n") + "\n";
+    if (fmt === "vcf") {
+      var w = p.vcfColumns || 8;
+      return "##fileformat=VCFv4.2\n#" + p.columns.slice(0, w).join("\t") + "\n" + rows.map(function(r) { return r.slice(0, w).join("\t"); }).join("\n") + "\n";
+    }
+    if (fmt === "csv" || fmt === "tsv") {
+      var sep = fmt === "csv" ? "," : "\t";
+      var cell = function(v) {
+        var s = v === null || v === undefined ? "" : String(v);
+        return fmt === "csv" && /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      };
+      return [p.columns.map(cell).join(sep)].concat(rows.map(function(r) { return r.map(cell).join(sep); })).join("\n") + "\n";
+    }
+    return null;
+  }
+
+  // A value to compare for files other than FASTQ: number columns all the
+  // files have, by name, and sizes worked out from coordinates.
+  var compareColumn = null;
+  function compareChoices(chosen) {
+    var derived = [
+      { key: "~size", label: "Interval size (end - start)", fits: function(o) { return o.parsed.format === "bed"; }, value: function(r) { return r[2] - r[1]; } },
+      { key: "~glen", label: "Feature length (end - start + 1)", fits: function(o) { return o.parsed.format === "gff"; }, value: function(r) { return r[4] - r[3] + 1; } },
+      { key: "~rlen", label: "Read length", fits: function(o) { return o.parsed.format === "sam"; }, value: function(r) { return r[9] && r[9] !== "*" ? String(r[9]).length : NaN; } }
+    ].filter(function(d) { return chosen.every(d.fits); });
+    var common = null;
+    chosen.forEach(function(o) {
+      var nums = o.parsed.columns.filter(function(c, i) { return o.parsed.colTypes[i] === "num" || o.parsed.colTypes[i] === "qual"; });
+      common = common === null ? nums : common.filter(function(c) { return nums.indexOf(c) !== -1; });
+    });
+    return derived.concat((common || []).map(function(c) {
+      return { key: c, label: c, value: null };
+    }));
+  }
+
+  function compareDistribution(wrap, grid, chosen, names) {
+    var choices = compareChoices(chosen);
+    if (!choices.length) {
+      var none = document.createElement("p");
+      none.className = "vw-compare-note";
+      none.textContent = "These files have no number column in common to draw.";
+      wrap.insertBefore(none, grid);
+      return;
+    }
+    var prefer = { vcf: "QUAL", sam: "MAPQ", fasta: "length" }[chosen[0].parsed.format];
+    var current = choices.filter(function(c) { return c.key === compareColumn; })[0] ||
+      choices.filter(function(c) { return c.key === prefer; })[0] || choices[0];
+    var row = document.createElement("p");
+    row.className = "vw-compare-note";
+    var label = row.appendChild(document.createElement("label"));
+    label.textContent = "Distribution of ";
+    var sel = label.appendChild(document.createElement("select"));
+    choices.forEach(function(c) {
+      var op = sel.appendChild(document.createElement("option"));
+      op.value = c.key; op.textContent = c.label; op.selected = c === current;
+    });
+    sel.addEventListener("change", function() { compareColumn = sel.value; renderView(); });
+    wrap.insertBefore(row, grid);
+    var sets = chosen.map(function(o, k) {
+      var ci = current.value ? -1 : o.parsed.columns.indexOf(current.key), values = [];
+      o.parsed.rows.forEach(function(r) {
+        var v = current.value ? current.value(r) : r[ci];
+        v = typeof v === "number" ? v : parseFloat(v);
+        if (isFinite(v)) values.push(v);
+      });
+      return { name: names[k] + (o.truncated ? " (" + loadedNote(o) + ")" : ""), values: values };
+    });
+    var hist = Compare.sharedHistogram(sets, 40);
+    var title = current.label + " (share of each file's values, on common bins)";
+    addChartCard(grid, title, Compare.lineChart(hist.series, { title: title, x: current.label, y: "Values (%)" }), "full");
+    grid.lastChild.appendChild(compareLegend(hist.series));
+  }
+
   // ── Feature 9: View transition animation ─────────────────────
+  // A switch made while the last one still fades replaces it: only the
+  // latest view is drawn (two quick switches drew twice, and loaded the
+  // console's WebAssembly twice).
+  var viewSwitchTimer = null, viewShowTimer = null;
   function animateViewSwitch(callback) {
+    clearTimeout(viewSwitchTimer);
+    clearTimeout(viewShowTimer);
     contentEl.classList.add("view-fade");
     contentEl.classList.remove("view-show");
-    setTimeout(function() {
+    viewSwitchTimer = setTimeout(function() {
+      viewSwitchTimer = null;
       callback();
       contentEl.classList.remove("view-fade");
       contentEl.classList.add("view-show");
-      setTimeout(function() { contentEl.classList.remove("view-show"); }, 150);
+      viewShowTimer = setTimeout(function() { contentEl.classList.remove("view-show"); }, 150);
     }, 120);
   }
 
@@ -6520,6 +9667,8 @@
       search: { term: searchTerm || "", regex: !!regexSearch }, motif: motifTerm || "",
       sort: sort, hidden: hidden,
       picked: picked ? picked.mask : null,
+      quick: f.quick && f.quick.length ? f.quick : null,
+      annotation: f.quick && f.quick.length && f.parsed.format === "vcf" ? core.vcfAnnotationFormat(vcfInfoOf(f)) : null,
       bookmarks: bookmarkFilterActive && bookmarkedRows[activeTab] && bookmarkedRows[activeTab].size ? bookmarkedRows[activeTab] : null
     };
   }
@@ -6554,7 +9703,7 @@
   function getFilteredRows(f) {
     // Cache key: avoid recomputing when called multiple times per render
     var cfKey = JSON.stringify(activeRegionFilter()) + Object.keys(colFilters).map(function(k) { return k + ":" + Array.from(colFilters[k]).sort().join("+"); }).join(",");
-    var key = activeTab + "|" + searchTerm + "|" + motifTerm + "|" + cfKey + "|" + f.parsed.rows.length + "|rx:" + regexSearch + "|bf:" + bookmarkFilterActive + "|pick:" + (pickedOf(f) ? f.picked.id : "");
+    var key = activeTab + "|" + searchTerm + "|" + motifTerm + "|" + cfKey + "|" + f.parsed.rows.length + "|rx:" + regexSearch + "|bf:" + bookmarkFilterActive + "|pick:" + (pickedOf(f) ? f.picked.id : "") + "|q:" + JSON.stringify(f.quick || []);
     if (_filterCache && _filterKey === key) return _filterCache;
 
     var rows = core.filterView(describeView(f), getAllWrapped(f));
@@ -6566,7 +9715,8 @@
   function updateFooter(f) {
     var ff = files[activeTab];
     var hasColFilters = Object.keys(colFilters).length > 0;
-    var filtered = (searchTerm || hasColFilters || pickedOf(f)) ? getFilteredRows(f) : getAllWrapped(f);
+    var quickOn = !!(f.quick && f.quick.length);
+    var filtered = (searchTerm || hasColFilters || pickedOf(f) || quickOn) ? getFilteredRows(f) : getAllWrapped(f);
     var total = filtered.length;
     var totalPages = Math.ceil(total / pageSize) || 1;
     // Show row range for current page
@@ -6592,7 +9742,7 @@
     footerRows.textContent = total.toLocaleString() + " rows" + pageLabel + groupLabel + hlLabel + truncLabel;
     if (ff && ff.truncated) footerRows.style.color = "var(--vw-amber)";
     else footerRows.style.color = "";
-    if ((searchTerm || hasColFilters) && total !== f.parsed.rows.length) {
+    if ((searchTerm || hasColFilters || quickOn) && total !== f.parsed.rows.length) {
       footerFilter.style.display = "";
       footerFilter.textContent = "(filtered from " + f.parsed.rows.length.toLocaleString() + ")";
     } else {
@@ -6601,11 +9751,12 @@
   }
 
   // ── Helpers ────────────────────────────────────────────────────
+  // Text as HTML, quotes too, so it is safe in an attribute as well.
+  var HTML_CHARS = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   function escapeHtml(s) {
-    var d = document.createElement("div");
-    d.textContent = s;
-    return d.innerHTML;
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function(c) { return HTML_CHARS[c]; });
   }
+  function htmlChar(c) { return HTML_CHARS[c] || c; }
 
   function formatBytes(b) {
     if (b < 1024) return b + " B";
@@ -6617,8 +9768,10 @@
   // Helper: check if colType is any sequence type (DNA or protein)
   function isSeqType(t) { return t === "seq" || t === "pseq"; }
 
+  // Each colouring below returns HTML: every character of the value is
+  // escaped (VCF's <DEL>, quality's < and >, anything a file holds).
   function colorSequence(seq, colType) {
-    if (!seqColorEnabled) return seq;
+    if (!seqColorEnabled) return escapeHtml(seq);
     if (colType === "pseq") return colorProtein(seq);
     var parts = [];
     for (var i = 0; i < seq.length; i++) {
@@ -6626,7 +9779,7 @@
       if (c === "A" || c === "T" || c === "C" || c === "G" || c === "U" || c === "N") {
         parts.push('<span class="nt-' + (c === "U" ? "T" : c) + '">' + seq.charAt(i) + '</span>');
       } else {
-        parts.push(seq.charAt(i));
+        parts.push(htmlChar(seq.charAt(i)));
       }
     }
     return parts.join("");
@@ -6650,7 +9803,7 @@
   };
 
   function colorProtein(seq) {
-    if (!seqColorEnabled) return seq;
+    if (!seqColorEnabled) return escapeHtml(seq);
     var parts = [];
     for (var i = 0; i < seq.length; i++) {
       var c = seq.charAt(i).toUpperCase();
@@ -6660,14 +9813,14 @@
       } else if (c === "*") {
         parts.push('<span class="aa-stop">*</span>');
       } else {
-        parts.push(seq.charAt(i));
+        parts.push(htmlChar(seq.charAt(i)));
       }
     }
     return parts.join("");
   }
 
   function colorSequenceWithCodons(seq) {
-    if (!seqColorEnabled) return seq;
+    if (!seqColorEnabled) return escapeHtml(seq);
     if (seq.length <= 6) return colorSequence(seq);
     var parts = [];
     for (var i = 0; i < seq.length; i++) {
@@ -6678,7 +9831,7 @@
       if (c === "A" || c === "T" || c === "C" || c === "G" || c === "U" || c === "N") {
         inner = '<span class="nt-' + (c === "U" ? "T" : c) + '">' + seq.charAt(i) + '</span>';
       } else {
-        inner = seq.charAt(i);
+        inner = htmlChar(seq.charAt(i));
       }
       parts.push('<span style="background:rgba(100,116,139,' + bgOpacity + ')">' + inner + '</span>');
     }
@@ -6690,16 +9843,19 @@
     for (var i = 0; i < qual.length; i++) {
       var q = qual.charCodeAt(i) - 33;
       var cls = q >= 30 ? "q-hi" : q >= 20 ? "q-md" : q >= 10 ? "q-lo" : "q-bad";
-      parts.push('<span class="' + cls + '">' + qual.charAt(i) + '</span>');
+      parts.push('<span class="' + cls + '">' + htmlChar(qual.charAt(i)) + '</span>');
     }
     return parts.join("");
   }
 
   function colorCigar(cigar) {
     if (!cigar || cigar === "*") return '<span class="cigar-S">*</span>';
-    return cigar.replace(/(\d+)([MIDNSHP=X])/g, function(_, n, op) {
-      return '<span class="cigar-' + op + '">' + n + op + '</span>';
-    });
+    var out = "", at = 0, re = /(\d+)([MIDNSHP=X])/g, m;
+    while ((m = re.exec(cigar)) !== null) {
+      out += escapeHtml(cigar.substring(at, m.index)) + '<span class="cigar-' + m[2] + '">' + m[1] + m[2] + '</span>';
+      at = re.lastIndex;
+    }
+    return out + escapeHtml(cigar.substring(at));
   }
 
   function colorFlag(flag) {
@@ -6711,7 +9867,7 @@
       if (flag & 2048) parts.push('<span class="flag-secondary">supplementary</span>');
       if (flag & 16) parts.push('reverse');
     }
-    return flag + (parts.length ? ' <span style="font-size:12px;color:var(--vw-text-muted)">(' + parts.join(", ") + ')</span>' : '');
+    return escapeHtml(flag) + (parts.length ? ' <span style="font-size:12px;color:var(--vw-text-muted)">(' + parts.join(", ") + ')</span>' : '');
   }
 
   function colorFilter(val) {
@@ -6760,6 +9916,117 @@
     if (!link.url) { showToast("No link: " + link.why); return; }
     if (span.assumed) showToast("Start read as 1-based (the file does not say)");
     window.open(link.url, "_blank", "noopener");
+  }
+
+  // Messages and questions in BioPeek's own dialog, not the browser's alert
+  // and prompt: those look foreign, stop the whole page and can be turned
+  // off by the browser.
+  var appDialogCount = 0;
+  function appDialog(title, className) {
+    var d = document.createElement("dialog");
+    d.className = "vw-about vw-app-dialog" + (className ? " " + className : "");
+    var id = "vw-app-dialog-" + (++appDialogCount);
+    d.setAttribute("aria-labelledby", id);
+    var h = document.createElement("h2");
+    h.id = id;
+    h.textContent = title;
+    d.appendChild(h);
+    return d;
+  }
+  function appButton(text, value) {
+    var b = document.createElement("button");
+    b.className = "vw-tbtn";
+    b.value = value;
+    b.textContent = text;
+    return b;
+  }
+  function tellUser(title, message) {
+    var d = appDialog(title);
+    var p = document.createElement("p");
+    p.textContent = message;
+    var form = document.createElement("form");
+    form.method = "dialog";
+    var row = document.createElement("p");
+    var ok = appButton("OK", "ok");
+    ok.autofocus = true;
+    row.appendChild(ok);
+    form.appendChild(row);
+    d.append(p, form);
+    d.addEventListener("close", function() { d.remove(); });
+    document.body.appendChild(d);
+    d.showModal();
+  }
+  // opts: title, label, value, placeholder, hint, ok (button text),
+  // check(value) giving a message when the value will not do, multiline,
+  // readonly (to show text to copy). done(value) runs on OK only.
+  function askUser(opts, done) {
+    var d = appDialog(opts.title, "vw-ask");
+    var form = document.createElement("form");
+    form.method = "dialog";
+    var field = document.createElement(opts.multiline ? "textarea" : "input");
+    field.id = "vw-ask-field-" + appDialogCount;
+    field.className = "vw-ask-field";
+    if (!opts.multiline) field.type = "text";
+    else field.rows = 8;
+    field.value = opts.value || "";
+    if (opts.placeholder) field.placeholder = opts.placeholder;
+    if (opts.readonly) field.readOnly = true;
+    field.spellcheck = false;
+    field.setAttribute("autocomplete", "off");
+    if (opts.label) {
+      var label = document.createElement("label");
+      label.htmlFor = field.id;
+      label.textContent = opts.label;
+      form.appendChild(label);
+    }
+    form.appendChild(field);
+    if (opts.hint) {
+      var hint = document.createElement("p");
+      hint.className = "vw-ask-hint";
+      hint.textContent = opts.hint;
+      form.appendChild(hint);
+    }
+    var problem = document.createElement("p");
+    problem.className = "vw-ask-problem";
+    problem.setAttribute("role", "alert");
+    problem.hidden = true;
+    form.appendChild(problem);
+    var row = document.createElement("p");
+    var ok = appButton(opts.ok || "OK", "ok");
+    row.appendChild(ok);
+    if (!opts.readonly) {
+      row.appendChild(document.createTextNode(" "));
+      var cancel = appButton("Cancel", "cancel");
+      cancel.formNoValidate = true;
+      row.appendChild(cancel);
+    }
+    form.appendChild(row);
+    d.appendChild(form);
+    var answer = null;
+    form.addEventListener("submit", function(e) {
+      var pressed = e.submitter ? e.submitter.value : "ok";
+      if (pressed !== "ok" || opts.readonly) return;
+      var value = field.value.trim();
+      var bad = !value ? "Type something first, or press Cancel." : opts.check ? opts.check(value) : null;
+      if (bad) {
+        e.preventDefault();
+        problem.textContent = bad;
+        problem.hidden = false;
+        field.setAttribute("aria-invalid", "true");
+        field.focus();
+        return;
+      }
+      answer = value;
+    });
+    field.addEventListener("input", function() { problem.hidden = true; field.removeAttribute("aria-invalid"); });
+    d.addEventListener("close", function() {
+      d.remove();
+      if (answer !== null) done(answer);
+    });
+    document.body.appendChild(d);
+    d.showModal();
+    field.focus();
+    field.select();
   }
 
   // A BAM larger than what is shown, opened without its index: ask for the
@@ -7057,7 +10324,8 @@
   function exportData(format) {
     var f = files[activeTab];
     if (!f) return;
-    var rows = getFilteredRows(f);
+    // The rows the table shows, in its order (sort and grouping)
+    var rows = core.sortView(describeView(f), getFilteredRows(f));
 
     // Subset modes
     if (format.indexOf(":selected") !== -1) {
@@ -7104,17 +10372,14 @@
       mime = "text/plain";
       ext = ".vcf";
     } else {
-      // CSV (default)
-      var lines = [asShown(f.parsed.columns).join(",")];
-      rows.forEach(function(item) {
-        lines.push(asShown(item.row).map(function(v) {
-          var s = String(v);
-          if (s.indexOf(",") !== -1 || s.indexOf('"') !== -1 || s.indexOf("\n") !== -1) {
-            return '"' + s.replace(/"/g, '""') + '"';
-          }
-          return s;
-        }).join(","));
-      });
+      // CSV (default): a value with a comma, quote or line break is quoted,
+      // the column names too
+      var csvCell = function(v) {
+        var s = v === null || v === undefined ? "" : String(v);
+        return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      };
+      var lines = [asShown(f.parsed.columns).map(csvCell).join(",")];
+      rows.forEach(function(item) { lines.push(asShown(item.row).map(csvCell).join(",")); });
       text = lines.join("\n");
       mime = "text/csv";
       ext = ".csv";
@@ -7125,6 +10390,8 @@
     a.href = URL.createObjectURL(blob);
     a.download = f.name.replace(/\.[^.]+$/, "") + (searchTerm || Object.keys(colFilters).length || pickedOf(f) ? "_filtered" : "") + ext;
     a.click();
+    var used = a.href;
+    setTimeout(function() { URL.revokeObjectURL(used); }, 30000);
   }
 
   // ── WASM ───────────────────────────────────────────────────────
@@ -7202,9 +10469,15 @@
   // ── Feature: Sequence Tools Popup (2) ────────────────────────
   var seqPopup = null;
 
+  // IUPAC codes too (R/Y, K/M, B/V, D/H); U pairs with A.
+  var COMPLEMENT = { A: "T", T: "A", U: "A", C: "G", G: "C", R: "Y", Y: "R", K: "M", M: "K", B: "V", V: "B", D: "H", H: "D", S: "S", W: "W", N: "N" };
   function reverseComplement(seq) {
-    var comp = { A: "T", T: "A", C: "G", G: "C", a: "t", t: "a", c: "g", g: "c", N: "N", n: "n" };
-    return seq.split("").reverse().map(function(c) { return comp[c] || c; }).join("");
+    var out = new Array(seq.length);
+    for (var i = 0; i < seq.length; i++) {
+      var c = seq.charAt(seq.length - 1 - i), up = c.toUpperCase(), comp = COMPLEMENT[up];
+      out[i] = comp ? (c === up ? comp : comp.toLowerCase()) : c;
+    }
+    return out.join("");
   }
 
   function calcGC(seq) {
@@ -7513,6 +10786,15 @@
     } else if (targetFormat === "tsv") {
       lines.push(cols.join("\t"));
       rows.forEach(function(r) { lines.push(r.join("\t")); });
+    } else if (targetFormat === "newick" && f.parsed.format === "tree") {
+      f.parsed.tree.trees.forEach(function(t) { lines.push(Tree.newick(t)); });
+    } else if (targetFormat === "fasta" && f.parsed.format === "alignment") {
+      // The aligned sequences, gaps kept: aligned FASTA
+      f.parsed.msa.names.forEach(function(n, i) {
+        var s = f.parsed.msa.seqs[i];
+        lines.push(">" + n);
+        for (var k = 0; k < s.length; k += 60) lines.push(s.substring(k, k + 60));
+      });
     } else if (targetFormat === "fasta" && f.parsed.format === "genbank") {
       (f.parsed.records || []).forEach(function(rec) {
         if (!rec.sequence) return;
@@ -7533,10 +10815,13 @@
           lines.push([r[0], "GenBank", r[1], p[0], p[1], ".", r[4], ".", attrs.join(";")].join("\t"));
         });
       });
-    } else if (targetFormat === "fasta-rc" && f.parsed.format === "fasta") {
+    } else if (targetFormat === "fasta-rc" && f.parsed.format === "fasta" && f.parsed.seqType !== "protein") {
+      // The sequence column (not the description), 60 letters a line.
+      var seqCol = f.parsed.columns.indexOf("sequence"), descCol = f.parsed.columns.indexOf("description");
       rows.forEach(function(r) {
-        lines.push(">" + r[0] + " reverse_complement");
-        lines.push(reverseComplement(r[1] || ""));
+        lines.push(">" + (descCol >= 0 && r[descCol] ? r[descCol] : r[0]) + " reverse_complement");
+        var rc = reverseComplement(String(r[seqCol] || ""));
+        for (var i = 0; i < rc.length; i += 60) lines.push(rc.substring(i, i + 60));
       });
     }
 
@@ -7920,10 +11205,11 @@
   var splitMode = store.get("vw-summary-panel") === "1";
 
   // ── Feature: BLAST Search (6) ────────────────────────────────
-  function openBLAST(seq) {
+  function openBLAST(seq, protein) {
     var clean = seq.replace(/\s/g, "").substring(0, 8000);
-    var url = "https://blast.ncbi.nlm.nih.gov/Blast.cgi?PROGRAM=blastn&DATABASE=nt&QUERY=" + encodeURIComponent(clean);
-    window.open(url, "_blank");
+    var url = "https://blast.ncbi.nlm.nih.gov/Blast.cgi?PROGRAM=" + (protein ? "blastp&DATABASE=nr" : "blastn&DATABASE=nt") +
+      "&QUERY=" + encodeURIComponent(clean);
+    window.open(url, "_blank", "noopener");
   }
 
   // ── Feature: Anomaly Detection (7) ───────────────────────────
@@ -8432,6 +11718,7 @@
     var toast = document.createElement("div");
     toast.style.cssText = "position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:400;background:var(--vw-accent);color:white;padding:8px 20px;border-radius:8px;font-family:var(--vw-sans);font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,0.3);animation:fadeIn 0.2s;";
     toast.textContent = msg;
+    toast.setAttribute("role", "status"); // read out by screen readers
     document.body.appendChild(toast);
     setTimeout(function() { toast.style.opacity = "0"; toast.style.transition = "opacity 0.3s"; }, 2000);
     setTimeout(function() { toast.remove(); }, 2500);
@@ -8457,11 +11744,11 @@
     if (!f) return;
     var text = f.text || f.rawPreview || "";
     if (f.bam && !f.text) {
-      alert("BAM files this size can't be put in a link. Use Export instead.");
+      tellUser("This file can't go in a link", "BAM files this size can't be put in a link. Use Export instead.");
       return;
     }
     if (text.length > 100 * 1024) {
-      alert("File too large to encode in URL (max 100KB). Use Export instead.");
+      tellUser("This file can't go in a link", "A link holds files up to 100 KB, and this one is larger. Use Export instead.");
       return;
     }
     // Detect FASTA — use 2-bit compression for smaller URLs
@@ -8475,7 +11762,7 @@
     var shareUrl = base + "?name=" + encodeURIComponent(f.bam ? f.name.replace(/\.bam$/i, "") + ".sam" : f.name) + "&data=" + encodeURIComponent(compressed);
 
     if (shareUrl.length > 32000) {
-      alert("Encoded URL too long (" + Math.round(shareUrl.length / 1024) + "KB). Try a smaller file.");
+      tellUser("This file can't go in a link", "The link would be " + Math.round(shareUrl.length / 1024) + " KB, too long for a browser. Use Export, or share a smaller file.");
       return;
     }
 
@@ -8510,7 +11797,7 @@
 
   // ── Feature: Row Diff Between Tabs (11) ──────────────────────
   function showDiffView() {
-    if (files.length < 2) { alert("Open at least 2 files to compare."); return false; }
+    if (files.length < 2) { tellUser("Open two files to compare", "Compare shows the rows that differ between two open files of the same format. Open another file first."); return false; }
 
     // Find two files of the same format
     var f1 = files[activeTab];
@@ -8518,7 +11805,7 @@
     for (var i = 0; i < files.length; i++) {
       if (i !== activeTab && files[i].parsed.format === f1.parsed.format) { f2 = files[i]; break; }
     }
-    if (!f2) { alert("No other file with the same format (" + f1.parsed.format + ") is open."); return false; }
+    if (!f2) { tellUser("No file to compare with", "Compare needs another open " + f1.parsed.format + " file, and none is open."); return false; }
 
     // Build row keys for comparison
     function rowKey(r, fmt) {
@@ -8596,23 +11883,27 @@
   }
 
   // ── Feature: Regex Capture Groups (12) ───────────────────────
+  // At most MAX_CAPTURES + 1 matches (the one past says "more"). A pattern
+  // that can match nothing, such as () or (.*), moves on a character
+  // after an empty match instead of matching there for ever.
+  var MAX_CAPTURES = 10000;
   function searchWithCaptures(f, pattern) {
     try {
       var re = new RegExp(pattern, "g");
       var groups = [];
-      f.parsed.rows.forEach(function(row, ri) {
-        row.forEach(function(val, ci) {
-          var s = String(val || "");
+      var rows = f.parsed.rows;
+      for (var ri = 0; ri < rows.length && groups.length <= MAX_CAPTURES; ri++) {
+        var row = rows[ri];
+        for (var ci = 0; ci < row.length && groups.length <= MAX_CAPTURES; ci++) {
+          var s = String(row[ci] == null ? "" : row[ci]);
           var m;
           re.lastIndex = 0;
-          while ((m = re.exec(s)) !== null) {
-            if (m.length > 1) {
-              groups.push({ row: ri, col: ci, match: m[0], captures: m.slice(1) });
-            }
-            if (!re.global) break;
+          while ((m = re.exec(s)) !== null && groups.length <= MAX_CAPTURES) {
+            if (m.length > 1) groups.push({ row: ri, col: ci, match: m[0], captures: m.slice(1) });
+            if (m[0].length === 0) re.lastIndex++;
           }
-        });
-      });
+        }
+      }
       return groups;
     } catch (e) { return []; }
   }
@@ -8807,7 +12098,7 @@
   });
 
   // ── Version update banner ─────────────────────────────────────
-  var CURRENT_VERSION = "1.5.0";
+  var CURRENT_VERSION = "1.6.0";
   var lastSeenVersion = store.get("vw-last-version");
   var isReturningUser = store.get("vw-install-dismissed") || store.get("theme") || store.get("vw-row-detail");
   if (lastSeenVersion !== CURRENT_VERSION && isReturningUser) {
@@ -8853,6 +12144,7 @@
   document.addEventListener("drop", function(e) {
     e.preventDefault();
     dropZone.classList.remove("drag-over");
+    diskHandles.fromDrop(e.dataTransfer);
     if (e.dataTransfer.files.length) loadFiles(e.dataTransfer.files);
   });
   dropZone.addEventListener("dragenter", function() { dropZone.classList.add("drag-over"); });
@@ -8883,7 +12175,9 @@
       urlLoadBtn.disabled = true;
       urlLoadBtn.textContent = "Loading...";
       loadRemoteFile(url, name, function(text) {
-        addFile(name, text.length, text, true);
+        // The whole file was read (a large one is still shown in part, and
+        // addFile says so then)
+        addFile(name, text.length, text, false);
         urlInput.value = "";
       }, function() {
         urlInput.disabled = false;
@@ -8920,7 +12214,7 @@
       // Regex capture groups: show results panel if pattern has capture groups
       var capturePanel = document.getElementById("vw-capture-panel");
       if (capturePanel) capturePanel.remove();
-      if (val && val.indexOf("(") !== -1 && activeTab >= 0) {
+      if (regexSearch && val && val.indexOf("(") !== -1 && activeTab >= 0) {
         try {
           new RegExp(val); // validate
           var f = files[activeTab];
@@ -8933,7 +12227,7 @@
                 "border:1px solid var(--vw-border);border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,0.3);" +
                 "max-height:300px;max-width:420px;overflow:auto;font-family:var(--vw-mono);font-size:12px;";
               panel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
-                '<span style="font-family:var(--vw-sans);font-weight:600;color:var(--vw-accent)">Capture Groups (' + captures.length + ')</span>' +
+                '<span style="font-family:var(--vw-sans);font-weight:600;color:var(--vw-accent)">Capture Groups (' + (captures.length > MAX_CAPTURES ? MAX_CAPTURES.toLocaleString() + "+" : captures.length) + ')</span>' +
                 '<button style="background:none;border:none;color:var(--vw-text-muted);cursor:pointer;font-size:14px">&times;</button></div>';
               var tbl = '<table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:2px 6px;color:var(--vw-text-dim)">Row</th><th style="text-align:left;padding:2px 6px;color:var(--vw-text-dim)">Match</th><th style="text-align:left;padding:2px 6px;color:var(--vw-text-dim)">Groups</th></tr></thead><tbody>';
               captures.slice(0, 50).forEach(function(c) {
@@ -8942,7 +12236,7 @@
                   '<td style="padding:2px 6px;color:var(--vw-cyan)">' + c.captures.map(function(g) { return escapeHtml(String(g || "").substring(0, 20)); }).join(", ") + '</td></tr>';
               });
               tbl += '</tbody></table>';
-              if (captures.length > 50) tbl += '<div style="color:var(--vw-text-muted);padding:4px 6px">...and ' + (captures.length - 50) + ' more</div>';
+              if (captures.length > 50) tbl += '<div style="color:var(--vw-text-muted);padding:4px 6px">...and ' + (captures.length > MAX_CAPTURES ? 'more than ' + (MAX_CAPTURES - 50).toLocaleString() : (captures.length - 50)) + ' more</div>';
               panel.innerHTML += tbl;
               document.body.appendChild(panel);
               panel.querySelector("button").addEventListener("click", function() { panel.remove(); });
@@ -8954,7 +12248,7 @@
   });
 
   // View mode buttons (with transition animation - Feature 9)
-  ["table", "stats", "raw", "console", "tracks", "structure", "scatter"].forEach(function(v) {
+  ["table", "stats", "raw", "console", "tracks", "structure", "scatter", "trace", "compare", "align", "tree"].forEach(function(v) {
     document.getElementById("vw-view-" + v).addEventListener("click", function() {
       if (currentView === v && !diffMode) return;
       applyView(v);
@@ -9119,7 +12413,7 @@
   // Number keys to switch views
   document.addEventListener("keydown", function(e) {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure", "7": "scatter" };
+    var viewMap = { "1": "table", "2": "stats", "3": "raw", "4": "console", "5": "tracks", "6": "structure", "7": "scatter", "8": "trace", "9": "compare", "0": "align" };
     if (viewMap[e.key] && activeTab >= 0 && document.getElementById("vw-view-" + viewMap[e.key]).style.display !== "none") {
       var v = viewMap[e.key];
       if (currentView === v && !diffMode) return;
@@ -9256,18 +12550,160 @@
     }, 350);
   });
 
-  // Global Ctrl+K — Quick search (focus the search input)
+  // ── Command palette (Ctrl+K) ──────────────────────────────────
+  // What the toolbar offers now, by name, gathered when it opens from the
+  // buttons shown, so it never offers what this file cannot do. What is
+  // typed searches the table first.
+  function paletteCommands(query) {
+    var list = [], seen = {};
+    var add = function(label, hint, run) {
+      if (!label || seen[label]) return;
+      seen[label] = true;
+      list.push({ label: label, hint: hint || "", run: run });
+    };
+    var plain = function(b) {
+      var c = b.cloneNode(true);
+      c.querySelectorAll(".vw-vi-icon, .vw-vi-check, svg").forEach(function(x) { x.remove(); });
+      return (c.textContent || "").replace(/[\u25be\u25bc]/g, "").replace(/[\u2190-\u2bff]|[\ud83c-\udbff][\udc00-\udfff]/g, "").replace(/\s+/g, " ").trim();
+    };
+    var on = function(b) { return b && b.style.display !== "none" && !b.hidden && !b.disabled; };
+    var f = files[activeTab], search = document.getElementById("vw-search");
+    if (f && search && on(search)) {
+      add(query ? "Search the table for \u201c" + query + "\u201d" : "Search the table", "Ctrl+K, then type", function() {
+        if (currentView !== "table") { applyView("table"); renderView(); }
+        // On a phone the search box waits behind Find
+        var findBtn = document.getElementById("vw-find-btn");
+        if (search.offsetParent === null && findBtn && findBtn.offsetParent) findBtn.click();
+        search.focus();
+        if (query) { search.value = query; search.dispatchEvent(new Event("input", { bubbles: true })); }
+      });
+    }
+    if (f) {
+      document.querySelectorAll(".vw-tbtn[data-view]").forEach(function(b) { if (on(b)) add("Show " + plain(b), b.title, function() { b.click(); }); });
+      ["vw-biolang-btn", "vw-views-btn", "vw-split-toggle", "vw-ncbi-toolbar-btn", "vw-browser-btn", "vw-diff-btn", "vw-merge-btn", "vw-screenshot-btn", "vw-share-btn"].forEach(function(id) {
+        var b = document.getElementById(id);
+        if (on(b)) add(b.title && b.title.length < 60 ? b.title : plain(b), b.title && b.title.length < 60 ? plain(b) || b.getAttribute("aria-label") : b.title, function() { b.click(); });
+      });
+      document.querySelectorAll("#vw-view-menu .vw-view-item").forEach(function(b) {
+        if (on(b) && plain(b)) add("Display: " + plain(b), b.title, function() { b.click(); });
+      });
+      var formats = [["csv", "CSV"], ["tsv", "TSV"]];
+      if (["bed", "vcf", "sam"].indexOf(f.parsed.format) !== -1) formats.push([f.parsed.format, f.parsed.format.toUpperCase()]);
+      formats.forEach(function(x) { add("Export as " + x[1], "The rows shown, with the table's filters", function() { exportData(x[0]); }); });
+      if (["vcf", "csv", "tsv", "fasta", "fastq", "bed", "gff", "sam"].indexOf(f.parsed.format) !== -1 && !f.bam) add("Save as a BioLang notebook (.bln)", "Reads the file, gives the records shown, works out and charts the figures again", function() { saveNotebook(f); });
+      add("Close this tab", f.name, function() { closeTab(activeTab); });
+      if (files.filter(Boolean).length > 1) {
+        add("Next tab", "", function() { cycleTab(1); });
+        add("Previous tab", "", function() { cycleTab(-1); });
+      }
+    }
+    if (f) add("Save this session\u2026", "The open files, each with its view, filters and sort, to open again later", saveSessionAs);
+    var kept = savedSessions();
+    Object.keys(kept).forEach(function(name) { add("Open session: " + name, kept[name].tabs.map(function(t) { return t.name; }).join(", "), function() { openSession(kept[name]); }); });
+    add("Open files\u2026", "From this computer", function() { var input = document.getElementById("vw-file-input"); if (input) input.click(); });
+    var theme = document.getElementById("vw-theme-toggle");
+    if (theme) add("Switch theme", "Light or dark", function() { theme.click(); });
+    add("Keyboard shortcuts", "?", showHelpOverlay);
+    add("User guide", "Opens in a new tab", function() { window.open(guideUrl(), "_blank", "noopener"); });
+    // Words typed narrow the list (the search entry stays first)
+    var words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return list;
+    var first = list.length && /^Search the table/.test(list[0].label) ? [list.shift()] : [];
+    return first.concat(list.map(function(c) {
+      var l = c.label.toLowerCase(), h = c.hint.toLowerCase(), score = 0;
+      for (var i = 0; i < words.length; i++) {
+        var w = words[i], at = l.indexOf(w);
+        if (at === 0 || l.indexOf(" " + w) !== -1) score += 3; else if (at !== -1) score += 2; else if (h.indexOf(w) !== -1) score += 1; else return null;
+      }
+      return { c: c, score: score };
+    }).filter(Boolean).sort(function(a, b) { return b.score - a.score; }).map(function(x) { return x.c; }));
+  }
+  function cycleTab(step) {
+    var open = [];
+    files.forEach(function(x, i) { if (x) open.push(i); });
+    var k = open.indexOf(activeTab);
+    if (open.length > 1) switchTab(open[(k + step + open.length) % open.length]);
+  }
+  function openPalette() {
+    var old = document.querySelector(".vw-palette");
+    if (old) { old.close(); return; }
+    var d = document.createElement("dialog");
+    d.className = "vw-palette";
+    d.setAttribute("aria-label", "Commands");
+    var input = document.createElement("input");
+    input.type = "text";
+    input.className = "vw-palette-input";
+    input.placeholder = files[activeTab] ? "Search the table, or type a command" : "Type a command";
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-expanded", "true");
+    input.setAttribute("aria-controls", "vw-palette-list");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-label", "Search the table, or type a command");
+    var ul = document.createElement("ul");
+    ul.id = "vw-palette-list";
+    ul.className = "vw-palette-list";
+    ul.setAttribute("role", "listbox");
+    ul.setAttribute("aria-label", "Commands");
+    d.appendChild(input);
+    d.appendChild(ul);
+    var shown = [], at = 0;
+    var mark = function(k) {
+      at = k;
+      Array.prototype.forEach.call(ul.children, function(li, i) { li.setAttribute("aria-selected", i === k ? "true" : "false"); });
+      var li = ul.children[k];
+      if (li && k >= 0) { input.setAttribute("aria-activedescendant", li.id); li.scrollIntoView({ block: "nearest" }); } else input.removeAttribute("aria-activedescendant");
+    };
+    var run = function(k) {
+      var c = shown[k];
+      if (!c) return;
+      d.close();
+      c.run();
+    };
+    var fill = function() {
+      shown = paletteCommands(input.value.trim());
+      ul.textContent = "";
+      shown.forEach(function(c, i) {
+        var li = document.createElement("li");
+        li.id = "vw-palette-" + i;
+        li.setAttribute("role", "option");
+        var name = document.createElement("span");
+        name.className = "vw-palette-name";
+        name.textContent = c.label;
+        li.appendChild(name);
+        if (c.hint) { var h = document.createElement("span"); h.className = "vw-palette-hint"; h.textContent = c.hint; li.appendChild(h); }
+        li.addEventListener("mousedown", function(e) { e.preventDefault(); });
+        li.addEventListener("click", function() { run(i); });
+        ul.appendChild(li);
+      });
+      if (!shown.length) { var none = document.createElement("li"); none.className = "vw-palette-none"; none.textContent = "No command has those words"; ul.appendChild(none); }
+      mark(shown.length ? 0 : -1);
+    };
+    input.addEventListener("input", fill);
+    input.addEventListener("keydown", function(e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (shown.length) mark((at + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length); }
+      else if (e.key === "PageUp") { e.preventDefault(); if (shown.length) mark(0); }
+      else if (e.key === "PageDown") { e.preventDefault(); if (shown.length) mark(shown.length - 1); }
+      else if (e.key === "Enter") { e.preventDefault(); run(at); }
+    });
+    d.addEventListener("click", function(e) { if (e.target === d) d.close(); });
+    d.addEventListener("close", function() { d.remove(); });
+    document.body.appendChild(d);
+    fill();
+    d.showModal();
+    input.focus();
+  }
+
+  // Global Ctrl+K — the command palette (its first entry searches)
   // Global Ctrl+Shift+G — Jump to coordinate (focus the coordinate input)
   // Global Ctrl+E — Export current view
   document.addEventListener("keydown", function(e) {
-    if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+    if ((e.ctrlKey || e.metaKey) && e.key === "k" && !e.shiftKey && !e.altKey) {
       e.preventDefault();
-      var searchInput = document.getElementById("vw-search");
-      if (searchInput) searchInput.focus();
+      openPalette();
     }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "G") {
       e.preventDefault();
-      var jumpInput = document.querySelector(".vw-jump-input");
+      var jumpInput = document.getElementById("vw-coord-input");
       if (jumpInput) jumpInput.focus();
     }
     if ((e.ctrlKey || e.metaKey) && e.key === "e") {
@@ -9285,11 +12721,14 @@
       if (!f) return;
       var rows = getFilteredRows(f);
       showGotoRow(rows, function(idx) {
-        // Scroll to row in existing table
-        var trs = contentEl.querySelectorAll(".vw-table tbody tr");
-        if (trs[idx]) {
-          trs[idx].style.outline = "1px solid var(--vw-accent)";
-          trs[idx].scrollIntoView({ block: "center" });
+        // The row's page, then the row on it
+        var page = Math.floor(idx / pageSize);
+        if (page !== currentPage) { currentPage = page; renderView(); updateFooter(f); }
+        var trs = contentEl.querySelectorAll(".vw-table tbody tr:not(.vw-group-row)");
+        var tr = trs[idx - page * pageSize];
+        if (tr) {
+          tr.style.outline = "1px solid var(--vw-accent)";
+          tr.scrollIntoView({ block: "center" });
         }
       });
     }
@@ -9342,9 +12781,11 @@
     // Format conversion options
     if (f.parsed.format === "vcf") formats.push({ label: "Convert to BED", fmt: "convert:bed" });
     if (f.parsed.format === "gff") formats.push({ label: "Convert to BED", fmt: "convert:bed" });
-    if (f.parsed.format === "fasta") formats.push({ label: "Reverse complement FASTA", fmt: "convert:fasta-rc" });
+    if (f.parsed.format === "fasta" && f.parsed.seqType !== "protein") formats.push({ label: "Reverse complement FASTA", fmt: "convert:fasta-rc" });
     if (f.parsed.format === "genbank" && (f.parsed.records || []).some(function(r) { return r.sequence; })) formats.push({ label: "Sequence as FASTA", fmt: "convert:fasta" });
     if (f.parsed.format === "genbank") formats.push({ label: "Features as GFF3", fmt: "convert:gff" });
+    if (f.parsed.format === "alignment") formats.push({ label: "Alignment as FASTA (gaps kept)", fmt: "convert:fasta" });
+    if (f.parsed.format === "tree") formats.push({ label: "Trees as Newick", fmt: "convert:newick" });
 
     formats.forEach(function(item) {
       var btn = document.createElement("div");
@@ -9359,7 +12800,7 @@
           var target = item.fmt.split(":")[1];
           var converted = convertFormat(f, target);
           if (converted) {
-            var ext = target === "fasta-rc" ? ".rc.fa" : target === "fasta" ? ".fa" : target === "gff" ? ".gff3" : "." + target;
+            var ext = target === "fasta-rc" ? ".rc.fa" : target === "fasta" ? ".fa" : target === "gff" ? ".gff3" : target === "newick" ? ".nwk" : "." + target;
             var blob = new Blob([converted], { type: "text/plain" });
             var url = URL.createObjectURL(blob);
             var a = document.createElement("a");
@@ -9394,8 +12835,8 @@
     var f = files[activeTab];
     if (!f || !BROWSER_FORMATS[f.parsed.format]) return;
     if (!f.text) {
-      alert("File is too large to pass to BioBrowser (" + formatBytes(f.size) + "). Please drop the file directly in BioBrowser.");
-      window.open("browser.html", "_blank");
+      tellUser("Drop the file in BioBrowser", "This file (" + formatBytes(f.size) + ") is too large to pass along. BioBrowser opens in a new tab: drop the file there.");
+      window.open("browser.html", "_blank", "noopener");
       return;
     }
     try {
@@ -9405,13 +12846,13 @@
         text: f.text,
         format: f.parsed.format
       }));
-      window.open("browser.html", "_blank");
+      window.open("browser.html", "_blank", "noopener");
     } catch (e) {
       // sessionStorage may fail for very large files (>5MB quota)
       if (e.name === "QuotaExceededError") {
         // Fallback: open browser and let user re-drop
-        alert("File is too large to pass directly (" + formatBytes(f.size) + "). BioBrowser will open — please drop the file again.");
-        window.open("browser.html", "_blank");
+        tellUser("Drop the file in BioBrowser", "This file (" + formatBytes(f.size) + ") is too large to pass along. BioBrowser opens in a new tab: drop the file there.");
+        window.open("browser.html", "_blank", "noopener");
       }
     }
   });
@@ -9434,6 +12875,7 @@
       // All at once, as a drop does: a BAM opened with its .bai is then
       // paired, and a .gz goes through the same streaming path
       if (!params.files || !params.files.length) return;
+      params.files.forEach(function(handle) { diskHandles.note(handle.name, handle); });
       Promise.all(params.files.map(function(handle) { return handle.getFile(); })).then(function(list) {
         loadFiles(list);
       });
@@ -9549,7 +12991,10 @@
         item.className = "vw-recent-item";
 
         var badge = '<span class="vw-recent-badge">' + escapeHtml(entry.format) + '</span>';
-        var cached = entry.content ? '<span class="vw-recent-cached" title="Cached — instant restore"></span>' : '';
+        var big = entry.size > HistoryDB.SESSION_LIMIT, why = big ? "Over 5 MB, so not kept in this browser" : "Not kept in this browser";
+        var cached = entry.content ? '<span class="vw-recent-cached" title="Kept in this browser: opens at once"></span>'
+          : '<span class="vw-recent-large" title="' + why + (entry.handle ? ": it opens from disk again, once you allow it" : ": you choose the file again") + '">'
+            + (big ? "Large" : "Not kept") + (entry.handle ? ", from disk" : ", choose again") + '</span>';
         var name = '<span class="vw-recent-name">' + escapeHtml(entry.name) + '</span>';
         var meta = '<span class="vw-recent-meta">' + formatBytes(entry.size) + ' · ' + (entry.rowCount || 0) + ' rows · ' + formatTimeAgo(entry.date) + '</span>';
         var removeBtn = '<button class="vw-recent-remove" title="Remove from history">&times;</button>';
@@ -9559,14 +13004,8 @@
         // Click to restore
         item.addEventListener("click", function(e) {
           if (e.target.classList.contains("vw-recent-remove")) return;
-          if (entry.content) {
-            addFile(entry.name, entry.size, entry.content, false);
-          } else {
-            // No cached content — prompt file picker
-            var msg = "\"" + entry.name + "\" is too large to cache. Please re-select it.";
-            alert(msg);
-            document.getElementById("vw-file-input").click();
-          }
+          if (entry.content) addFile(entry.name, entry.size, entry.content, false);
+          else openLargeAgain(entry);
         });
 
         // Remove button
@@ -9587,6 +13026,39 @@
     });
   }
 
+  // A recent file from disk, with the files it opens with (a BAM's index; a
+  // CRAM's .crai and reference)
+  function reopenFiles(entry) {
+    return diskHandles.reopen(entry.handle).then(function(file) {
+      diskHandles.note(file.name, entry.handle);
+      var more = entry.companionHandles && entry.companionHandles.length ? entry.companionHandles : entry.indexHandle ? [entry.indexHandle] : [];
+      return Promise.all(more.map(function(h) {
+        return diskHandles.reopen(h).then(function(c) { diskHandles.note(c.name, h); return c; }, function() { return null; });
+      })).then(function(cs) { return [file].concat(cs.filter(Boolean)); });
+    });
+  }
+
+  // The name of a recent file as it is on disk, for "choose it again"
+  function diskNameOf(entry) { return entry && entry.diskName || entry && entry.name; }
+
+  // A recent file that was not kept: from disk when BioPeek knows where it is
+  // and may read it, otherwise the person chooses it again. The picker opens
+  // from the click itself, as browsers want.
+  function openLargeAgain(entry) {
+    var choose = function(why) {
+      showToast(why + " Choose " + diskNameOf(entry) + " again to open it.");
+      document.getElementById("vw-file-input").click();
+    };
+    if (!entry.handle) {
+      choose(entry.size > HistoryDB.SESSION_LIMIT ? entry.name + " (" + formatBytes(entry.size) + ") is over the 5 MB BioPeek keeps in this browser." : entry.name + " is not kept in this browser.");
+      return;
+    }
+    reopenFiles(entry).then(function(list) { loadFiles(list); }, function(err) {
+      if (err && err.message === "denied") showToast("BioPeek was not allowed to read " + diskNameOf(entry) + ". Choose it again, or allow reading it when asked.");
+      else choose(diskNameOf(entry) + " is not where it was: it may have been moved, renamed or deleted.");
+    });
+  }
+
   // Clear history button
   var clearHistBtn = document.getElementById("vw-clear-history");
   if (clearHistBtn) {
@@ -9601,6 +13073,17 @@
 
   // ── Session Restore (Feature 5) ──────────────────────────────
   function checkSessionRestore() {
+    var last = null;
+    try { last = JSON.parse(store.get("vw-session") || "null"); } catch (e) { last = null; }
+    if (last && last.tabs && last.tabs.length > 1 && files.length === 0) {
+      showNotice({
+        id: "vw-restore-notice",
+        text: "Open your last session again? " + last.tabs.length + " files: " + last.tabs.map(function(t) { return t.name; }).slice(0, 4).join(", ") + (last.tabs.length > 4 ? ", \u2026" : "") + ", each as you left it",
+        actions: [{ label: "Restore", primary: true, run: function() { openSession(last); } }],
+        onClose: function() { store.remove("vw-session"); }
+      });
+      return;
+    }
     var lastId = store.get("vw-last-session");
     if (!lastId) return;
     // Don't show restore if files are already open (e.g. from URL or launchQueue)
@@ -9616,10 +13099,17 @@
           actions: [{ label: "Restore", primary: true, run: function() { addFile(entry.name, entry.size, entry.content, false); } }],
           onClose: forget
         });
+      } else if (entry.handle) {
+        showNotice({
+          id: "vw-restore-notice",
+          text: "Open your last file again? " + entry.name + " (" + formatBytes(entry.size) + ") opens from disk.",
+          actions: [{ label: "Open", primary: true, run: function() { openLargeAgain(entry); } }],
+          onClose: forget
+        });
       } else {
         showNotice({
           id: "vw-restore-notice",
-          text: "Open " + entry.name + " (" + formatBytes(entry.size) + ") again? Choose the file to re-open it.",
+          text: "Open " + entry.name + " (" + formatBytes(entry.size) + ") again? It is not kept in this browser, so choose " + diskNameOf(entry) + ".",
           actions: [{ label: "Choose file", primary: true, run: function() { document.getElementById("vw-file-input").click(); } }],
           onClose: forget
         });
@@ -9697,9 +13187,11 @@
     saveItem.textContent = "+ Save current view";
     saveItem.style.color = "var(--vw-accent)";
     saveItem.addEventListener("click", function() {
-      var name = prompt("View name:");
-      if (name && name.trim()) { saveCurrentView(name.trim()); showToast("View saved: " + name.trim()); }
       menu.remove();
+      askUser({ title: "Save this view", label: "Name", placeholder: "e.g. high-quality reads", hint: "Keeps the filters, sort and columns shown, to come back to later.", ok: "Save" }, function(name) {
+        saveCurrentView(name);
+        showToast("View saved: " + name);
+      });
     });
     menu.appendChild(saveItem);
 
@@ -9764,7 +13256,7 @@
     bar.style.cssText = "display:flex;align-items:center;gap:16px;padding:6px 12px;background:var(--vw-tab-bg);border-top:1px solid var(--vw-border);font-family:var(--vw-mono);font-size:12px;color:var(--vw-text-dim);flex-shrink:0;";
     var fmt = function(n) { return n.toLocaleString(undefined, {maximumFractionDigits: 2}); };
     bar.innerHTML =
-      '<span style="color:var(--vw-accent);font-weight:600">' + f.parsed.columns[numCol] + '</span>' +
+      '<span style="color:var(--vw-accent);font-weight:600">' + escapeHtml(f.parsed.columns[numCol]) + '</span>' +
       '<span>Count: <b style="color:var(--vw-text)">' + count + '</b></span>' +
       '<span>Sum: <b style="color:var(--vw-cyan)">' + fmt(sum) + '</b></span>' +
       '<span>Mean: <b style="color:var(--vw-text)">' + fmt(mean) + '</b></span>' +
@@ -9783,61 +13275,183 @@
     renderSelectionStatsBar(f);
   };
 
+  // What a column means: the format's definition, or the file's own (a
+  // VCF's ##INFO, ##FILTER and ##FORMAT lines, a GFF's sequence regions)
+  function headerDefs(f, kind) {
+    f._headerDefs = f._headerDefs || {};
+    if (f._headerDefs[kind]) return f._headerDefs[kind];
+    var tag = "##" + kind + "=<", defs = {};
+    String(f.text || f.rawPreview || "").slice(0, 2000000).split("\n").forEach(function(line) {
+      if (line.substring(0, tag.length) !== tag) return;
+      var re = /([A-Za-z_]+)=("((?:[^"\\]|\\.)*)"|[^,>]*)/g, x, d = {};
+      while ((x = re.exec(line.slice(tag.length)))) d[x[1]] = x[3] !== undefined ? x[3].replace(/\\(.)/g, "$1") : x[2];
+      if (d.ID) defs[d.ID] = d;
+    });
+    return (f._headerDefs[kind] = defs);
+  }
+  function columnMeaning(f, col) {
+    f._meanings = f._meanings || {};
+    if (Object.prototype.hasOwnProperty.call(f._meanings, col)) return f._meanings[col];
+    var cols = f.parsed.columns, text = Metrics && Metrics.aboutColumn ? Metrics.aboutColumn(cols, col) : null;
+    var list = function(defs, most) {
+      var ids = Object.keys(defs);
+      return ids.slice(0, most).map(function(id) { return id + ": " + (defs[id].Description || ""); }).join("\n") + (ids.length > most ? "\n\u2026 and " + (ids.length - most) + " more" : "");
+    };
+    if (f.parsed.format === "vcf") {
+      var m = /^INFO_(.+)$/.exec(col), info = m ? vcfInfoOf(f)[m[1]] : null;
+      if (info) text = m[1] + ": " + (info.description || "(no description)") + " (Number " + (info.number || "?") + ", " + (info.type || "?") + "; the file's ##INFO line)";
+      if (col === "FILTER" && Object.keys(headerDefs(f, "FILTER")).length) text += "\n\nThis file's filters:\n" + list(headerDefs(f, "FILTER"), 10);
+      if (col === "FORMAT" && Object.keys(headerDefs(f, "FORMAT")).length) text += "\n\nThis file's keys:\n" + list(headerDefs(f, "FORMAT"), 10);
+      if (col === "INFO" && Object.keys(vcfInfoOf(f)).length) text += "\n\nThe file defines " + Object.keys(vcfInfoOf(f)).length + " INFO keys; Display, then Expand INFO, gives each its column.";
+    }
+    if (col === "seqid" && text) {
+      var src = String(f.text || f.rawPreview || "").slice(0, 200000), regions = src.match(/^##sequence-region[ \t]+\S+[ \t]+\d+[ \t]+\d+/gm) || [], build = /^#!genome-build[ \t]+(.+)$/m.exec(src);
+      if (build) text += "\n\nGenome build (the file's #!genome-build): " + build[1].trim();
+      if (regions.length) text += "\n\nSequence regions the file declares: " + regions.slice(0, 6).map(function(r) { var p = r.split(/[ \t]+/); return p[1] + " " + Number(p[2]).toLocaleString() + "\u2013" + Number(p[3]).toLocaleString(); }).join("; ") + (regions.length > 6 ? "; \u2026 " + (regions.length - 6) + " more" : "");
+    }
+    return (f._meanings[col] = text || null);
+  }
+
   // ── Feature 11: VCF INFO Field Parser ──────────────────────────
+  // The header's INFO definitions: from the parse, or read again from the
+  // start of the text for files read another way (streamed, paged)
+  function vcfInfoOf(f) {
+    if (f.parsed.vcfInfo) return f.parsed.vcfInfo;
+    var lines = String(f.text || f.rawPreview || "").slice(0, 2000000).split("\n").filter(function(l) { return l.substring(0, 7) === "##INFO="; });
+    return (f.parsed.vcfInfo = core.vcfInfoDefs(lines));
+  }
+
+  // INFO's keys as columns, typed as the header declares them (a value
+  // that is not a number, such as . or a list for each allele, stays as
+  // written). VEP's CSQ and SnpEff's ANN become the most severe
+  // annotation's gene, consequence, impact and HGVS; their raw text stays
+  // in INFO.
   function expandVcfInfo(f) {
     if (f.parsed.format !== "vcf") return;
     var infoIdx = f.parsed.columns.indexOf("INFO");
-    if (infoIdx === -1) infoIdx = f.parsed.columns.indexOf("info");
     if (infoIdx < 0) { showToast("No INFO column found"); return; }
+    if (f.parsed._infoExpanded) { showToast("INFO is already in columns"); return; }
+    var defs = vcfInfoOf(f), formats = core.vcfAnnotationFormat(defs);
+    var annotated = {};
+    formats.forEach(function(fm) { annotated[fm.id] = fm; });
 
-    // Collect unique keys from loaded rows
-    var keys = {};
-    var n = f.parsed.rows.length;
+    var keys = {}, n = f.parsed.rows.length;
     for (var i = 0; i < n; i++) {
-      var infoPairs = parseInfoField(f.parsed.rows[i][infoIdx]);
-      for (var j = 0; j < infoPairs.length; j++) {
-        keys[infoPairs[j].key] = 1;
-      }
+      var pairs = parseInfoField(f.parsed.rows[i][infoIdx]);
+      for (var j = 0; j < pairs.length; j++) if (!annotated[pairs[j].key]) keys[pairs[j].key] = 1;
     }
     var keyList = Object.keys(keys);
-    if (keyList.length === 0) { showToast("No INFO fields found"); return; }
+    if (!keyList.length && !formats.length) { showToast("No INFO fields found"); return; }
 
     pushUndo();
-    // Add new columns for each INFO key
-    keyList.forEach(function(key) {
-      f.parsed.columns.push("INFO_" + key);
-      // Determine type: check if all values are numeric
-      var isNum = true;
-      for (var ri = 0; ri < Math.min(n, 100); ri++) {
-        var pairs = parseInfoField(f.parsed.rows[ri][infoIdx]);
-        var found = false;
-        for (var pi = 0; pi < pairs.length; pi++) {
-          if (pairs[pi].key === key) { if (isNaN(parseFloat(pairs[pi].value))) isNum = false; found = true; break; }
-        }
+    var single = function(v) { return v !== "" && v !== "." && String(Number(v)) === String(v).trim() ? Number(v) : v; };
+    var types = keyList.map(function(key) {
+      var d = defs[key];
+      if (d) return d.number === "1" && (d.type === "Integer" || d.type === "Float") ? "num" : "str";
+      for (var ri = 0; ri < Math.min(n, 200); ri++) {
+        var v = core.infoValue(f.parsed.rows[ri][infoIdx], key);
+        if (typeof v === "string" && v !== "." && typeof single(v) !== "number") return "str";
       }
-      f.parsed.colTypes.push(isNum ? "num" : "str");
+      return "num";
+    });
+    var annCols = ["Gene", "Consequence", "Impact", "HGVS.c", "HGVS.p", "Annotations"];
+    keyList.forEach(function(key, k) { f.parsed.columns.push("INFO_" + key); f.parsed.colTypes.push(types[k]); });
+    formats.forEach(function(fm) {
+      annCols.forEach(function(c) {
+        f.parsed.columns.push(formats.length > 1 ? fm.id + " " + c : c);
+        f.parsed.colTypes.push(c === "Annotations" ? "num" : "str");
+      });
     });
 
-    // Populate values
     for (var ri = 0; ri < n; ri++) {
-      var infoPairs = parseInfoField(f.parsed.rows[ri][infoIdx]);
-      var infoMap = {};
-      for (var pi = 0; pi < infoPairs.length; pi++) infoMap[infoPairs[pi].key] = infoPairs[pi].value;
-      for (var ki = 0; ki < keyList.length; ki++) {
-        var val = infoMap[keyList[ki]] || "";
-        var colType = f.parsed.colTypes[f.parsed.columns.length - keyList.length + ki];
-        f.parsed.rows[ri].push(colType === "num" && val !== "" ? parseFloat(val) || 0 : val);
-      }
+      var row = f.parsed.rows[ri], info = row[infoIdx], map = {};
+      parseInfoField(info).forEach(function(p) { map[p.key] = p.value; });
+      keyList.forEach(function(key, k) {
+        var val = map[key];
+        if (val === undefined) row.push("");
+        else if (val === "true" && defs[key] && defs[key].type === "Flag") row.push("yes");
+        else row.push(types[k] === "num" ? single(val) : val);
+      });
+      formats.forEach(function(fm) {
+        var a = core.vcfWorstAnnotation(map[fm.id], fm);
+        if (!a) { annCols.forEach(function(c) { row.push(c === "Annotations" ? 0 : ""); }); return; }
+        row.push(a.gene, a.consequence, a.impact, a.hgvsc, a.hgvsp, a.count);
+      });
     }
+    f.parsed._infoExpanded = true;
 
-    // Invalidate caches
     f.parsed._colHints = null;
     f.parsed._summaryCache = null;
     f.parsed._anomalyCache = null;
     _cachedFile = null;
     _filterCache = null;
-    showToast("Expanded " + keyList.length + " INFO fields");
+    showToast("Expanded " + keyList.length + " INFO fields" + (formats.length ? " and the " + formats.map(function(fm) { return fm.id; }).join(" and ") + " annotations" : ""));
     renderView();
+  }
+
+  // ── VCF quick filters ──────────────────────────────────────────
+  // Chips above a VCF's table: PASS, QUAL 30 or more, SNPs, indels, high
+  // impact (with VEP or SnpEff annotations), pathogenic (with ClinVar's
+  // CLNSIG), and a sample's genotype. Each one narrows the rows; together
+  // they all apply.
+  function vcfQuickBar(f) {
+    var bar = document.createElement("div"), quick = f.quick || [];
+    bar.className = "vw-quick-bar";
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "Quick filters");
+    var defs = vcfInfoOf(f), hasAnn = core.vcfAnnotationFormat(defs).length > 0;
+    var some = function(test) { for (var i = 0; i < Math.min(f.parsed.rows.length, 5000); i++) if (test(f.parsed.rows[i])) return true; return false; };
+    var hasClin = !!defs.CLNSIG || some(function(r) { return /(^|;)CLNSIG=/.test(String(r[7])); });
+    var chips = [["pass", "PASS"], ["qual30", "QUAL \u2265 30"], ["snp", "SNPs"], ["indel", "Indels"]];
+    if (hasAnn) chips.push(["high", "High impact"]);
+    if (hasClin) chips.push(["pathogenic", "Pathogenic"]);
+    var set = function(next) { f.quick = next; _filterCache = null; currentPage = 0; renderView(); updateFooter(f); };
+    chips.forEach(function(c) {
+      var on = quick.some(function(q) { return q.id === c[0]; });
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "vw-chip";
+      b.textContent = c[1];
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.addEventListener("click", function() {
+        set(on ? quick.filter(function(q) { return q.id !== c[0]; }) : quick.concat([{ id: c[0] }]));
+      });
+      bar.appendChild(b);
+    });
+    var samples = f.parsed.vcfSamples || [];
+    if (samples.length) {
+      var gt = quick.filter(function(q) { return q.id === "gt"; })[0];
+      var who = document.createElement("select"), what = document.createElement("select");
+      who.setAttribute("aria-label", "Sample");
+      what.setAttribute("aria-label", "Genotype");
+      [["", "Any sample"]].concat(samples.slice(0, 5000).map(function(s, i) { return [String(9 + i), s]; })).forEach(function(o) {
+        var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; who.appendChild(op);
+      });
+      [["het", "het"], ["hom-alt", "hom-alt"], ["hom-ref", "hom-ref"]].forEach(function(o) {
+        var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; what.appendChild(op);
+      });
+      if (gt) { who.value = String(gt.col); what.value = gt.want; }
+      var pick = function() {
+        var rest = quick.filter(function(q) { return q.id !== "gt"; });
+        set(who.value ? rest.concat([{ id: "gt", col: Number(who.value), want: what.value }]) : rest);
+      };
+      who.addEventListener("change", pick);
+      what.addEventListener("change", pick);
+      var label = document.createElement("span");
+      label.textContent = "Genotype";
+      bar.appendChild(label);
+      bar.appendChild(who);
+      bar.appendChild(what);
+    }
+    if (quick.length) {
+      var clear = document.createElement("button");
+      clear.type = "button";
+      clear.className = "vw-chip vw-chip-clear";
+      clear.textContent = "Clear";
+      clear.addEventListener("click", function() { set([]); });
+      bar.appendChild(clear);
+    }
+    return bar;
   }
 
   // ── Feature 13: GC% Auto-Offer ─────────────────────────────────
@@ -9848,6 +13462,9 @@
     // Check if GC% column already exists (parser adds "gc_pct", computed adds "GC%")
     if (f.parsed.columns.indexOf("GC%") >= 0 || f.parsed.columns.indexOf("gc_pct") >= 0) return;
 
+    // one offer at a time: the file opened last
+    var old = document.getElementById("vw-gc-offer");
+    if (old) old.remove();
     var bar = document.createElement("div");
     bar.id = "vw-gc-offer";
     bar.style.cssText = "display:flex;align-items:center;gap:12px;padding:8px 16px;background:linear-gradient(90deg,rgba(52,211,153,0.1),rgba(34,211,238,0.08));border-bottom:1px solid rgba(52,211,153,0.25);font-family:var(--vw-sans);font-size:13px;color:var(--vw-green);flex-shrink:0;";
@@ -9897,7 +13514,7 @@
     input.placeholder = "chr1:12345 or chr1:1k-5k";
     input.title = "Jump to coordinate (chr1:12345) or filter range (chr1:1000-5000). Empty it and press Enter to see every row";
     input.setAttribute("aria-label", "Go to a place or region");
-    var shownRegion = f.bam && f.bam.region ? f.bam.region.label : activeRegionFilter() ? regionFilter.text : "";
+    var shownRegion = f.bam && f.bam.region ? f.bam.region.label : f.tabix && f.tabix.region ? f.tabix.region.label : f.bbi && f.bbi.region ? f.bbi.region.label : activeRegionFilter() ? regionFilter.text : "";
     input.value = shownRegion;
     input.style.cssText = "font-family:var(--vw-mono);font-size:12px;padding:3px 8px;border-radius:5px;border:1px solid var(--vw-border);background:var(--vw-tab-bg);color:var(--vw-text);outline:none;width:170px;";
     input.addEventListener("keydown", function(e) {
@@ -9905,15 +13522,27 @@
         var val = input.value.trim();
         if (!val) { // cleared: every row again
           if (f.bam && f.bam.region) backToBamStart(f);
+          else if (f.tabix && f.tabix.region) backToTabixStart(f);
+          else if (f.bbi && f.bbi.region) backToBbiStart(f);
           else if (activeRegionFilter()) { delete colFilters[regionFilter.col]; regionFilter = null; currentPage = 0; renderView(); }
           return;
         }
-        var names = f.bam ? f.bam.head.refs.map(function(r) { return r.name; }) : sequenceNames(f);
+        var names = f.bam ? f.bam.head.refs.map(function(r) { return r.name; }) : f.tabix ? f.tabix.index.names : f.bbi ? f.bbi.reader.chroms.map(function(c) { return c.name; }) : sequenceNames(f);
         var place = core.parseRegion(val, names);
         if (!place) { showToast("Use chr1:12345 or chr1:1000-5000"); return; }
         if (names.length && names.indexOf(place.name) === -1) { showToast("This file has no sequence named " + place.name); return; }
         // A BAM with its index: read that part of the file
         if (f.bam && f.bam.index) { showBamRegion(f, place); return; }
+        // A CRAM with its .crai: the same, through BioLang. Without one,
+        // only the reads loaded are searched, and the page says so
+        if (f.shared && f.shared.label === "CRAM") {
+          if (f.shared.crai) { showCramRegion(f, val.replace(/,/g, "")); return; }
+          if (f.truncated) showToast("Only the reads loaded were searched: " + f.name + " was opened without its .crai index. Open it together with " + f.name + ".crai to read any region.");
+        }
+        // A bgzipped file with its tabix or CSI index: the same
+        if (f.tabix) { showTabixRegion(f, place); return; }
+        // A bigWig or bigBed: its own index
+        if (f.bbi) { showBbiRegion(f, place); return; }
         var posMatch = place.start !== null && place.end === null;
         // Find chrom and position columns
         var chromCol = -1, posCol = -1;
@@ -10011,7 +13640,7 @@
       '<tr><td>Ctrl+T</td><td>Toggle transpose view</td></tr>' +
       '<tr><td>s</td><td>Show/hide the summary beside the table</td></tr>' +
       '<tr><td>Ctrl+Shift+F</td><td>Find column by name</td></tr>' +
-      '<tr><td>Ctrl+K</td><td>Focus search</td></tr>' +
+      '<tr><td>Ctrl+K</td><td>Commands, and search</td></tr>' +
       '<tr><td>Ctrl+Shift+G</td><td>Jump to coordinate</td></tr>' +
       '<tr><td>Ctrl+E</td><td>Export menu</td></tr>' +
       '<tr><td>Ctrl+Z</td><td>Undo last action</td></tr>' +
@@ -10507,8 +14136,9 @@
     var btn = document.createElement("button");
     btn.className = "vw-tbtn";
     btn.innerHTML = "1,234";
-    btn.title = "Toggle number formatting with locale separators";
+    btn.title = "Numbers with separators (1,234) or as in the file (1234)";
     btn.id = "vw-numfmt-toggle";
+    btn.classList.toggle("active", formatNumbers);
     btn.addEventListener("click", function() {
       formatNumbers = !formatNumbers;
       btn.classList.toggle("active", formatNumbers);
@@ -10629,6 +14259,18 @@
               node.remove();
             });
             node.appendChild(xlsxItem);
+            var nbItem = document.createElement("div");
+            nbItem.style.cssText = htmlItem.style.cssText;
+            nbItem.textContent = "BioLang notebook (.bln)";
+            nbItem.title = "A notebook that reads this file, gives the records shown, and works out and charts the figures again";
+            nbItem.addEventListener("mouseenter", function() { nbItem.style.background = "var(--vw-row-hover)"; });
+            nbItem.addEventListener("mouseleave", function() { nbItem.style.background = ""; });
+            nbItem.addEventListener("click", function() {
+              var f = files[activeTab];
+              if (f) saveNotebook(f);
+              node.remove();
+            });
+            node.appendChild(nbItem);
             // Placed again: these two items arrive after the menu was placed.
             var exportBtn = document.getElementById("vw-export-btn");
             if (exportBtn) placePopup(node, exportBtn.getBoundingClientRect());
@@ -10782,9 +14424,15 @@
     files.forEach(function(f, ti) {
       var name = f.displayName || f.name;
       var fmt = f.parsed.label || f.parsed.format.toUpperCase();
+      // A tab a session is still checking: named, with no sheet and no rows
+      if (f._checking) {
+        aboutRows.push(["", name, fmt, N(f.size || 0), { v: "" }, { v: "" }, "Verification pending: BioPeek is checking this is the file the session was saved with, so nothing of it is exported"]);
+        return;
+      }
       var cols = f.parsed.columns, types = f.parsed.colTypes || [];
       // The open tab as shown (filters and search); others in full
-      var rows = ti === activeTab ? getFilteredRows(f).map(function(it) { return it.row; }) : f.parsed.rows;
+      var rows = ti === activeTab ? core.sortView(describeView(f), getFilteredRows(f)).map(function(it) { return it.row; }) : f.parsed.rows;
+      var allRows = f.parsed.rows;
       var notes = [];
       if (ti === activeTab && rows.length !== f.parsed.rows.length) notes.push("filtered as shown");
       if (rows.length > XLSX_MAX_ROWS) { notes.push("first " + XLSX_MAX_ROWS.toLocaleString() + " rows (Excel's limit)"); rows = rows.slice(0, XLSX_MAX_ROWS); }
@@ -10793,6 +14441,7 @@
         cols = asShown(cols);
         types = asShown(types);
         rows = rows.map(asShown);
+        allRows = allRows.map(asShown); // the column stats follow the same order
       }
       var total = f.parsed._totalRecords || f.parsed.rows.length;
       if (f.truncated) notes.push("preview: load all records in BioPeek to export the whole file");
@@ -10818,9 +14467,9 @@
         var v = shown[k];
         statsRows.push([k, typeof v === "number" ? N(v) : { v: v }]);
       });
-      var cs = columnStatsFromRows({ parsed: { rows: f.parsed.rows, columns: cols, colTypes: types }, size: f.size });
+      var cs = columnStatsFromRows({ parsed: { rows: allRows, columns: cols, colTypes: types }, size: f.size });
       statsRows.push([]);
-      statsRows.push([H("Column"), H("Type"), H("Values"), H("Distinct"), H("Min"), H("Max"), H("Mean"), H("Median"), H("Std dev")]);
+      statsRows.push([H("Column"), H("Type"), H("Values"), H("Distinct"), H("Min"), H("Max"), H("Mean"), H("Median"), H("SD (population)")]);
       cs.columns.forEach(function(c) {
         statsRows.push([c.name, c.type || "", N(c.count), typeof c.unique === "number" ? N(c.unique) : { v: c.unique },
           c.numCount ? N(c.min) : "", c.numCount ? N(c.max) : "", c.numCount ? N(+c.mean.toPrecision(6)) : "",
@@ -11120,6 +14769,7 @@
 
   // Initialize history + session restore on load
   renderRecentFiles();
+  renderSessions();
   // Delay session restore check to let URL/launchQueue load first
   setTimeout(checkSessionRestore, 500);
 
@@ -11254,7 +14904,8 @@
           var tdIdx = rule.col + offset;
           var td = tds[tdIdx];
           if (!td) return;
-          var cellText = td.textContent;
+          // A number cell's own value, not its text with separators
+          var cellText = td.dataset.value !== undefined ? td.dataset.value : td.textContent;
           var cellNum = parseFloat(cellText);
           var match = false;
           switch (rule.op) {
@@ -11831,7 +15482,7 @@
       navigator.clipboard.writeText(made.code).then(function() {
         showToast(said);
       }, function() {
-        prompt("Copy this BioLang code:", made.code);
+        askUser({ title: "Copy this BioLang code", hint: "The clipboard could not be reached: select the code and copy it.", value: made.code, multiline: true, readonly: true, ok: "Done" }, function() {});
       });
     });
     rightGroup.insertBefore(blBtn, rightGroup.firstChild);
@@ -11851,7 +15502,7 @@
       var header = document.createElement("div");
       header.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-shrink:0;";
       header.innerHTML =
-        '<span style="font-weight:600;color:var(--vw-accent);font-size:13px">Motif: ' + escapeHtml(motif) + ' \u2014 ' + results.length + ' match' + (results.length !== 1 ? 'es' : '') + '</span>' +
+        '<span style="font-weight:600;color:var(--vw-accent);font-size:13px">Motif: ' + escapeHtml(motif) + ' \u2014 ' + (results.more ? 'the first ' + results.length.toLocaleString() + ' matches (there are more)' : results.length + ' match' + (results.length !== 1 ? 'es' : '')) + '</span>' +
         '<span style="cursor:pointer;color:var(--vw-text-dim);font-size:16px" id="vw-motif-close">&times;</span>';
       overlay.appendChild(header);
 
@@ -11987,14 +15638,29 @@
     motifSearchBtn.addEventListener("click", function() {
       var f = files[activeTab];
       if (!f) return;
-      var motif = prompt("Enter DNA motif (e.g., GAATTC, or regex like GA[AT]TTC):");
-      if (!motif) return;
+      askUser({
+        title: "Search for a motif",
+        label: "Motif",
+        value: lastMotif,
+        placeholder: "GAATTC",
+        hint: "Letters, or a pattern such as GA[AT]TTC (A or T in the middle). Case does not matter.",
+        ok: "Search",
+        check: function(value) {
+          try { new RegExp(value); return null; } catch (e) { return "This is not a pattern BioPeek can search for: " + e.message; }
+        }
+      }, function(motif) {
+        lastMotif = motif;
+        searchMotif(f, motif);
+      });
+    });
+    var lastMotif = "";
+    function searchMotif(f, motif) {
 
       // Find sequence columns
       var seqCols = [];
       if (f.parsed.colTypes) {
         f.parsed.colTypes.forEach(function(t, i) {
-          if (t === "seq") seqCols.push(i);
+          if (t === "seq" || t === "pseq") seqCols.push(i);
         });
       }
       if (seqCols.length === 0) {
@@ -12009,27 +15675,34 @@
         return;
       }
 
+      // The pattern as typed ("gi" already ignores case; upper-casing it
+      // would turn \d into \D). At most MAX_MOTIF_MATCHES are listed: "A" in
+      // a chromosome would otherwise make millions.
+      var MAX_MOTIF_MATCHES = 10000;
       var results = [];
+      results.more = false;
       try {
-        var re = new RegExp(motif.toUpperCase(), "gi");
-        f.parsed.rows.forEach(function(row, i) {
+        var re = new RegExp(motif, "gi");
+        var rows = f.parsed.rows;
+        search: for (var i = 0; i < rows.length; i++) {
           for (var sc = 0; sc < seqCols.length; sc++) {
-            var seq = String(row[seqCols[sc]]).toUpperCase();
+            var seq = String(rows[i][seqCols[sc]] == null ? "" : rows[i][seqCols[sc]]).toUpperCase();
             re.lastIndex = 0;
             var match;
             while ((match = re.exec(seq)) !== null) {
+              if (results.length >= MAX_MOTIF_MATCHES) { results.more = true; break search; }
               results.push({ row: i, position: match.index, match: match[0], seqCol: seqCols[sc] });
               if (match[0].length === 0) { re.lastIndex++; }
             }
           }
-        });
+        }
       } catch (e) {
-        showToast("Invalid motif regex: " + e.message);
+        showToast("This is not a pattern BioPeek can search for: " + e.message);
         return;
       }
 
       showMotifResults(results, motif, f);
-    });
+    }
     rightGroup.insertBefore(motifSearchBtn, rightGroup.firstChild);
   })();
 
@@ -12052,35 +15725,30 @@
 
       var rows = f.parsed.rows;
       var stats = f.parsed.stats || {};
-      var quals = rows.map(function(r) { return parseFloat(r[2]); });
+      var quality = fastqQualityOf(rows);
+      var quals = quality.means;
       var lens = rows.map(function(r) { return r[1]; });
       var totalBases = lens.reduce(function(a, b) { return a + b; }, 0);
 
-      // Compute GC content
+      // GC content of every read loaded: G and C of the A, C, G and T, as
+      // FastQC's %GC counts (N is not a base of either kind)
       var gcSum = 0, gcTotal = 0;
-      var sampleN = Math.min(rows.length, 5000);
-      for (var i = 0; i < sampleN; i++) {
+      for (var i = 0; i < rows.length; i++) {
         var seq = String(rows[i][3] || "");
         for (var j = 0; j < seq.length; j++) {
-          var ch = seq.charAt(j).toUpperCase();
-          if (ch === "G" || ch === "C") { gcSum++; gcTotal++; }
-          else if (ch === "A" || ch === "T" || ch === "U" || ch === "N") { gcTotal++; }
+          var ch = seq.charCodeAt(j) | 32; // lower case
+          if (ch === 103 || ch === 99) { gcSum++; gcTotal++; }
+          else if (ch === 97 || ch === 116) gcTotal++;
         }
       }
       var gcPct = gcTotal > 0 ? (gcSum / gcTotal * 100).toFixed(1) : "N/A";
 
-      // Q20+ and Q30+ percentages
-      var q20Count = 0, q30Count = 0;
-      for (var i = 0; i < quals.length; i++) {
-        if (quals[i] >= 20) q20Count++;
-        if (quals[i] >= 30) q30Count++;
-      }
-      var q20Pct = rows.length > 0 ? (q20Count / rows.length * 100).toFixed(1) : "0";
-      var q30Pct = rows.length > 0 ? (q30Count / rows.length * 100).toFixed(1) : "0";
+      // Per base (the usual Q20 / Q30) and per read (mean quality)
+      var q30Pct = quality.q30Bases.replace("%", "");
 
-      // Median quality
-      var sortedQ = quals.slice().sort(function(a, b) { return a - b; });
-      var medianQ = sortedQ.length > 0 ? sortedQ[Math.floor(sortedQ.length / 2)].toFixed(1) : "0";
+      // Median of the reads' mean qualities (the mean of the middle two when
+      // there is an even number of reads)
+      var medianQ = median(quals).toFixed(1);
 
       // N50 read length
       var sortedLens = lens.slice().sort(function(a, b) { return b - a; });
@@ -12131,10 +15799,12 @@
         '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">N50</td><td style="text-align:right;font-family:var(--vw-mono)">' + n50.toLocaleString() + ' bp</td></tr>' +
         '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">Mean quality</td><td style="text-align:right;font-family:var(--vw-mono)">Q' + (stats["Mean quality"] || "0") + '</td></tr>' +
         '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">Median quality</td><td style="text-align:right;font-family:var(--vw-mono)">Q' + medianQ + '</td></tr>' +
-        '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">Q20+ reads</td><td style="text-align:right;font-family:var(--vw-mono)">' + q20Pct + '%</td></tr>' +
-        '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">Q30+ reads</td><td style="text-align:right;font-family:var(--vw-mono)">' + q30Pct + '%</td></tr>' +
+        '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">Q20 bases</td><td style="text-align:right;font-family:var(--vw-mono)">' + quality.q20Bases + '</td></tr>' +
+        '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">Q30 bases</td><td style="text-align:right;font-family:var(--vw-mono)">' + quality.q30Bases + '</td></tr>' +
+        '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">Reads with mean Q30+</td><td style="text-align:right;font-family:var(--vw-mono)">' + quality.q30Reads + '</td></tr>' +
         '<tr><td style="padding:3px 0;color:var(--vw-text-dim)">GC content</td><td style="text-align:right;font-family:var(--vw-mono)">' + gcPct + '%</td></tr>' +
         '</table>' +
+        (f.truncated || f.parsed._streaming ? '<div style="margin-top:6px;font-size:11px;color:var(--vw-text-muted)">These figures cover the ' + rows.length.toLocaleString() + ' reads loaded, not the whole file.</div>' : '') +
         '<div style="margin-top:10px;font-size:12px;font-weight:600;color:var(--vw-text-dim)">Read Length Distribution</div>' +
         histSvg +
         '<button id="vw-fastq-qc-close" style="position:absolute;top:8px;right:10px;background:none;border:none;color:var(--vw-text-dim);cursor:pointer;font-size:16px">&times;</button>';
@@ -12220,7 +15890,7 @@
         var bw = (entry[1] / maxCount) * chartAreaW;
         var pct = (entry[1] / totalVariants * 100).toFixed(1);
         var color = colors[i % colors.length];
-        svgParts.push('<text x="' + (labelW - 4) + '" y="' + (y + barH / 2 + 4) + '" fill="#94a3b8" font-size="10" text-anchor="end" font-family="var(--vw-mono)">' + entry[0] + '</text>');
+        svgParts.push('<text x="' + (labelW - 4) + '" y="' + (y + barH / 2 + 4) + '" fill="#94a3b8" font-size="10" text-anchor="end" font-family="var(--vw-mono)">' + escapeHtml(entry[0]) + '</text>');
         svgParts.push('<rect x="' + labelW + '" y="' + y + '" width="' + bw + '" height="' + barH + '" fill="' + color + '" rx="3" opacity="0.85"/>');
         svgParts.push('<text x="' + (labelW + chartAreaW + 4) + '" y="' + (y + barH / 2 + 4) + '" fill="#c0caf5" font-size="10" font-family="var(--vw-mono)">' + entry[1].toLocaleString() + ' (' + pct + '%)</text>');
       });
@@ -12514,8 +16184,7 @@
       if (isOpen("more") && !actions.contains(e.target)) open("more", false);
     });
     document.addEventListener("keydown", function(e) {
-      // Ctrl+K and Ctrl+E reach the search box and Export, so show them first
-      if ((e.ctrlKey || e.metaKey) && find.offsetParent && e.key === "k" && !isOpen("find")) open("find", true);
+      // Ctrl+E reaches Export, so show it first (Ctrl+K opens the commands)
       if ((e.ctrlKey || e.metaKey) && more.offsetParent && e.key === "e") open("more", true);
       if (e.key !== "Escape" || !isOpen("more")) return;
       e.stopPropagation();

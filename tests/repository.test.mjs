@@ -20,7 +20,7 @@ test("browser packages use the same product version", async () => {
   const manifests = await Promise.all(["chrome", "firefox", "edge"].map(async browser =>
     JSON.parse(await readFile(new URL(`../dist/extension/${browser}/manifest.json`, import.meta.url), "utf8"))
   ));
-  assert.deepEqual(new Set(manifests.map(x => x.version)), new Set(["1.5.0"]));
+  assert.deepEqual(new Set(manifests.map(x => x.version)), new Set(["1.6.0"]));
 });
 
 test("browser packages contain every runtime entry point", async () => {
@@ -95,7 +95,10 @@ test("Chromium packages accept external messages from BioGist only", async () =>
 // the inline loader in viewer.js); a rebuilt bl_wasm.js must still have them.
 test("the bundled BioLang WASM glue exports what the viewer calls", async () => {
   const glue = await readFile(new URL("../dist/extension/chrome/wasm/bl_wasm.js", import.meta.url), "utf8");
-  for (const name of ["init", "evaluate", "reset"]) {
+  // and readers-worker.js: the R and cell readers through evaluate and
+  // export_variable, BCF and CRAM through the pieces streams
+  for (const name of ["init", "evaluate", "reset", "export_variable", "clear_files", "cram_to_sam",
+    "pieces_open", "pieces_next", "pieces_info", "pieces_sites_only", "pieces_close"]) {
     assert.match(glue, new RegExp(`export function ${name}\\(`), name);
   }
   assert.match(glue, /export default __wbg_init|export \{[^}]*__wbg_init as default/);
@@ -104,17 +107,19 @@ test("the bundled BioLang WASM glue exports what the viewer calls", async () => 
   assert.match(loader, /mod\.init\(\)/);
 });
 
-// BioPeek bundles BioLang's slim "core" WASM build (biolang's
-// wasm-targets.json): the language, tables, statistics and sequences its
-// console needs, at about 40% of the full module. The build labels the module
-// in a "biolang-build" custom section; this keeps a full build, or an
-// unlabelled one, from being bundled by mistake.
-test("the bundled BioLang WASM is the labelled core build", async () => {
+// BioPeek bundles BioLang's "readers" WASM build (biolang's
+// wasm-targets.json): the core build its console needs (the language,
+// tables, statistics and sequences) with bl-bio's file readers, h5ad and R
+// files and the pieces streams, which readers-worker.js uses to open BCF,
+// CRAM, AnnData, 10x .h5 and R files. The build labels the module in a
+// "biolang-build" custom section; this keeps a full build, an unlabelled
+// one, or a core build without the readers, from being bundled by mistake.
+test("the bundled BioLang WASM is the labelled readers build", async () => {
   const bytes = await readFile(new URL("../src/extension/common/wasm/bl_wasm_bg.wasm", import.meta.url));
   const sections = WebAssembly.Module.customSections(new WebAssembly.Module(bytes), "biolang-build");
-  assert.equal(sections.length, 1, "the module has no biolang-build label; build it with biolang's scripts/build-wasm.mjs --target core");
+  assert.equal(sections.length, 1, "the module has no biolang-build label; build it with biolang's scripts/build-wasm.mjs --target readers");
   const label = JSON.parse(new TextDecoder().decode(sections[0]));
-  assert.equal(label.target, "core");
+  assert.equal(label.target, "readers", "build it with biolang's scripts/build-wasm.mjs --target readers");
   const info = JSON.parse(await readFile(new URL("../src/extension/common/wasm/build-info.json", import.meta.url), "utf8"));
   assert.deepEqual(info, label, "build-info.json describes a different build from the module");
 });

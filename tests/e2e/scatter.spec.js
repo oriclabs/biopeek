@@ -70,7 +70,8 @@ for (const painter of ['WebGL', 'canvas']) {
       // Around C, the upper left
       await drag(page, [0.01, 0.01], [0.5, 0.01], [0.4, 0.45], [0.01, 0.45]);
       await expect(status(page)).toContainText('60 rows selected');
-      const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save PNG' }).click()]);
+      await page.getByRole('button', { name: 'Save ▾' }).click();
+      const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'PNG', exact: true }).click()]);
       expect(download.suggestedFilename()).toBe('cells_scatter.png');
       const bytes = fs.readFileSync(await download.path());
       // The saved picture has the legend's three colours in it

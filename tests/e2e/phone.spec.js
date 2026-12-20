@@ -114,7 +114,10 @@ for (const width of [641, 768, 1024, 1100]) {
 test('Ctrl+K and Ctrl+E open what they reach', async ({ page }) => {
   await openFiles(page, [VCF]);
   await page.keyboard.press('Control+k');
+  await expect(page.getByRole('combobox', { name: 'Search the table, or type a command' })).toBeFocused();
+  await page.keyboard.press('Enter'); // its first entry: search the table
   await expect(page.locator('#vw-search')).toBeFocused();
+  await expect(page.locator('#vw-search')).toBeInViewport(SEEN);
   await page.keyboard.press('Control+e');
   await expect(page.locator('#vw-export-menu')).toBeInViewport(SEEN);
 });
@@ -142,8 +145,10 @@ test('the start screen begins below the name, and is in the middle when there is
   expect(small.first).toBeGreaterThan(small.name);
   await page.setViewportSize({ width: 1280, height: 2000 });
   const large = await places();
-  expect(large.first).toBeGreaterThan(400);
-  expect(large.below).toBeGreaterThan(400);
+  // in the middle: as much room above as below (the start table grows with
+  // each format, so no fixed height)
+  expect(large.first - large.name).toBeGreaterThan(250);
+  expect(Math.abs((large.first - large.name) - large.below)).toBeLessThan(large.name + 60);
 });
 
 test('stats fit a phone: figures in two columns, and a block for each column', async ({ page }) => {

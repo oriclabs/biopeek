@@ -21,6 +21,8 @@ function longBam() {
   return Buffer.concat([b.subarray(0, firstBlock), ...Array(17).fill(reads), b.subarray(b.length - 28)]);
 }
 
+const passed17 = (key) => 17 * many.flagstat['QC-passed reads'][key];
+
 const chip = (page) => page.locator('#vw-count-chip');
 const bar = (page) => page.locator('.vw-bam-bar');
 async function goTo(page, place) {
@@ -123,6 +125,12 @@ test.describe('BAM', () => {
     await page.locator('#vw-view-stats').click();
     await expect(page.locator('.vw-stats')).toContainText('cover the 100,000 loaded reads');
     await expect(page.locator('.vw-bam-table')).toContainText('102,850'); // counted from the whole file
+    // and the figures at the top become the whole file's, as flagstat gives them
+    const card = (label) => page.locator('.vw-stat-card').filter({ has: page.locator('.vw-stat-label', { hasText: new RegExp('^' + label + '$') }) }).locator('.vw-stat-value');
+    await expect(card('Alignments')).toHaveText('102850');
+    await expect(card('Mapped')).toHaveText(String(passed17('mapped')));
+    await expect(card('Paired')).toHaveCount(0); // flagstat's pairs are of primary reads; this file has secondary ones
+    await expect(page.locator('.vw-stats')).toContainText("the read counts at the top, which are the whole file's");
     await page.getByRole('button', { name: 'Read up to 1,000,000' }).click();
     await expect(chip(page)).toContainText('102,850 records', { timeout: 30000 });
     await expect(bar(page)).toHaveCount(0);

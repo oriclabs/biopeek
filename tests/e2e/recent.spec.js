@@ -58,3 +58,60 @@ test('copies kept by earlier versions are cleared, the newest stays', async ({ p
   await expect(names(page)).toHaveText(['b.bed']);
   await expect.poll(() => stored(page)).toEqual(['b.bed 1']);
 });
+
+// What an entry without its contents says, and how it opens
+const putEntry = (page, entry, withHandle) => page.evaluate(async ([e, h]) => {
+  if (h) {
+    const dir = await navigator.storage.getDirectory(), fh = await dir.getFileHandle(e.name, { create: true }), w = await fh.createWritable();
+    await w.write(h); await w.close();
+    e.handle = fh;
+  }
+  await new Promise((resolve) => {
+    const r = indexedDB.open('BioPeekHistory');
+    r.onsuccess = () => { const tx = r.result.transaction('files', 'readwrite'); tx.objectStore('files').put(e); tx.oncomplete = () => { r.result.close(); resolve(); }; };
+  });
+}, [entry, withHandle]);
+
+test('a large file not kept is marked, says why, and asks for the file', async ({ page }) => {
+  await start(page);
+  await open(page, file('small.bed', 'chr1\t1\t5\n'), 1);
+  await putEntry(page, { id: 'big.vcf_1', name: 'big.vcf', format: 'vcf', size: 2.5e9, rowCount: 100000, date: 1, stats: {}, content: null });
+  await start(page);
+  await expect(page.locator('.vw-recent-note')).toContainText('The last 50 files');
+  const big = page.locator('.vw-recent-item', { hasText: 'big.vcf' });
+  await expect(big.locator('.vw-recent-large')).toHaveText('Large, choose again');
+  await expect(page.locator('.vw-recent-item', { hasText: 'small.bed' }).locator('.vw-recent-cached')).toHaveCount(1);
+  const chooser = page.waitForEvent('filechooser');
+  await big.click();
+  await chooser;
+  await expect(page.getByText(/is over the 5 MB BioPeek keeps in this browser\. Choose big\.vcf again to open it\./)).toBeVisible();
+});
+
+// A file handle needs a page from http(s) or localhost, so this one is served:
+// the browser's private file system gives a real handle, as a drop does.
+test('a large file whose place on disk is known opens from there', async ({ page }) => {
+  const http = require('node:http'), fs = require('node:fs');
+  const web = path.resolve(__dirname, '..', '..', 'dist', 'web');
+  const server = http.createServer((req, res) => {
+    const p = path.join(web, decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html');
+    if (!p.startsWith(web) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' }[path.extname(p)] || 'application/octet-stream' });
+    fs.createReadStream(p).pipe(res);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/index.html`;
+  const go = async () => { await page.goto(url); await expect(page.locator('#vw-theme-toggle')).toHaveAttribute('aria-label', /^Switch to /); };
+  try {
+    await go();
+    await open(page, file('small.bed', 'chr1\t1\t5\n'), 1);
+    await putEntry(page, { id: 'disk.bed_1', name: 'disk.bed', format: 'bed', size: 6e6, rowCount: 2, date: 2, stats: {}, content: null }, 'chr1\t1\t5\nchr2\t1\t9\n');
+    await go();
+    const item = page.locator('.vw-recent-item', { hasText: 'disk.bed' });
+    await expect(item.locator('.vw-recent-large')).toHaveText('Large, from disk');
+    await item.click();
+    await expect(page.locator('.vw-tab')).toHaveCount(1);
+    await expect(page.locator('#vw-count-chip')).toContainText('2');
+  } finally {
+    server.close();
+  }
+});

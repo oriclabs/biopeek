@@ -112,3 +112,141 @@ test("structures are known by their content", () => {
   assert.equal(core.detectFormat("x.txt", "data_set one\n1,2,3\n"), "txt");
   assert.equal(core.detectFormat("x.csv", "ATOM,b,c\n1,2,3\n"), "csv");
 });
+
+test("an atom list whose rows are missing a value says so, and has no 3D", () => {
+  const p = structure.parse("short.cif", `data_X
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM 1 N N ALA A 1 10.0 20.0 30.0
+ATOM 2 C CA ALA A 1 11.4 20.0 30.0
+ATOM 3 C C ALA A 1 11.8 21.4 30.0
+`);
+  assert.equal(p.structure.misaligned, true);
+  assert.equal(p.warnings.length, 1);
+  assert.match(p.warnings[0], /_atom_site has 30 values for its 11 columns, which do not fill whole rows/);
+});
+
+test("a well-formed file has no such warning", () => {
+  const p = structure.parse("ok.cif", `data_X
+loop_
+_atom_site.group_PDB
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM N ALA A 1 10.0 20.0 30.0
+`);
+  assert.equal(p.structure.misaligned, undefined);
+  assert.deepEqual(p.warnings, []);
+});
+
+test("rows short by a whole row in all are out of place, and say so", () => {
+  // 8 columns; 8 rows each lacking z give 56 values, exactly 7 rows, so
+  // the count alone does not show the shift.
+  const head = `data_X
+loop_
+_atom_site.group_PDB
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+`;
+  const rows = [];
+  for (let k = 1; k <= 8; k++) rows.push(`ATOM CA ALA A ${k} ${10 + k}.0 20.0`); // z missing
+  const p = structure.parse("short-by-rows.cif", head + rows.join("\n") + "\n");
+  assert.equal(p.structure.misaligned, true);
+  assert.match(p.warnings.join(" "), /rows whose values are out of place/);
+});
+
+test("CIF values such as loop_1 and global_fold are values, not reserved words", () => {
+  // (data_ and save_ do start a name: an unquoted data_set opens a block)
+  const p = structure.parse("names.cif", `data_X
+_struct.title loop_1
+_exptl.method global_fold
+loop_
+_atom_site.group_PDB
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM N ALA A 1 10.0 20.0 30.0
+`);
+  assert.equal(p.structure.misaligned, undefined);
+  assert.equal(p.structure.title, "loop_1");
+  assert.equal(p.structure.method, "global_fold");
+});
+
+test("PDB lines whose values sit outside their columns say so, and have no 3D", () => {
+  // Coordinates two columns to the right of 31-54 (as in a hand-made file)
+  const moved = "ATOM      1  N   ALA A   1       10.000  20.000  30.000  1.00 20.00           N\n" +
+    "ATOM      2  CA  ALA A   1       11.400  20.000  30.000  1.00 20.00           C\n";
+  const p = structure.parse("moved.pdb", moved);
+  assert.equal(p.structure.misaligned, true);
+  assert.match(p.warnings.join(" "), /2 ATOM\/HETATM lines have values outside their columns/);
+  const ok = "ATOM      1  N   ALA A   1      10.000  20.000  30.000  1.00 20.00           N\n";
+  const q = structure.parse("ok.pdb", ok);
+  assert.equal(q.structure.misaligned, undefined);
+});
+
+test("one model of an mmCIF NMR entry, for the 3D view", () => {
+  const cif = [
+    "data_X", "#", "_entry.id X", "loop_",
+    "_atom_site.group_PDB", "_atom_site.id", "_atom_site.label_atom_id", "_atom_site.label_comp_id", "_atom_site.auth_asym_id",
+    "_atom_site.auth_seq_id", "_atom_site.Cartn_x", "_atom_site.Cartn_y", "_atom_site.Cartn_z", "_atom_site.type_symbol", "_atom_site.pdbx_PDB_model_num",
+    "ATOM 1 N MET A 1 1.0 2.0 3.0 N 1",
+    "ATOM 2 \"O5'\" DA A 2 1.5 2.5 3.5 O 1",
+    "ATOM 3 N MET A 1 9.0 9.0 9.0 N 2",
+    "ATOM 4 \"O5'\" DA A 2 9.5 9.5 9.5 O 2",
+    "#", "_struct.title 'two models'", "",
+  ].join("\n");
+  const one = structure.parseCif(structure.cifModel(cif, 1)).structure, two = structure.parseCif(structure.cifModel(cif, 2)).structure;
+  assert.deepEqual([one.atoms, one.models], [2, [1]]);
+  assert.deepEqual([two.atoms, two.models], [2, [2]]);
+  assert.match(structure.cifModel(cif, 2), /ATOM 4 "O5'" DA A 2 9\.5/);
+  assert.match(structure.cifModel(cif, 2), /_struct\.title 'two models'/);
+  // the whole file has both
+  assert.deepEqual(structure.parseCif(cif).structure.models, [1, 2]);
+  // a file with one model keeps all its atoms
+  assert.equal(structure.parseCif(structure.cifModel(text("1CRN.cif"), 1)).structure.atoms, structure.parseCif(text("1CRN.cif")).structure.atoms);
+});
+
+test("backbone angles, contacts and pockets: 1CRN as Biopython gives them", () => {
+  // Biopython 1.87: PPBuilder phi/psi, CA pairs under 8 Å (whole files are
+  // compared in scripts/check-structure-geometry.mjs)
+  const info = structure.parse("1CRN.pdb", fs.readFileSync(path.join(__dirname, "..", "fixtures", "structures", "1CRN.pdb"), "utf8")).structure;
+  const angles = structure.phiPsi(info);
+  assert.equal(angles.length, 46);
+  assert.equal(angles[0].phi, null);
+  assert.ok(Math.abs(angles[0].psi - 147.66003) < 0.01);
+  assert.ok(Math.abs(angles[20].phi - -52.67475) < 0.01 && Math.abs(angles[20].psi - 136.34422) < 0.01);
+  assert.equal(angles[45].psi, null);
+  assert.equal(structure.contacts(info, 8).pairs.length / 2, 203);
+  assert.equal(structure.letterOf(info.residues[0]), "T");
+  // A ligand put 3 Å from THR 21's CA has that residue in its pocket
+  const ca = info.residues[20].ax.slice(3, 6);
+  const lig = (n, dx) => "HETATM" + String(400 + n).padStart(5) + "  C" + n + "  LIG A 101    " + [ca[0] + dx, ca[1], ca[2]].map((v) => v.toFixed(3).padStart(8)).join("") + "  1.00 10.00           C";
+  const text = fs.readFileSync(path.join(__dirname, "..", "fixtures", "structures", "1CRN.pdb"), "utf8").replace(/^END\s*$/m, lig(1, 3) + "\n" + lig(2, 4.4) + "\nEND");
+  const withLig = structure.parse("x.pdb", text).structure, at = withLig.residues.findIndex((r) => r.name === "LIG");
+  const near = structure.pocket(withLig, at, 5).map((i) => withLig.residues[i].num);
+  assert.ok(near.includes(21), near.join(","));
+  assert.ok(!near.includes(1));
+});

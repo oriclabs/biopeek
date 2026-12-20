@@ -1,0 +1,4 @@
+##fileformat=VCFv4.2
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr<b>1</b>	100	rs5	A	<DEL>	50	PASS	DP=3
+chr1	200	rs6"x	C	<img/src=x/onerror=window.__pwned=1>	50	PASS	DP=4

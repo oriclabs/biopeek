@@ -207,7 +207,25 @@
         if (/\d/.test(t)) step(Number(t)); else if (t.charAt(0) === "^") step(t.length - 1); else step(1, true);
       });
     }
+    s.along = along;
     return s;
+  }
+
+  // A read's mismatches against a reference sequence, for reads with
+  // neither an MD tag nor =/X in their CIGAR: each aligned base that differs
+  // from the reference's (N on either side is no mismatch). refAt(pos) is
+  // the reference's base at 0-based pos, or "" past its end.
+  function refMismatches(s, seq, refAt) {
+    var out = [];
+    if (!seq || seq === "*") return out;
+    s.along.forEach(function(a) {
+      if (a[1] < 0) return;
+      for (var j = 0; j < a[2]; j++) {
+        var r = String(refAt(a[0] + j)).toUpperCase(), q = seq.charAt(a[1] + j).toUpperCase();
+        if (r && q && r !== q && r !== "N" && q !== "N") out.push([a[0] + j, q]);
+      }
+    });
+    return out;
   }
 
   // Mean depth in `bins` bins of `size` bases from `start`, from the aligned
@@ -329,6 +347,23 @@
     return exact.concat(starts).slice(0, most || 20);
   }
 
+  // Before tracks are drawn together: the assemblies they state, when these
+  // differ or only some say. "" when they agree or none says.
+  function assemblyWarning(tracks) {
+    var by = new Map(), unstated = [];
+    tracks.forEach(function(t) {
+      var a = String(t.assembly || "").trim();
+      if (!a) { unstated.push(t.file.label); return; }
+      var k = a.toLowerCase().replace(/^(grch|hg)(\d+).*$/, function(m, p, n) { return { "37": "hg19", "19": "hg19", "38": "hg38" }[n] || m; });
+      if (!by.has(k)) by.set(k, { name: a, files: [] });
+      by.get(k).files.push(t.file.label);
+    });
+    var list = Array.from(by.values());
+    if (list.length > 1) return "These files state different assemblies: " + list.map(function(x) { return x.name + " (" + x.files.join(", ") + ")"; }).join("; ") + ". Positions on one are not positions on the other.";
+    if (list.length === 1 && unstated.length) return list[0].name + " is stated by " + list[0].files.join(", ") + "; " + unstated.join(", ") + (unstated.length === 1 ? " does" : " do") + " not say. Check they are on the same assembly.";
+    return "";
+  }
+
   function placeText(name, start, end) {
     return name + ":" + (Math.floor(start) + 1).toLocaleString("en-US") + "-" + Math.max(Math.floor(start) + 1, Math.ceil(end)).toLocaleString("en-US");
   }
@@ -342,7 +377,7 @@
 
   var api = {
     statedReference: statedReference, placeIndex: placeIndex, overlapping: overlapping, geneModels: geneModels,
-    bedItem: bedItem, packLanes: packLanes, readShape: readShape, depthBins: depthBins, prepare: prepare,
+    bedItem: bedItem, packLanes: packLanes, readShape: readShape, refMismatches: refMismatches, assemblyWarning: assemblyWarning, depthBins: depthBins, prepare: prepare,
     countedBlocks: countedBlocks, allSequences: allSequences, findNames: findNames, placeText: placeText, rulerStep: rulerStep, Blocks: Blocks
   };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
@@ -388,6 +423,14 @@
     });
     var first = tracks[o.active] || tracks[0];
     var sequences = allSequences([first].concat(tracks.filter(function(t) { return t !== first; })));
+    // Kept between visits by file name: order, hidden tracks, colours, the
+    // shared signal scale and named regions
+    S.order = S.order || []; S.hidden = S.hidden || []; S.colours = S.colours || {}; S.named = S.named || [];
+    var keyOf = function(t) { return t.file.label; };
+    var rank = function(t) { var k = S.order.indexOf(keyOf(t)); return k === -1 ? 1e6 + tracks.indexOf(t) : k; };
+    tracks = tracks.slice().sort(function(a, b) { return rank(a) - rank(b); });
+    var signals = tracks.filter(function(t) { return t.kind === "signal"; }).length;
+    var asmWarning = assemblyWarning(tracks);
 
     // ── Page parts ──
     var wrap = el("div", "vw-tk");
@@ -429,11 +472,64 @@
     button("+", "Zoom in", function() { zoom(0.5); });
     button("Whole sequence", "Show the whole sequence", function() { go(S.seq, 0, lengthOf(S.seq)); });
     bar.appendChild(place);
-    button("Save PNG", "Save the tracks as a picture", savePng);
+    if (o.addTrack) button("+ Add track", "Open more files to draw here", function() { o.addTrack(); });
+    var sameScale = null;
+    if (signals > 1) {
+      sameScale = button("Same scale", "Draw every signal track on one value scale", function() {
+        S.shared = !S.shared;
+        sameScale.setAttribute("aria-pressed", S.shared ? "true" : "false");
+        redraw();
+      });
+      sameScale.setAttribute("aria-pressed", S.shared ? "true" : "false");
+      sameScale.classList.add("vw-tk-toggle");
+    }
+    button("Name region", "Give the region shown a name, to come back to and to see in pictures", function() {
+      if (!o.ask) return;
+      o.ask({ title: "Name this region", label: "Name of " + placeText(S.seq, S.start, S.end), ok: "Name it",
+        check: function(v) { return v.trim() ? "" : "Give it a name."; } }, function(v) {
+        S.named.push({ name: v.trim(), seq: S.seq, start: Math.floor(S.start), end: Math.ceil(S.end) });
+        fillNamed();
+        redraw();
+      });
+    });
+    var named = el("select", "vw-tk-named");
+    named.setAttribute("aria-label", "Named regions");
+    named.addEventListener("change", function() {
+      var n = S.named[Number(named.value)];
+      if (n) go(n.seq, n.start, n.end);
+    });
+    bar.appendChild(named);
+    var forget = button("Forget", "Forget the chosen region's name", function() {
+      var k = Number(named.value);
+      if (!(k >= 0)) return;
+      S.named.splice(k, 1);
+      fillNamed();
+      redraw();
+    });
+    function fillNamed() {
+      named.innerHTML = "";
+      var head = el("option", "", S.named.length ? "Named regions (" + S.named.length + ")" : "");
+      head.value = "";
+      named.appendChild(head);
+      S.named.forEach(function(n, k) { var op = el("option", "", n.name + " \u2013 " + placeText(n.seq, n.start, n.end)); op.value = k; named.appendChild(op); });
+      named.hidden = forget.hidden = !S.named.length;
+    }
+    fillNamed();
+    var showHidden = button("", "Show the hidden tracks again", function() { S.hidden = []; rows.forEach(function(r) { r.node.hidden = false; }); syncHidden(); redraw(); });
+    function syncHidden() {
+      var n = rows.filter(function(r) { return r.node.hidden; }).length;
+      showHidden.textContent = "Show hidden (" + n + ")";
+      showHidden.hidden = !n;
+    }
+    var saveBtn = button("Save \u25be", "Save the tracks as a picture", function() {});
+    if (core && core.saveMenu) core.saveMenu(saveBtn, core.pngChoices(savePng));
     wrap.appendChild(bar);
     var notice = el("div", "vw-tk-notice");
     notice.setAttribute("role", "status");
     wrap.appendChild(notice);
+    var asmNote = el("div", "vw-tk-asmnote", asmWarning);
+    asmNote.hidden = !asmWarning;
+    wrap.appendChild(asmNote);
 
     var area = el("div", "vw-tk-area");
     area.tabIndex = 0;
@@ -442,7 +538,13 @@
     var rows = tracks.map(function(t, i) { return makeRow(t, i); });
     var ruler = makeRow(null, -1);
     area.appendChild(ruler.node);
-    rows.forEach(function(r) { area.appendChild(r.node); });
+    // The reference's bases, from an open FASTA file, at base zoom
+    var refRow = makeRow(null, -2);
+    refRow.node.classList.add("vw-tk-refrow");
+    refRow.node.firstChild.textContent = "Reference";
+    area.appendChild(refRow.node);
+    rows.forEach(function(r) { area.appendChild(r.node); r.node.hidden = S.hidden.indexOf(keyOf(r.track)) !== -1; });
+    syncHidden();
     wrap.appendChild(area);
     var detail = el("div", "vw-tk-detail");
     detail.setAttribute("aria-live", "polite");
@@ -466,10 +568,47 @@
         label.appendChild(el("div", "vw-tk-asm", t.assembly ? "Assembly: " + t.assembly : "Assembly not stated"));
         r.info = el("div", "vw-tk-info");
         label.appendChild(r.info);
+        var ctl = el("div", "vw-tk-ctl"), name0 = t.file.label;
+        var small = function(text, title, run) {
+          var b = el("button", "vw-tk-mini", text);
+          b.type = "button"; b.title = title; b.setAttribute("aria-label", title);
+          b.addEventListener("click", run);
+          ctl.appendChild(b);
+          return b;
+        };
+        small("\u2191", "Move " + name0 + " up", function() { move(r, -1); });
+        small("\u2193", "Move " + name0 + " down", function() { move(r, 1); });
+        small("Hide", "Hide " + name0, function() {
+          node.hidden = true;
+          if (S.hidden.indexOf(name0) === -1) S.hidden.push(name0);
+          syncHidden();
+          redraw();
+        });
+        var pick = el("input", "vw-tk-colour");
+        pick.type = "color";
+        pick.title = pick.ariaLabel = "Colour of " + name0;
+        pick.setAttribute("aria-label", "Colour of " + name0);
+        var C1 = colours(), own0 = t.kind === "signal" || t.kind === "reads" ? C1.forward : C1.accent;
+        pick.value = S.colours[name0] || (/^#[0-9a-f]{6}$/i.test(own0) ? own0 : "#0072b2");
+        pick.addEventListener("input", function() { S.colours[name0] = pick.value; redraw(); });
+        ctl.appendChild(pick);
+        label.appendChild(ctl);
       }
       node.appendChild(label);
       node.appendChild(canvas);
       return r;
+    }
+
+    function move(r, by) {
+      var k = rows.indexOf(r), to = k + by;
+      if (to < 0 || to >= rows.length) return;
+      rows.splice(k, 1);
+      rows.splice(to, 0, r);
+      rows.forEach(function(x) { area.appendChild(x.node); });
+      S.order = rows.map(function(x) { return keyOf(x.track); });
+      var again = r.node.querySelectorAll(".vw-tk-mini")[by < 0 ? 0 : 1];
+      if (again) again.focus();
+      redraw();
     }
 
     function showHelp() {
@@ -550,7 +689,7 @@
     var labelW = 170;
     function canvasWidth() { labelW = ruler.node.firstChild.offsetWidth; return Math.max(100, area.clientWidth - labelW - 2); }
     function sizeCanvas(r, h) {
-      var w = canvasWidth(), dpr = window.devicePixelRatio || 1;
+      var w = canvasWidth(), dpr = saveScale || window.devicePixelRatio || 1;
       if (r.w !== w || r.h !== h || r.dpr !== dpr) {
         r.canvas.width = Math.round(w * dpr);
         r.canvas.height = Math.round(h * dpr);
@@ -567,14 +706,30 @@
 
     function draw() {
       if (dead) return;
-      var C = colours(), w = canvasWidth(), span = S.end - S.start;
+      var C0 = colours(), C = C0, w = canvasWidth(), span = S.end - S.start;
       var X = function(bp) { return (bp - S.start) / span * w; };
       frame++;
       place.textContent = placeText(S.seq, S.start, S.end) + " (" + formatSpan(span) + ")";
       drawRuler(C, X, w, span);
+      var ref = o.reference ? o.reference(S.seq) : null;
+      drawReference(ref, C, X, w, span);
+      // One value scale for every signal track, when asked
+      var scale = null;
+      if (S.shared && signals > 1) {
+        scale = { low: 0, top: 0 };
+        rows.forEach(function(r) {
+          var t = r.track, own = t.match(S.seq);
+          if (r.node.hidden || t.kind !== "signal" || own === null) return;
+          var m = signalBins(overlapping(t.per.get(own), S.start, S.end), X, w);
+          if (m.top > scale.top) scale.top = m.top;
+          if (m.low < scale.low) scale.low = m.low;
+        });
+      }
       var lengths = new Map();
       rows.forEach(function(r) {
-        var t = r.track, own = t.match(S.seq);
+        if (r.node.hidden) return;
+        var t = r.track, own = t.match(S.seq), col = S.colours[keyOf(t)];
+        var C = col ? Object.assign({}, C0, { accent: col, forward: col, depth: col }) : C0;
         r.hits = [];
         if (own === null) {
           sizeCanvas(r, 24);
@@ -583,8 +738,8 @@
         }
         var len = t.lengths.get(own);
         if (len) { var l = lengths.get(len) || []; l.push(t.file.label); lengths.set(len, l); }
-        var said = t.kind === "reads" ? drawReads(r, t, own, C, X, w, span)
-          : t.kind === "signal" ? drawSignal(r, overlapping(t.per.get(own), S.start, S.end), C, X, w)
+        var said = t.kind === "reads" ? drawReads(r, t, own, C, X, w, span, ref)
+          : t.kind === "signal" ? drawSignal(r, overlapping(t.per.get(own), S.start, S.end), C, X, w, scale)
           : t.kind === "variants" ? drawVariants(r, overlapping(t.per.get(own), S.start, S.end), C, X, w, span)
           : drawFeatures(r, overlapping(t.per.get(own), S.start, S.end), C, X, w, span);
         r.info.textContent = (own !== S.seq ? "Named " + own + " here. " : "") + said + (t.file.note ? ". " + t.file.note : "");
@@ -595,6 +750,7 @@
         told = S.seq + " has a different length in these files, so they may be on different assemblies: " +
           Array.from(lengths).map(function(x) { return x[0].toLocaleString("en-US") + " in " + x[1].join(", "); }).join("; ") + ".";
       }
+      if (ref === null && o.reference && o.reference.missing) told = (told ? told + " " : "") + o.reference.missing(S.seq);
       if (notice.textContent !== told) notice.textContent = told;
       notice.style.display = told ? "" : "none";
     }
@@ -616,6 +772,31 @@
         if (x - half >= 0 && x + half <= w) g.fillText(text, x, 10);
       }
       g.fillRect(0, 25, w, 1);
+      // Named regions in view: a band and the name
+      ruler.named = [];
+      S.named.forEach(function(n) {
+        if (n.seq !== S.seq || n.end <= S.start || n.start >= S.end) return;
+        var x0 = Math.max(0, X(n.start)), x1 = Math.min(w, X(n.end));
+        g.globalAlpha = 0.18; g.fillStyle = C.amber; g.fillRect(x0, 0, Math.max(2, x1 - x0), 26); g.globalAlpha = 1;
+        g.fillStyle = C.amber; g.textAlign = "left";
+        g.fillText(n.name, Math.min(Math.max(2, x0 + 2), Math.max(2, w - g.measureText(n.name).width - 2)), 21);
+        g.textAlign = "center";
+        ruler.named.push(n.name);
+      });
+    }
+
+    function drawReference(ref, C, X, w, span) {
+      var letters = w / span >= 7;
+      refRow.node.hidden = !ref || !letters;
+      if (refRow.node.hidden) return;
+      var g = sizeCanvas(refRow, 18), from = Math.max(0, Math.floor(S.start)), to = Math.min(ref.length, Math.ceil(S.end));
+      g.font = C.small;
+      g.textAlign = "center";
+      for (var p = from; p < to; p++) {
+        var base = ref.charAt(p).toUpperCase();
+        g.fillStyle = C[base] || C.N;
+        g.fillText(base, X(p + 0.5), 10);
+      }
     }
 
     // Bars of how many items there are, when there are too many to draw one by one.
@@ -713,8 +894,9 @@
       return items.length.toLocaleString("en-US") + (items.length === 1 ? " variant" : " variants") + (items.length ? " (circle: SNV, square: other)" : "");
     }
 
-    function drawSignal(r, items, C, X, w) {
-      var H = 60, g = sizeCanvas(r, H), n = Math.ceil(w), sum = new Float64Array(n), bp = new Float64Array(n), per = (S.end - S.start) / w;
+    // The mean value of each pixel's bases, and the highest and lowest
+    function signalBins(items, X, w) {
+      var n = Math.ceil(w), sum = new Float64Array(n), bp = new Float64Array(n), per = (S.end - S.start) / w;
       items.forEach(function(it) {
         if (!isFinite(it.value)) return;
         var b0 = Math.max(0, Math.floor(X(it.start))), b1 = Math.min(n - 1, Math.floor(X(it.end) - 1e-9));
@@ -725,6 +907,12 @@
       });
       var top = 0, low = 0;
       for (var i = 0; i < n; i++) if (bp[i]) { var v = sum[i] / bp[i]; if (v > top) top = v; if (v < low) low = v; }
+      return { n: n, sum: sum, bp: bp, per: per, top: top, low: low };
+    }
+
+    function drawSignal(r, items, C, X, w, scale) {
+      var H = 60, g = sizeCanvas(r, H), m = signalBins(items, X, w), n = m.n, sum = m.sum, bp = m.bp, per = m.per, i, v;
+      var top = scale ? scale.top : m.top, low = scale ? scale.low : m.low;
       var range = top - low || 1, zero = 4 + (H - 8) * top / range;
       for (i = 0; i < n; i++) {
         if (!bp[i]) continue;
@@ -736,11 +924,12 @@
       g.fillStyle = C.dim;
       g.fillRect(0, Math.round(zero), w, 1);
       r.hover = function(px) { var b = Math.floor(px); return bp[b] ? (per > 1 ? "Mean value " : "Value ") + number(sum[b] / bp[b]) : "No value"; };
-      return items.length.toLocaleString("en-US") + " intervals, " + number(low) + " to " + number(top) + (per > 1 ? " (mean per pixel)" : "");
+      return items.length.toLocaleString("en-US") + " intervals, " + number(m.low) + " to " + number(m.top) + (per > 1 ? " (mean per pixel)" : "") +
+        (scale ? "; scale " + number(low) + " to " + number(top) + ", shared" : "");
     }
     function number(v) { return String(Number(Number(v).toPrecision(4))); }
 
-    function drawReads(r, t, own, C, X, w, span) {
+    function drawReads(r, t, own, C, X, w, span, ref) {
       var f = t.file, blocks, reads, loading = false, limited = "";
       if (f.index) {
         var c = fetchReads(t);
@@ -770,7 +959,7 @@
       }
       var CH = 50, letters = w / span >= 7, LH = each && each.length <= 400 ? 11 : 6, lanes = each ? packLanes(each, 2 * span / w, READ_LANES) : null;
       var g = sizeCanvas(r, CH + 6 + (lanes ? lanes.used * LH : 0));
-      g.fillStyle = C.dim;
+      g.fillStyle = C.depth || C.dim;
       for (i = 0; i < bins; i++) {
         if (!depth[i]) continue;
         // Whole pixels, or a light seam shows between bars
@@ -788,8 +977,9 @@
         g.font = "10px " + C.small.slice(5);
         g.textAlign = "center";
         each.forEach(function(it, k) {
-          var s = shapeOf(it), lane = lanes.lanes[k];
-          if (!s.known) unknown++;
+          var s = shapeOf(it), lane = lanes.lanes[k], mism = s.mismatches;
+          if (!s.known && ref) mism = s.refMis || (s.refMis = refMismatches(s, it.sam[9], function(p) { return ref.charAt(p); }));
+          else if (!s.known) unknown++;
           if (lane < 0) return;
           var y = CH + 5 + lane * LH, bh = LH - 2;
           var colour = it.strand === "-" ? C.reverse : C.forward;
@@ -799,7 +989,7 @@
           s.skips.forEach(function(b) { g.fillRect(X(b[0]), y + bh / 2 - 0.5, X(b[1]) - X(b[0]), 1); });
           g.fillStyle = C.text;
           s.deletions.forEach(function(b) { g.fillRect(X(b[0]), y + bh / 2 - 1, Math.max(1, X(b[1]) - X(b[0])), 2); });
-          s.mismatches.forEach(function(b) {
+          mism.forEach(function(b) {
             if (b[0] < S.start - 1 || b[0] > S.end) return;
             var base = String(b[1]).toUpperCase();
             g.fillStyle = C[base] || C.N;
@@ -814,7 +1004,8 @@
           r.hits.push({ x0: X(it.start), x1: Math.max(X(it.end), X(it.start) + 2), y0: y - 1, y1: y + LH - 1, item: it });
         });
         note = ", " + each.length.toLocaleString("en-US") + (each.length === 1 ? " read" : " reads") + (lanes.left ? " (" + lanes.left + " not drawn for lack of room)" : "") +
-          (unknown ? ". Mismatches are unknown for " + (unknown === each.length ? "these reads" : unknown + " reads") + ": no MD tag" : "");
+          (unknown ? ". Mismatches are unknown for " + (unknown === each.length ? "these reads" : unknown + " reads") + ": no MD tag. Open the reference FASTA to see them" : "") +
+          (ref && each.some(function(it) { return !shapeOf(it).known; }) ? ". Mismatches of reads without an MD tag are against the open reference" : "");
       } else if (blocks.n) note = ". Zoom in to see single reads";
       if (!top && !note.replace(/^, 0 reads/, "")) return (loading ? "Reading\u2026" : "No reads here") + limited;
       return "Depth up to " + number(top) + (size > 1 ? " (mean per pixel)" : "") + note + (loading ? ". Reading…" : "") + limited;
@@ -975,8 +1166,12 @@
     select.addEventListener("change", function() { go(select.value, 0, lengthOf(select.value)); });
 
     // ── Picture ──
-    function savePng() {
-      var all = [ruler].concat(rows), dpr = ruler.dpr, h = 0, C = colours();
+    // Drawn again at the scale asked for, then back at the screen's
+    var saveScale = 0;
+    function savePng(scale) {
+      saveScale = scale || 0;
+      if (saveScale) draw();
+      var all = [ruler].concat(refRow.node.hidden ? [] : [refRow], rows.filter(function(r) { return !r.node.hidden; })), dpr = ruler.dpr, h = 0, C = colours();
       all.forEach(function(r) { h += Math.max(r.h, r.track ? 50 : 0) + 8; });
       var out = document.createElement("canvas");
       out.width = Math.round((labelW + ruler.w + 16) * dpr);
@@ -987,8 +1182,9 @@
       g.fillRect(0, 0, out.width, out.height);
       g.fillStyle = C.text;
       g.font = "bold " + C.mono;
-      g.fillText(place.textContent, 10, 18);
+      g.fillText(place.textContent + (ruler.named && ruler.named.length ? "  \u2014 " + ruler.named.join(", ") : ""), 10, 18);
       all.forEach(function(r) {
+        if (r === refRow) { g.font = "bold " + C.small; g.fillStyle = C.text; g.fillText("Reference", 10, y + 12); }
         if (r.track) {
           g.font = "bold " + C.small; g.fillStyle = C.text;
           g.fillText(fit(g, r.track.file.label), 10, y + 12);
@@ -998,7 +1194,8 @@
         g.drawImage(r.canvas, labelW, y, r.w, r.h);
         y += Math.max(r.h, r.track ? 50 : 0) + 8;
       });
-      out.toBlob(function(b) { o.save(b, placeText(S.seq, S.start, S.end).replace(/[^\w.-]+/g, "_") + ".png"); });
+      out.toBlob(function(b) { o.save(b, placeText(S.seq, S.start, S.end).replace(/[^\w.-]+/g, "_") + (scale > 2 ? "_large" : "") + ".png"); });
+      if (saveScale) { saveScale = 0; draw(); }
     }
     function fit(g, s) { while (s.length > 3 && g.measureText(s).width > labelW - 20) s = s.slice(0, -2) + "…"; return s; }
 
