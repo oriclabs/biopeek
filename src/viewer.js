@@ -3272,14 +3272,13 @@
   }
 
   // ── 3D structures ──────────────────────────────────────────────
-  // structure.js reads PDB and mmCIF and draws them; in the extension its
-  // view points to the web app, which has the 3D library.
+  // structure.js reads PDB and mmCIF and draws them, with 3Dmol.js, in the
+  // web app and the extensions alike.
   function renderStructureView(f) {
     var info = f.parsed.structure, start = f._show3D;
     f._show3D = null;
     liveView = Structure.mount(contentEl, {
       parsed: f.parsed, text: info.text, name: f.displayName || f.name, state: (f._view3D = f._view3D || {}), row: start,
-      inExtension: /^(chrome|moz)-extension:$/.test(location.protocol) || document.documentElement.hasAttribute("data-extension"),
       showRow: function(row) { openAtRow(activeTab, row); }, save: downloadBlob
     });
   }
@@ -12098,7 +12097,7 @@
   });
 
   // ── Version update banner ─────────────────────────────────────
-  var CURRENT_VERSION = "1.6.0";
+  var CURRENT_VERSION = "1.6.1";
   var lastSeenVersion = store.get("vw-last-version");
   var isReturningUser = store.get("vw-install-dismissed") || store.get("theme") || store.get("vw-row-detail");
   if (lastSeenVersion !== CURRENT_VERSION && isReturningUser) {

@@ -517,9 +517,14 @@ test.describe('Documentation screenshots', () => {
       file('sample_A.fastq', exampleReads(1, 32, 300)), file('sample_B.fastq', exampleReads(2, 30, 300)),
     ]);
     await expect(page.locator('.vw-tab')).toHaveCount(2);
-    // no GC% column for these pictures
-    await page.locator('#vw-gc-offer').getByRole('button', { name: 'No', exact: true }).click();
-    await expect(page.locator('#vw-gc-offer')).toHaveCount(0);
+    // no GC% column for these pictures: each file offers one, the last
+    // replacing the first, so say No until no offer is left
+    const offer = page.locator('#vw-gc-offer');
+    await expect(async () => {
+      if (await offer.count()) await offer.getByRole('button', { name: 'No', exact: true }).click();
+      await page.waitForTimeout(400);
+      await expect(offer).toHaveCount(0, { timeout: 100 });
+    }).toPass({ timeout: 10000 });
     await page.locator('#vw-view-compare').click();
     await expect(page.locator('.vw-compare-table').first()).toBeVisible();
     await page.locator('.vw-compare-table').first().evaluate((e) => e.scrollIntoView({ block: 'start' }));

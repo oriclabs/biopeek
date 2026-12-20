@@ -1,5 +1,6 @@
-BioPeek's 3D view (the file 3dmol.js) is 3Dmol.js, unchanged. Its licence, and
-those of the libraries inside it:
+BioPeek's 3D view (the file 3dmol.js) is 3Dmol.js, with one change: its one
+eval, which runs a callback given as text (BioPeek gives none), throws an
+error instead. Its licence, and those of the libraries inside it:
 
 ========================================================================
 3Dmol.js 3.0.0 (BSD-3-Clause), with the parts it names

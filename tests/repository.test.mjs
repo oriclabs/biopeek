@@ -20,7 +20,7 @@ test("browser packages use the same product version", async () => {
   const manifests = await Promise.all(["chrome", "firefox", "edge"].map(async browser =>
     JSON.parse(await readFile(new URL(`../dist/extension/${browser}/manifest.json`, import.meta.url), "utf8"))
   ));
-  assert.deepEqual(new Set(manifests.map(x => x.version)), new Set(["1.6.0"]));
+  assert.deepEqual(new Set(manifests.map(x => x.version)), new Set(["1.6.1"]));
 });
 
 test("browser packages contain every runtime entry point", async () => {
@@ -202,15 +202,19 @@ test("the web build works offline: the worker caches files that exist, under thi
   }
 });
 
-test("the 3D library is in the web build only, with its licences", async () => {
-  const library = await readFile(new URL("../dist/web/3dmol.js", import.meta.url), "utf8");
-  assert.match(library.slice(0, 2000), /3Dmol/i);
-  const licences = await readFile(new URL("../dist/web/3dmol-licences.txt", import.meta.url), "utf8");
-  assert.match(licences, /3Dmol\.js/);
-  assert.match(licences, /Redistribution and use in source and binary forms/);
-  for (const browser of ["chrome", "firefox", "edge"]) {
-    await exists(`../dist/extension/${browser}/structure.js`);
-    await assert.rejects(exists(`../dist/extension/${browser}/3dmol.js`));
+test("the 3D library is in the web build and every extension, with its licences and no eval", async () => {
+  const web = await readFile(new URL("../dist/web/3dmol.js", import.meta.url), "utf8");
+  for (const build of ["web", "extension/chrome", "extension/firefox", "extension/edge"]) {
+    const library = await readFile(new URL(`../dist/${build}/3dmol.js`, import.meta.url), "utf8");
+    assert.match(library.slice(0, 2000), /3Dmol/i, build);
+    assert.equal(library, web, `${build}: the same 3Dmol.js as the web app's`);
+    // an extension's policy forbids eval, and the stores' checks flag it
+    assert.doesNotMatch(library, /[^A-Za-z0-9_$.]eval\(|new Function\(/, build);
+    const licences = await readFile(new URL(`../dist/${build}/3dmol-licences.txt`, import.meta.url), "utf8");
+    assert.match(licences, /3Dmol\.js/);
+    assert.match(licences, /Redistribution and use in source and binary forms/);
+    assert.match(licences, /one change/);
+    await exists(`../dist/${build}/structure.js`);
   }
 });
 

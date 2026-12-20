@@ -20,10 +20,22 @@ await copyTree(path.join(src, "web"), web);
 const VIEWER = ["viewer.js", "viewer-core.js", "bam.js", "tracks.js", "structure.js", "scatter.js", "metrics.js", "plots.js", "abif.js", "trace.js", "tabix.js", "compare.js", "intersect.js", "bbi.js", "msa.js", "tree.js", "hits.js", "xlsx.js", "zstd.js", "parquet.js", "molecules.js", "mtx.js", "tablecharts.js", "readers.js", "readers-worker.js", "views.css"];
 const copyViewer = (to) => Promise.all(VIEWER.map((name) => copyFile(path.join(src, name), path.join(to, name))));
 await copyViewer(web);
-// The 3D library, in the web app only: the extensions stay small, and their
-// 3D button opens the web app. Its licences go with it.
-await copyFile(path.join(root, "node_modules", "3dmol", "build", "3Dmol-min.js"), path.join(web, "3dmol.js"));
-await copyFile(path.join(src, "third-party", "3dmol-licences.txt"), path.join(web, "3dmol-licences.txt"));
+// The 3D library, in the web app and every extension, with its licences.
+// Its one eval (a callback given as text, which BioPeek never passes) is
+// replaced by an error: an extension's policy forbids eval, and the stores'
+// checks flag it. The build stops if 3Dmol.js no longer has exactly that one.
+const THREEDMOL_EVAL = 'callback=eval("("+callback+")")';
+const threeDmol = await (async () => {
+  const text = await readFile(path.join(root, "node_modules", "3dmol", "build", "3Dmol-min.js"), "utf8");
+  const evals = text.match(/[^A-Za-z0-9_$.]eval\(|new Function\(|[^A-Za-z0-9_$.]Function\("/g) || [];
+  if (text.split(THREEDMOL_EVAL).length !== 2 || evals.length !== 1) throw new Error("3Dmol.js: expected one eval, as callback text; found " + evals.length);
+  return text.replace(THREEDMOL_EVAL, 'callback=(function(){throw new Error("BioPeek: a 3Dmol callback given as text is not supported")})()');
+})();
+async function write3Dmol(to) {
+  await writeFile(path.join(to, "3dmol.js"), threeDmol);
+  await copyFile(path.join(src, "third-party", "3dmol-licences.txt"), path.join(to, "3dmol-licences.txt"));
+}
+await write3Dmol(web);
 await copyFile(path.join(src, "extension", "common", "zoom-controls.js"), path.join(web, "zoom-controls.js"));
 // The guide, with its screenshots: the web app links to its own copy.
 await copyFile(path.join(src, "extension", "common", "help.html"), path.join(web, "help.html"));
@@ -50,6 +62,7 @@ for (const browser of ["chrome", "firefox", "edge"]) {
   const out = path.join(dist, "extension", browser);
   await copyTree(path.join(src, "extension", "common"), out);
   await copyViewer(out);
+  await write3Dmol(out);
   await copyTree(path.join(src, "extension", "platform", platform), out);
 }
 

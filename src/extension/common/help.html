@@ -176,7 +176,7 @@
   <div class="detail-body">
     <img src="screenshots/view-3d.webp" alt="Crambin, 1CRN, drawn as a cartoon" loading="lazy" style="margin:10px 0">
     <p>Open a <code>.pdb</code> or <code>.cif</code> file. The table has a row for each residue: its chain, number, name, type (protein, DNA, RNA, ligand, ion or water), secondary structure as the file gives it, number of atoms, mean B-factor, lowest occupancy, and the place of its alpha carbon (C1&prime; for nucleotides, the middle for anything else). A file that says it is a prediction shows <strong>pLDDT</strong> in place of B-factor. Numbers and chain names are the authors' own.</p>
-    <p>In the web app, press <strong>3D</strong> (or <span class="kbd">6</span>) to see the structure:</p>
+    <p>Press <strong>3D</strong> (or <span class="kbd">6</span>) to see the structure:</p>
     <ul>
       <li>Drag to turn it, and use the wheel to zoom. With the keyboard: the arrow keys, <span class="kbd">+</span> and <span class="kbd">&minus;</span>.</li>
       <li><strong>Show as</strong> cartoon, sticks, spheres or surface. A surface of a large structure can take a while.</li>
@@ -191,7 +191,7 @@
     <p>Stats has a <strong>Ramachandran plot</strong> (the backbone angles &phi; and &psi; of each amino acid, glycine and proline apart; click a point for its row) and a <strong>contact map</strong> (residue pairs whose C&alpha;, or C1&prime; for nucleotides, are within 8 &Aring;, with lines between chains). Residues follow on when one's C is within 1.8 &Aring; of the next one's N, as in Biopython's polypeptide builder; for an atom in alternate places, the most occupied is used.</p>
     <p><strong>Small molecules</strong> (SDF, MOL and MOL2 files) open with a row per molecule: its name, formula, molecular weight, heavy atoms, atoms and bonds as the file has them, net charge, Lipinski's N+O and NH+OH counts, whether the coordinates are 2D or 3D, and an SDF's data fields. Hydrogens a molfile leaves out are counted by the usual valence of each atom, shifted by its charge, as RDKit counts them, so the formula and weight are the whole molecule's. In 3D, one molecule is drawn at a time (<strong>&#9664;</strong> and <strong>&#9654;</strong>, or <span class="kbd">Page Up</span> and <span class="kbd">Page Down</span>), as sticks, ball and stick, spheres or lines, with or without hydrogens.</p>
     <p><strong>Measure</strong> works for small molecules in the same way.</p>
-    <p>The picture shows the atoms in the file, which for a crystal may be a part of the working molecule. The extension leaves the 3D part out to stay small: its 3D button opens the web app, where you choose the file again. The file is not uploaded in either. The 3D view uses <a href="https://3dmol.org">3Dmol.js</a> (BSD-3-Clause).</p>
+    <p>The picture shows the atoms in the file, which for a crystal may be a part of the working molecule. The file is not uploaded. The 3D view uses <a href="https://3dmol.org">3Dmol.js</a> (BSD-3-Clause).</p>
   </div>
 </details>
 
@@ -762,13 +762,22 @@ data |> filter(|r| r.gc > 0.5)</code></pre>
       <li><strong>Download interception</strong> &mdash; Automatically offers to open downloaded bio files in BioPeek</li>
       <li><strong>Popup quick-open</strong> &mdash; Drop files or paste URLs in the extension popup for instant viewing</li>
     </ul>
-    <div class="note"><strong>Extension limitations:</strong> Share links and PWA features (file handling, install prompt, session restore) and the 3D view are only in the web app, <a href="https://peek.biolang.dev">peek.biolang.dev</a>.</div>
+    <div class="note"><strong>Extension limitations:</strong> Share links and PWA features (file handling, install prompt, session restore) are only in the web app, <a href="https://peek.biolang.dev">peek.biolang.dev</a>.</div>
   </div>
 </details>
 
 <h2 id="recent-changes">Recent Changes</h2>
 
 <details open>
+  <summary>v1.6.1</summary>
+  <div class="detail-body">
+    <ul>
+      <li><strong>3D in the extensions</strong> &mdash; The Chrome, Edge and Firefox extensions now draw structures and small molecules in 3D, as the web app does.</li>
+    </ul>
+  </div>
+</details>
+
+<details>
   <summary>v1.6.0</summary>
   <div class="detail-body">
     <ul>
