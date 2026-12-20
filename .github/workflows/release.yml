@@ -63,8 +63,23 @@ jobs:
           node-version: 22
           cache: npm
 
+      # The BioLang CLI, to run the code "Copy .bl" gives, as in ci.yml and
+      # pages.yml: the view-code tests do not skip in CI, so without it no
+      # release is made.
+      - name: Install BioLang 1.9.1
+        if: steps.version.outputs.released == 'false' || github.event_name == 'workflow_dispatch'
+        run: |
+          curl -fsSL -o bl.tar.gz https://github.com/oriclabs/biolang/releases/download/v1.9.1/biolang-linux-x86_64.tar.gz
+          echo "b52c4054adc35f0038ae7d45b3375dcb92c498a3f3db4071cc3541f60c36eb9f  bl.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/biolang"
+          tar xzf bl.tar.gz -C "$RUNNER_TEMP/biolang"
+          rm bl.tar.gz
+          echo "BIOLANG_CLI=$RUNNER_TEMP/biolang/bl" >> "$GITHUB_ENV"
+
       - name: Test and build
         if: steps.version.outputs.released == 'false' || github.event_name == 'workflow_dispatch'
+        env:
+          DO_NOT_TRACK: "1"
         run: |
           npm ci
           npm test
