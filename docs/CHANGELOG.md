@@ -1,5 +1,10 @@
 # BioPeek — Changelog
 
+## v1.6.2
+
+### Changed
+- **The extensions no longer ask for `activeTab`.** Nothing used it: the right-click menu's link, page address and selected text come with the `contextMenus` permission, and opening BioPeek's own tabs needs none. The Chrome Web Store rejected 1.6.1 for asking for it. The extensions now ask for `contextMenus` and `storage` only, and a repository test keeps that list exact.
+
 ## v1.6.1
 
 ### Added
