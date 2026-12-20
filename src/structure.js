@@ -2,8 +2,8 @@
 // the 3D view of the web app; small molecules (SDF, MOL, MOL2) are read by
 // molecules.js and drawn here too. The reading has no page in it, so
 // tests/unit/structure.test.js runs it in Node. The drawing is 3Dmol.js's
-// (BSD-3-Clause), which only the web app carries (3dmol.js beside this file)
-// and fetches when the 3D view is first opened.
+// (BSD-3-Clause), which the web app and the extensions carry (3dmol.js
+// beside this file) and load when the 3D view is first opened.
 (function(root) {
   "use strict";
 
@@ -506,17 +506,6 @@
     for (var i = 0; i < bytes.length; i++) b[i] = bytes.charCodeAt(i);
     return new Blob([b], { type: "image/png" });
   }
-  function inExtensionMessage(wrap) {
-    var away = el("div", "vw-3d-message");
-    away.appendChild(el("p", "", "The 3D view is in the BioPeek web app. It is left out of the extension to keep the extension small."));
-    away.appendChild(el("p", "", "Open the web app and choose this file there. It opens in your browser, as it does here; nothing is uploaded."));
-    var a = el("a", "vw-tbtn", "Open the web app");
-    a.href = "https://peek.biolang.dev/";
-    a.target = "_blank";
-    a.rel = "noopener";
-    away.appendChild(a);
-    wrap.appendChild(away);
-  }
 
   // ── Measuring: distances and angles between atoms clicked ───────
   // Two atoms give their distance, three the angle at the middle one; a
@@ -570,7 +559,6 @@
     container.appendChild(wrap);
     var view = { destroy: function() { dead = true; if (sizes) sizes.disconnect(); if (theme) theme.disconnect(); if (viewer) release(viewer); wrap.remove(); } };
     wrap.biopeekView = view; // for tests: view.viewer once drawn
-    if (o.inExtension) { inExtensionMessage(wrap); return view; }
     var count = info.molecules.length;
     if (!count) { wrap.appendChild(el("div", "vw-3d-message", "This file has no molecules to draw.")); return view; }
     S.mol = o.row !== null && o.row !== undefined ? o.row : S.mol || 0;
@@ -714,7 +702,7 @@
     return view;
   }
 
-  // o: { parsed, text, state, row (to start at, or null), inExtension, showRow(row), save(blob, name), name }
+  // o: { parsed, text, state, row (to start at, or null), showRow(row), save(blob, name), name }
   api.mount = function(container, o) {
     if (o.parsed.structure.kind === "molecules") return mountMolecules(container, o);
     var info = o.parsed.structure, S = o.state, dead = false, viewer = null, GL = null, surface = 0;
@@ -724,10 +712,6 @@
     wrap.biopeekView = view; // for tests: view.viewer once drawn
     var sizes = null, theme = null;
 
-    if (o.inExtension) {
-      inExtensionMessage(wrap);
-      return view;
-    }
     if (!info.atoms) {
       wrap.appendChild(el("div", "vw-3d-message", "This file has no atoms to draw."));
       return view;

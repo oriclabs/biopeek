@@ -139,15 +139,18 @@ for (const dark of [true, false]) {
   });
 }
 
-test('in the extension, the table is there and 3D offers the web app', async ({ page }) => {
+test('in the extension, the structure draws in 3D as in the web app', async ({ page }) => {
   await openViewer(page);
   await page.locator('#vw-file-input').setInputFiles(FILE('1CRN.pdb'));
   await expect(page.locator('#vw-count-chip')).toContainText('46');
-  await page.locator('#vw-view-structure').click();
-  const message = page.locator('.vw-3d-message');
-  await expect(message).toContainText('The 3D view is in the BioPeek web app');
-  await expect(message.getByRole('link', { name: 'Open the web app' })).toHaveAttribute('href', 'https://peek.biolang.dev/');
-  expect(await page.locator('script[src*="3dmol"]').count()).toBe(0);
+  await open3d(page);
+  await expect(page.locator('.vw-3d-stage > .vw-3d-message')).toBeHidden({ timeout: 30000 });
+  await expect(page.getByText('The 3D view is in the BioPeek web app')).toHaveCount(0);
+  expect(await colours(page)).toBeGreaterThan(50);
+  // the extension's own copy, with 3Dmol.js's eval taken out
+  const src = await page.locator('script[src*="3dmol"]').getAttribute('src');
+  expect(src).toBe('3dmol.js');
+  expect(fs.readFileSync(path.join(__dirname, '..', '..', 'dist', 'extension', 'chrome', '3dmol.js'), 'utf8')).not.toContain('eval(');
 });
 
 test('an atom list missing a value per row: a warning and a plain 3D message, no script error', async ({ page }) => {

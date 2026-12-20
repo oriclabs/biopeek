@@ -1,5 +1,14 @@
 # BioPeek — Changelog
 
+## v1.6.1
+
+### Added
+- **3D in the extensions.** The Chrome, Edge and Firefox extensions draw PDB and mmCIF structures and small molecules in 3D, as the web app does, instead of sending you to the web app to choose the file again. They carry 3Dmol.js (about 170 KB compressed). Its one `eval`, which runs a callback given as text and which BioPeek never uses, is replaced by an error, as an extension's policy forbids it; the build stops if 3Dmol.js changes there.
+
+### Tests
+- **The extension as installed.** `tests/e2e/extension.spec.js` loads the Chrome build as an extension and checks, at `chrome-extension://` and under its own policy, the background worker, the popup, eight formats including the WebAssembly readers' BCF, CRAM, h5ad, .rds and .RData, and a structure drawn in 3D. CI and every release run it before anything reaches a store.
+- **The release installs BioLang** for the "Copy .bl" tests, as CI and the web app's publishing do; without it, the 1.6.0 release stopped before it was made.
+
 ## v1.6.0
 
 ### Added
